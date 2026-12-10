@@ -1,0 +1,158 @@
+#include "scene_document.hpp"
+
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+
+using kinetik::core::parseUuid;
+using kinetik::core::Uuid;
+using kinetik::studio::SceneDocument;
+using kinetik::world::LocalTransform;
+
+const auto sceneId = parseUuid("01234567-89ab-cdef-1234-567890abcdef");
+const auto first = parseUuid("10000000-0000-0000-0000-000000000001");
+const auto second = parseUuid("10000000-0000-0000-0000-000000000002");
+const auto third = parseUuid("10000000-0000-0000-0000-000000000003");
+const auto fourth = parseUuid("10000000-0000-0000-0000-000000000004");
+
+void require(bool condition, const char* message)
+{
+    if (!condition) {
+        throw std::runtime_error{message};
+    }
+}
+
+template <class Action>
+void rejects(Action action, std::string_view expected)
+{
+    try {
+        action();
+    } catch (const std::runtime_error& error) {
+        require(std::string_view{error.what()}.contains(expected), error.what());
+        return;
+    }
+    throw std::runtime_error{"Invalid document operation succeeded"};
+}
+
+std::optional<Uuid> parentOf(const SceneDocument& document, const Uuid& id)
+{
+    const auto& world = document.world();
+    const auto parent = world.parent(world.find(id).value()).value();
+    return parent ? std::optional{world.uuid(*parent).value()} : std::nullopt;
+}
+
+void editingAndHistory()
+{
+    SceneDocument document{sceneId};
+    require(document.id() == sceneId && !document.dirty() && !document.canUndo() && !document.canRedo(),
+            "A new document does not start at a clean empty history");
+    require(!document.undo() && !document.redo(), "Empty history replay reported an edit");
+    rejects([&] { static_cast<void>(document.create(second, first)); }, "Unknown scene entity");
+    require(!document.dirty() && !document.world().find(second), "A failed creation mutated the document");
+
+    require(document.create(first) && document.create(second, first) && document.create(third, second),
+            "Could not create a hierarchy");
+    require(document.world().localTransform(document.world().find(first).value()).value() == LocalTransform{},
+            "Creation did not add a default Transform");
+    document.markSaved();
+    rejects([&] { static_cast<void>(document.create(first)); }, "UUID already exists");
+    rejects([&] { static_cast<void>(document.reparent(first, third)); }, "cycle");
+    require(!document.reparent(second, first) && !document.dirty(), "No-op parenting made the document dirty");
+    require(parentOf(document, first) == std::nullopt && parentOf(document, third) == second,
+            "Failed parenting changed the hierarchy");
+
+    LocalTransform changed;
+    changed.position = {1.0f, -2.0f, 3.0f};
+    changed.scale = {0.5f, 2.0f, 1.0f};
+    auto invalid = changed;
+    invalid.position.front() = std::numeric_limits<float>::infinity();
+    rejects([&] { static_cast<void>(document.setLocalTransform(second, invalid)); }, "finite");
+    require(!document.dirty(), "A failed Transform change made the document dirty");
+
+    require(document.setLocalTransform(second, changed) && document.dirty(), "Transform edit did not start a new state");
+    require(!document.setLocalTransform(second, changed), "No-op Transform edit added history");
+    const auto oldHandle = document.world().find(second).value();
+    require(document.erase(second) && !document.world().find(second) && !parentOf(document, third),
+            "Deleting a parent did not detach its children");
+    require(document.undo() && document.dirty() && parentOf(document, second) == first &&
+                parentOf(document, third) == second,
+            "Undo did not restore parent and child references by UUID");
+    const auto restoredHandle = document.world().find(second).value();
+    require(restoredHandle != oldHandle && !document.world().isAlive(oldHandle),
+            "Undo reused a destroyed process-local handle");
+    require(document.world().localTransform(restoredHandle).value() == changed,
+            "Undo did not restore the deleted Transform");
+
+    require(document.undo() && !document.dirty(), "Undo did not return to the saved state");
+    require(document.redo() && document.dirty() && document.redo(), "Redo did not replay both changes");
+    document.markSaved();
+    require(document.undo() && document.dirty() && document.canRedo(), "Undo from a saved state lost its redo branch");
+    require(document.create(fourth) && document.dirty() && !document.canRedo(),
+            "New branch reused the saved marker of an erased state");
+    require(document.reparent(third, fourth) && parentOf(document, third) == fourth,
+            "Reparent did not retain the requested relationship");
+    require(document.undo() && parentOf(document, third) == second && document.redo() &&
+                parentOf(document, third) == fourth,
+            "Reparent did not replay both relationships");
+}
+
+void loadedWithoutTransformAndReadScope()
+{
+    auto world = std::make_unique<kinetik::world::World>();
+    require(world->create(first).has_value(), "Could not prepare an empty entity in a loaded scene");
+    SceneDocument document{kinetik::serialization::LoadedScene{sceneId, std::move(world)}};
+    require(!document.dirty(), "A loaded scene did not start clean");
+    rejects([&] { static_cast<void>(document.create(second, first)); }, "parent requires a Transform");
+    rejects([&] { static_cast<void>(document.setLocalTransform(first, {})); }, "requires a Transform");
+    require(!document.world().find(second) && !document.canUndo(), "A failed edit added an entity or history");
+    document.world().forEach([&](const auto&, const auto&) {
+        rejects([&] { static_cast<void>(document.erase(first)); }, "traversal in progress");
+    });
+    require(document.world().find(first).has_value() && !document.canUndo(), "Removal failed after queuing an edit");
+    require(document.erase(first) && document.undo(), "Could not undo deletion of an entity without a Transform");
+    require(!document.world().localTransform(document.world().find(first).value()).value() && !document.dirty(),
+            "Undo invented a Transform or lost the loaded save point");
+}
+
+void boundedHistory()
+{
+    SceneDocument document{sceneId};
+    require(document.create(first), "Could not create an entity for history capacity checks");
+    LocalTransform transform;
+    transform.position[0] = 1.0f;
+    require(document.setLocalTransform(first, transform), "Could not set the saved Transform");
+    document.markSaved();
+
+    for (int x = 2; x <= 257; ++x) {
+        transform.position[0] = static_cast<float>(x);
+        require(document.setLocalTransform(first, transform), "A bounded history edit failed");
+    }
+    for (int i = 0; i < 256; ++i) {
+        require(document.undo(), "The retained history did not have all 256 commands");
+    }
+    require(!document.undo() && !document.dirty(), "History eviction lost the retained saved state");
+    for (int i = 0; i < 256; ++i) {
+        require(document.redo(), "The retained history did not replay all edits");
+    }
+    transform.position[0] = 258.0f;
+    require(document.setLocalTransform(first, transform), "Could not evict the save point");
+    while (document.undo()) {}
+    require(document.dirty(), "Evicting a saved state made an unrelated state appear saved");
+}
+
+} // namespace
+
+int main() try
+{
+    editingAndHistory();
+    loadedWithoutTransformAndReadScope();
+    boundedHistory();
+    return EXIT_SUCCESS;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return EXIT_FAILURE;
+}
