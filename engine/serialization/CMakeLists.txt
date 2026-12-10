@@ -1,5 +1,14 @@
 include(FetchContent)
 
+set(JSON_BuildTests OFF)
+set(JSON_Install OFF)
+FetchContent_Declare(nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+    SYSTEM)
+FetchContent_MakeAvailable(nlohmann_json)
+
 set(BLAKE3_SIMD_TYPE none CACHE STRING "BLAKE3 backend for the collision prototype")
 FetchContent_Declare(blake3
     GIT_REPOSITORY https://github.com/BLAKE3-team/BLAKE3.git
@@ -15,3 +24,7 @@ target_link_libraries(kinetik-collision-format PUBLIC kinetik-core PRIVATE BLAKE
 
 add_library(kinetik-triangle-mesh-format STATIC EXCLUDE_FROM_ALL triangle_mesh.cpp)
 target_include_directories(kinetik-triangle-mesh-format PUBLIC include)
+
+add_library(kinetik-scene-format STATIC scene.cpp)
+target_include_directories(kinetik-scene-format PUBLIC include)
+target_link_libraries(kinetik-scene-format PUBLIC kinetik-world PRIVATE kinetik-core nlohmann_json::nlohmann_json)

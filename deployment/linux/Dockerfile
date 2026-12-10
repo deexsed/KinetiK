@@ -17,6 +17,7 @@ COPY tests/physics tests/physics
 COPY tests/collision tests/collision
 COPY tests/vehicle tests/vehicle
 COPY tests/world tests/world
+COPY tests/scene tests/scene
 COPY apps/server apps/server
 RUN cmake --preset linux-server-release \
     && cmake --build --preset linux-server-release \

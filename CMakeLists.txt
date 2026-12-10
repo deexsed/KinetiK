@@ -53,6 +53,7 @@ endif()
 
 if(BUILD_TESTING)
     add_subdirectory(tests/world)
+    add_subdirectory(tests/scene)
     add_subdirectory(tests/physics)
     add_subdirectory(tests/collision)
     add_subdirectory(tests/vehicle)

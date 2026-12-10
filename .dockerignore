@@ -19,6 +19,8 @@
 !tests/vehicle/**
 !tests/world/
 !tests/world/**
+!tests/scene/
+!tests/scene/**
 !apps/
 !apps/server/
 !apps/server/**
