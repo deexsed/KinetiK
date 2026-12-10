@@ -1,0 +1,17 @@
+{
+  "name": "kinetik-network-spike",
+  "version-string": "1",
+  "builtin-baseline": "ba0a3af9dbabc56fb515bf9d43f0ab12f95668f0",
+  "dependencies": [
+    {
+      "name": "gamenetworkingsockets",
+      "default-features": false
+    }
+  ],
+  "overrides": [
+    {
+      "name": "gamenetworkingsockets",
+      "version": "1.6.1"
+    }
+  ]
+}

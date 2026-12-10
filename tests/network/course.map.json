@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "mapId": "81f1882e-dcae-4bd0-b5a1-da4d4b9499cc",
+  "boxes": [
+    {
+      "id": "699c9de5-444d-4c47-96cd-ad27819193f8",
+      "center": [0, -0.5, -8],
+      "halfExtents": [5, 0.5, 16],
+      "rotation": [0, 0, 0, 1]
+    },
+    {
+      "id": "c9fdaa9d-afa1-424c-82eb-3ffb8724f2cb",
+      "center": [0, 1, -4.5],
+      "halfExtents": [2, 1, 0.5],
+      "rotation": [0, 0, 0, 1]
+    }
+  ]
+}
