@@ -1,4 +1,4 @@
-add_library(kinetik-core STATIC src/version.cpp)
+add_library(kinetik-core STATIC src/log.cpp src/version.cpp)
 target_include_directories(kinetik-core PUBLIC include)
 target_compile_features(kinetik-core PUBLIC cxx_std_23)
 target_compile_definitions(kinetik-core PRIVATE KINETIK_VERSION="${PROJECT_VERSION}")

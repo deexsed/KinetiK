@@ -1,10 +1,16 @@
+#include <kinetik/core/log.hpp>
 #include <kinetik/core/version.hpp>
 
 #include <cstdlib>
-#include <iostream>
+#include <exception>
+#include <format>
 
-int main()
+int main() try
 {
-    std::cout << "KinetiK Sandbox " << kinetik::core::version() << std::endl;
-    return std::cout ? EXIT_SUCCESS : EXIT_FAILURE;
+    using namespace kinetik::core;
+    return writeLog(*stdout, LogLevel::info, std::format("KinetiK Sandbox {}", version()))
+        ? EXIT_SUCCESS : EXIT_FAILURE;
+} catch (const std::exception& error) {
+    static_cast<void>(kinetik::core::writeLog(*stderr, kinetik::core::LogLevel::error, error.what()));
+    return EXIT_FAILURE;
 }
