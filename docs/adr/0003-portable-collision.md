@@ -1,6 +1,6 @@
 # ADR 0003 · Переносимый ресурс коллизии Phase 1
 
-**Статус** Эксперимент. Windows Forge и Windows Runtime проверены. Прогон Linux на том же артефакте ожидает проверки.
+**Статус** Эксперимент. Один артефакт Windows Forge проверен в Windows Runtime и Linux headless Runtime.
 
 ## Контракт
 
@@ -30,3 +30,9 @@ Windows Forge принимает небольшой JSON-документ с `sc
 Из Windows-сборки запустить `kinetik-forge-collision roundtrip tests/collision/barrier.map.json <roundtrip.json>` и `kinetik-forge-collision compile tests/collision/barrier.map.json <barrier.kcol>`. В Windows и Linux выполнить `kinetik-collision-check <barrier.kcol> <revision>`. Dedicated Server принимает тот же файл через `kinetik-game-server --collision <barrier.kcol>`.
 
 На MSVC 19.51.36260 x64 (RelWithDebInfo) прошли `collision.codec`, `collision.source-roundtrip`, `collision.windows-forge` и `collision.load-forge`. Ревизия `fa874394419ed7982174ed2049a1874ced842a44cfd548da6fd9a8587d80d0c0`. SHA-256 файла `65f98332a205ea81321b780b271e8ec70f33b22f3dc263b0e6777df03a37f1ff` повторился при повторной компиляции. Jolt вернул попадания в `(4, 1, 0)`, `(5, 1, 0)` и `(0, 0, 0)`. Луч над препятствием промахнулся. Версия 2, изменённый байт, укороченный заголовок, усечённый файл и лишний байт отклонены.
+
+Linux Release собран на базе закреплённого Debian 13.8 Slim, GCC/libstdc++ `14.2.0-19`, CMake 3.31.6 и Ninja 1.12.1. Локальная сборка и проверка выполнены в офлайн-контейнере. `kinetik-collision-check` прочитал Windows-артефакт с тем же SHA-256, подтвердил UUID и ревизию и воспроизвёл те же четыре результата запросов. `kinetik-game-server` загрузил две коробки и отклонил файлы с изменённым байтом и версией 2. Прошли 4/4 теста пресета с Windows-артефактом полигона. `ldd` показал системные зависимости `libstdc++`, `libgcc_s`, `libc`, `libm` и ELF loader.
+
+Релизный сервер также запущен в чистом образе Debian 13.8 Slim с UID/GID `65534:65534` и отключённой сетью. Проверены обычный запуск и загрузка `barrier.kcol`.
+
+Сборка ASan/UBSan тем же GCC прошла 4/4 теста в контейнере с `/proc`, включая проверки LeakSanitizer. Контрольные запросы и обе проверки отказа повторились на том же Windows-артефакте. В конфигурации с санитайзерами у Jolt включён RTTI для проверки `vptr` в вызывающем коде.
