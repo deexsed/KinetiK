@@ -1,5 +1,7 @@
 #include "vehicle_rig.hpp"
 
+#include <kinetik/core/time.hpp>
+
 #include "../physics/fixture/jolt_runtime.hpp"
 #include "../physics/fixture/static_box.hpp"
 
@@ -243,7 +245,8 @@ void VehicleRig::step(DriverInput input)
         world.physics.GetBodyInterface().ActivateBody(world.chassis);
     }
     world.contact->contacted = false;
-    if (world.physics.Update(stepSeconds, 1, &world.temporary, &world.jobs) != JPH::EPhysicsUpdateError::None) {
+    const auto error = world.physics.Update(core::simulationStepSeconds, 1, &world.temporary, &world.jobs);
+    if (error != JPH::EPhysicsUpdateError::None) {
         throw std::runtime_error{"Jolt vehicle step exceeded configured physics capacity"};
     }
 }

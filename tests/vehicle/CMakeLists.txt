@@ -1,12 +1,12 @@
 add_library(kinetik-vehicle-prototype STATIC vehicle_rig.cpp)
 target_include_directories(kinetik-vehicle-prototype PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(kinetik-vehicle-prototype PUBLIC kinetik-collision-format PRIVATE Jolt)
+target_link_libraries(kinetik-vehicle-prototype PUBLIC kinetik-collision-format PRIVATE kinetik-core Jolt)
 if(KINETIK_TRACY)
     target_link_libraries(kinetik-vehicle-prototype PRIVATE Tracy::TracyClient)
 endif()
 
 add_executable(kinetik-vehicle-range vehicle_range.cpp)
-target_link_libraries(kinetik-vehicle-range PRIVATE kinetik-vehicle-prototype Jolt)
+target_link_libraries(kinetik-vehicle-range PRIVATE kinetik-vehicle-prototype kinetik-core Jolt)
 
 if(WIN32)
     set(range_asset "${CMAKE_CURRENT_BINARY_DIR}/range.kcol")

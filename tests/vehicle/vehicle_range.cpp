@@ -1,5 +1,7 @@
 #include "vehicle_rig.hpp"
 
+#include <kinetik/core/time.hpp>
+
 #include "../physics/fixture/jolt_runtime.hpp"
 
 #include <algorithm>
@@ -205,7 +207,7 @@ int main(int argc, char** argv)
         const JoltRuntime runtime;
         std::cout << std::boolalpha << std::fixed << std::setprecision(5)
                   << "range_revision=" << kinetik::serialization::revisionHex(asset.revision)
-                  << " dt_s=" << VehicleRig::stepSeconds << " settle_ticks=" << settleTicks << '\n';
+                  << " dt_s=" << kinetik::core::simulationStepSeconds << " settle_ticks=" << settleTicks << '\n';
         const bool trackedPivot = testTrackedPivot(asset.boxes, barrierIndex);
         const bool wheeledSteering = testWheeledSteerAndBrake(asset.boxes, barrierIndex);
         const bool trackedRange = testRange(VehicleKind::tracked, asset.boxes, barrierIndex);

@@ -12,6 +12,7 @@ target_include_directories(kinetik-network-wire PUBLIC "${CMAKE_CURRENT_SOURCE_D
 
 add_executable(kinetik-network-spike main.cpp server.cpp client.cpp transport.cpp)
 target_link_libraries(kinetik-network-spike PRIVATE
+    kinetik-core
     kinetik-network-wire
     kinetik-vehicle-prototype
     Jolt)

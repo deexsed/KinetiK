@@ -1,5 +1,7 @@
 #include "fixture/jolt_runtime.hpp"
 
+#include <kinetik/core/time.hpp>
+
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -14,17 +16,29 @@
 #endif
 
 #include <cmath>
+#include <concepts>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
 
 namespace {
 
+using kinetik::core::MonotonicClock;
+using kinetik::core::SimulationTicks;
+using kinetik::core::simulationStep;
+using kinetik::core::simulationStepSeconds;
+
+static_assert(MonotonicClock::is_steady);
+static_assert(std::integral<SimulationTicks::rep>);
+static_assert(simulationStep * 60u == std::chrono::seconds{1});
+static_assert(simulationStepSeconds == 1.0f / 60.0f);
+static_assert(std::chrono::duration_cast<MonotonicClock::duration>(simulationStep) ==
+              std::chrono::duration_cast<MonotonicClock::duration>(std::chrono::duration<double>{1.0 / 60.0}));
+
 int runFixedStep()
 {
     constexpr JPH::ObjectLayer moving = 0;
     constexpr JPH::BroadPhaseLayer broadPhaseMoving{0};
-    constexpr float stepSeconds = 1.0f / 60.0f;
     constexpr float gravity = -9.81f;
     constexpr float initialHeightMetres = 10.0f;
     constexpr float tolerance = 0.00001f;
@@ -57,17 +71,17 @@ int runFixedStep()
 #ifdef TRACY_ENABLE
         ZoneScopedN("Physics tick");
 #endif
-        error = physics.Update(stepSeconds, 1, &temporary, &jobs);
+        error = physics.Update(simulationStepSeconds, 1, &temporary, &jobs);
     }
     const auto position = bodies.GetPosition(id);
     const auto velocity = bodies.GetLinearVelocity(id);
     bodies.RemoveBody(id);
     bodies.DestroyBody(id);
 
-    constexpr float expectedVelocity = gravity * stepSeconds;
-    constexpr float expectedHeight = initialHeightMetres + expectedVelocity * stepSeconds;
+    constexpr float expectedVelocity = gravity * simulationStepSeconds;
+    constexpr float expectedHeight = initialHeightMetres + expectedVelocity * simulationStepSeconds;
     std::cout << std::fixed << std::setprecision(9)
-              << "dt_s=" << stepSeconds
+              << "dt_s=" << simulationStepSeconds
               << " y_m=" << position.GetY()
               << " vy_mps=" << velocity.GetY()
               << " tolerance=" << tolerance << '\n';

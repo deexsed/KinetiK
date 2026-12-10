@@ -3,6 +3,8 @@
 #include "wire.hpp"
 #include "vehicle_rig.hpp"
 
+#include <kinetik/core/time.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -10,12 +12,11 @@
 
 namespace kinetik::network_test {
 
-using Clock = std::chrono::steady_clock;
+using Clock = core::MonotonicClock;
 using namespace std::chrono_literals;
 using test::VehicleRig;
 
-constexpr auto tickInterval = std::chrono::duration_cast<Clock::duration>(
-    std::chrono::duration<double>{1.0 / 60.0});
+constexpr auto tickInterval = std::chrono::duration_cast<Clock::duration>(core::simulationStep);
 constexpr auto timeout = 45s;
 constexpr auto barrierAckLimit = 500ms;
 constexpr auto spawn = test::Vector3{0.0F, VehicleRig::spawnHeight, 0.0F};

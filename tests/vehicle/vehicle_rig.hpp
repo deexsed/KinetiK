@@ -40,7 +40,6 @@ struct CameraSample {
 // only. Reconciliation does not restore the vehicle controller's drivetrain.
 class VehicleRig final {
 public:
-    static constexpr float stepSeconds = 1.0f / 60.0f;
     static constexpr float spawnHeight = 0.88f;
     static constexpr float chassisHalfLength = 1.50f;
 
