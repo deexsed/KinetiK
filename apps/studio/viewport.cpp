@@ -1,0 +1,258 @@
+#include <kinetik/rendering/triangle_renderer.hpp>
+#include <kinetik/rendering/timings.hpp>
+
+#include "viewport.hpp"
+
+#include <QCoreApplication>
+#include <QMetaObject>
+#include <QQuickWindow>
+#include <QSGImageNode>
+#include <QSGTexture>
+
+#ifdef TRACY_ENABLE
+#include <tracy/Tracy.hpp>
+#endif
+
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+
+using kinetik::rendering::TriangleRenderer;
+constexpr auto colorFormat = vk::Format::eR8G8B8A8Unorm;
+constexpr auto sampleLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+
+struct OffscreenTarget {
+    vk::UniqueDeviceMemory memory;
+    vk::UniqueImage image;
+    vk::UniqueImageView view;
+    kinetik::rendering::TriangleFramebuffer framebuffer;
+    std::unique_ptr<QSGTexture> texture;
+};
+
+template <class Handle>
+Handle sceneGraphHandle(QQuickWindow& window, QSGRendererInterface::Resource key)
+{
+    const auto value = static_cast<Handle*>(window.rendererInterface()->getResource(&window, key));
+    if (!value || !*value) {
+        throw std::runtime_error{"Qt Quick Vulkan resource is unavailable"};
+    }
+    return *value;
+}
+
+void reportFailure(const std::exception& error)
+{
+    qCritical("Viewport: %s", error.what());
+    auto* app = QCoreApplication::instance();
+    QMetaObject::invokeMethod(app, [] { QCoreApplication::exit(EXIT_FAILURE); }, Qt::QueuedConnection);
+}
+
+class ExternalCommands final {
+public:
+    explicit ExternalCommands(QQuickWindow& window) : window_{window} { window_.beginExternalCommands(); }
+    ~ExternalCommands() { window_.endExternalCommands(); }
+    ExternalCommands(const ExternalCommands&) = delete;
+    ExternalCommands& operator=(const ExternalCommands&) = delete;
+
+private:
+    QQuickWindow& window_;
+};
+
+class TextureNode final : public QSGNode {
+public:
+    explicit TextureNode(QQuickWindow& window)
+        : window_{window},
+          adapter_{sceneGraphHandle<VkPhysicalDevice>(window, QSGRendererInterface::PhysicalDeviceResource)},
+          device_{sceneGraphHandle<VkDevice>(window, QSGRendererInterface::DeviceResource)},
+          renderer_{adapter_, device_, colorFormat, sampleLayout},
+          imageNode_{window.createImageNode()}
+    {
+        if (adapter_.getProperties().apiVersion < VK_API_VERSION_1_3) {
+            throw std::runtime_error{"Qt Quick selected a device below Vulkan 1.3"};
+        }
+        imageNode_->setFiltering(QSGTexture::Linear);
+        imageNode_->setOwnsTexture(false);
+        imageNode_->setFlag(QSGNode::OwnedByParent, false);
+        appendChildNode(imageNode_.get());
+        connection_ = QObject::connect(&window, &QQuickWindow::beforeRendering,
+            &window, [this] { render(); }, Qt::DirectConnection);
+        finishConnection_ = QObject::connect(&window, &QQuickWindow::afterRendering,
+            &window, [this] { renderComplete(); }, Qt::DirectConnection);
+    }
+
+    ~TextureNode() override
+    {
+        QObject::disconnect(connection_);
+        QObject::disconnect(finishConnection_);
+        if (target_) {
+            vkDeviceWaitIdle(device_);
+        }
+        if (imageNode_->parent() == this) {
+            removeChildNode(imageNode_.get());
+        }
+        offscreenTimings_.report("gpu_offscreen");
+        compositionTimings_.report("gpu_qt_composition");
+    }
+
+    void resize(QSize pixels)
+    {
+        if (target_ && target_->texture->textureSize() == pixels) {
+            return;
+        }
+        const vk::Extent2D extent{static_cast<std::uint32_t>(pixels.width()),
+                                 static_cast<std::uint32_t>(pixels.height())};
+        auto next = std::make_unique<OffscreenTarget>();
+        next->image = device_.createImageUnique(
+            {{}, vk::ImageType::e2D, colorFormat, {extent.width, extent.height, 1}, 1, 1,
+             vk::SampleCountFlagBits::e1, vk::ImageTiling::eOptimal,
+             vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled});
+        next->memory = kinetik::rendering::allocateImageMemory(adapter_, device_, *next->image);
+        device_.bindImageMemory(*next->image, *next->memory, 0);
+        next->view = device_.createImageViewUnique(
+            {{}, *next->image, vk::ImageViewType::e2D, colorFormat, {},
+             {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}});
+        next->framebuffer = renderer_.framebuffer(*next->view, extent);
+        next->texture.reset(QNativeInterface::QSGVulkanTexture::fromNative(
+            *next->image, static_cast<VkImageLayout>(sampleLayout), &window_, pixels));
+        if (!next->texture) {
+            throw std::runtime_error{"Qt Quick could not import the offscreen Vulkan image"};
+        }
+        if (target_) {
+            device_.waitIdle();
+        }
+        imageNode_->setTexture(next->texture.get());
+        target_ = std::move(next);
+        extent_ = extent;
+        qInfo("offscreen=%dx%d final_layout=shader_read_only samples=4", pixels.width(), pixels.height());
+    }
+
+    void setRect(const QRectF& bounds) { imageNode_->setRect(bounds); }
+
+private:
+    void createQueries(int frameSlots)
+    {
+        const auto* family = static_cast<std::uint32_t*>(window_.rendererInterface()->getResource(
+            &window_, QSGRendererInterface::GraphicsQueueFamilyIndexResource));
+        const auto properties = adapter_.getQueueFamilyProperties();
+        if (!family || *family >= properties.size() || frameSlots < 1 ||
+            properties[*family].timestampValidBits == 0) {
+            throw std::runtime_error{"Qt Quick graphics queue does not expose GPU timestamps"};
+        }
+        const auto validBits = properties[*family].timestampValidBits;
+        timestampMask_ = UINT64_MAX >> (64 - validBits);
+        timestampPeriod_ = adapter_.getProperties().limits.timestampPeriod;
+        queries_ = device_.createQueryPoolUnique(
+            {{}, vk::QueryType::eTimestamp, static_cast<std::uint32_t>(frameSlots) * 3});
+        sampledSlots_.resize(static_cast<std::size_t>(frameSlots));
+        qInfo("offscreen graphics_queue_family=%u timestamp_bits=%u", *family, validBits);
+    }
+
+    void collectTimestamps(std::uint32_t query)
+    {
+        std::array<std::uint64_t, 3> values{};
+        if (vkGetQueryPoolResults(device_, *queries_, query, 3, sizeof(values), values.data(),
+                                  sizeof(values[0]), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+            throw std::runtime_error{"Qt Quick frame slot timestamps are unavailable"};
+        }
+        const auto duration = [&](auto start, auto end) {
+            return static_cast<double>((end - start) & timestampMask_) * timestampPeriod_ / 1'000'000.0;
+        };
+        offscreenTimings_.add(duration(values[0], values[1]));
+        compositionTimings_.add(duration(values[1], values[2]));
+    }
+
+    void render() noexcept
+    {
+        try {
+#ifdef TRACY_ENABLE
+            ZoneScopedN("Studio offscreen record");
+#endif
+            const ExternalCommands external{window_};
+            const vk::CommandBuffer commandBuffer{sceneGraphHandle<VkCommandBuffer>(
+                window_, QSGRendererInterface::CommandListResource)};
+            const auto state = window_.graphicsStateInfo();
+            if (!queries_) {
+                createQueries(state.framesInFlight);
+            }
+            const auto slot = static_cast<std::uint32_t>(state.currentFrameSlot);
+            const auto query = slot * 3;
+            if (sampledSlots_.at(slot)) {
+                collectTimestamps(query);
+            }
+            commandBuffer.resetQueryPool(*queries_, query, 3);
+            commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries_, query);
+            renderer_.record(commandBuffer, *target_->framebuffer.handle, extent_);
+            commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries_, query + 1);
+            activeSlot_ = slot;
+        } catch (const std::exception& error) {
+            reportFailure(error);
+        }
+    }
+
+    void renderComplete() noexcept
+    {
+        if (!activeSlot_) {
+            return;
+        }
+        try {
+            const ExternalCommands external{window_};
+            const vk::CommandBuffer commands{sceneGraphHandle<VkCommandBuffer>(
+                window_, QSGRendererInterface::CommandListResource)};
+            const auto slot = *activeSlot_;
+            commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries_, slot * 3 + 2);
+            sampledSlots_.at(slot) = true;
+            activeSlot_.reset();
+        } catch (const std::exception& error) {
+            reportFailure(error);
+        }
+    }
+
+    QQuickWindow& window_;
+    vk::PhysicalDevice adapter_;
+    vk::Device device_;
+    TriangleRenderer renderer_;
+    std::unique_ptr<OffscreenTarget> target_;
+    std::unique_ptr<QSGImageNode> imageNode_;
+    vk::UniqueQueryPool queries_;
+    std::vector<bool> sampledSlots_;
+    std::optional<std::uint32_t> activeSlot_;
+    std::uint64_t timestampMask_{};
+    double timestampPeriod_{};
+    kinetik::rendering::Timings offscreenTimings_;
+    kinetik::rendering::Timings compositionTimings_;
+    vk::Extent2D extent_;
+    QMetaObject::Connection connection_;
+    QMetaObject::Connection finishConnection_;
+};
+
+} // namespace
+
+Viewport::Viewport(QQuickItem* parent) : QQuickItem{parent}
+{
+    setFlag(ItemHasContents);
+}
+
+QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
+{
+    if (width() <= 0 || height() <= 0) {
+        delete previous;
+        return nullptr;
+    }
+    try {
+        std::unique_ptr<TextureNode> created;
+        auto* node = static_cast<TextureNode*>(previous);
+        if (!node) {
+            created = std::make_unique<TextureNode>(*window());
+            node = created.get();
+        }
+        const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize();
+        node->resize(pixels.expandedTo({1, 1}));
+        node->setRect(boundingRect());
+        return created ? created.release() : previous;
+    } catch (const std::exception& error) {
+        reportFailure(error);
+        return previous;
+    }
+}
