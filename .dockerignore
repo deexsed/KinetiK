@@ -11,6 +11,8 @@
 !tests/physics/**
 !tests/collision/
 !tests/collision/**
+!tests/vehicle/
+!tests/vehicle/**
 !apps/
 !apps/server/
 !apps/server/**

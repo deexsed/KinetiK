@@ -47,6 +47,7 @@ endif()
 if(BUILD_TESTING)
     add_subdirectory(tests/physics)
     add_subdirectory(tests/collision)
+    add_subdirectory(tests/vehicle)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")

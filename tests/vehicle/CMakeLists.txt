@@ -1,0 +1,21 @@
+add_library(kinetik-vehicle-prototype STATIC vehicle_rig.cpp)
+target_include_directories(kinetik-vehicle-prototype PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(kinetik-vehicle-prototype PUBLIC kinetik-collision-format PRIVATE Jolt)
+
+add_executable(kinetik-vehicle-range vehicle_range.cpp)
+target_link_libraries(kinetik-vehicle-range PRIVATE kinetik-vehicle-prototype Jolt)
+
+if(WIN32)
+    set(range_asset "${CMAKE_CURRENT_BINARY_DIR}/range.kcol")
+    add_test(NAME vehicle.compile-map COMMAND kinetik-forge-collision compile
+        "${CMAKE_CURRENT_SOURCE_DIR}/range.map.json" "${range_asset}")
+    set_tests_properties(vehicle.compile-map PROPERTIES FIXTURES_SETUP vehicle_map TIMEOUT 20)
+    add_test(NAME vehicle.driving-range COMMAND kinetik-vehicle-range "${range_asset}")
+    set_tests_properties(vehicle.driving-range PROPERTIES FIXTURES_REQUIRED vehicle_map TIMEOUT 30)
+else()
+    set(KINETIK_VEHICLE_COLLISION_ASSET "" CACHE FILEPATH "Windows Forge driving-range artifact")
+    if(KINETIK_VEHICLE_COLLISION_ASSET)
+        add_test(NAME vehicle.driving-range COMMAND kinetik-vehicle-range "${KINETIK_VEHICLE_COLLISION_ASSET}")
+        set_tests_properties(vehicle.driving-range PROPERTIES TIMEOUT 30)
+    endif()
+endif()
