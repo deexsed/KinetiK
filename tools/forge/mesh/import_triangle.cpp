@@ -1,10 +1,10 @@
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
 
+#include <kinetik/core/file.hpp>
 #include <kinetik/serialization/triangle_mesh.hpp>
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -12,7 +12,6 @@
 #include <memory>
 #include <stdexcept>
 #include <string_view>
-#include <vector>
 
 namespace {
 
@@ -20,16 +19,14 @@ using kinetik::serialization::TriangleMesh;
 
 TriangleMesh importTriangle(const std::filesystem::path& path)
 {
-    std::ifstream input{path, std::ios::binary | std::ios::ate};
-    const std::streamoff size = input.tellg();
-    if (size <= 0 || size > 64 * 1024) {
-        throw std::runtime_error{"Invalid size for the triangle glTF"};
+    const auto bytes = kinetik::core::readBoundedFile(path, 1, 64 * 1024);
+    if (!bytes) {
+        throw std::runtime_error{bytes.error() == kinetik::core::FileReadError::incompleteRead
+            ? "Cannot read the triangle glTF"
+            : "Cannot open triangle glTF, or file size is invalid"};
     }
-    std::vector<char> json(static_cast<std::size_t>(size));
-    if (!input.seekg(0) || !input.read(json.data(), size)) {
-        throw std::runtime_error{"Cannot read the triangle glTF"};
-    }
-    if (std::ranges::contains(json, '\0') || !nlohmann::json::accept(json)) {
+    const std::string_view json{reinterpret_cast<const char*>(bytes->data()), bytes->size()};
+    if (json.contains('\0') || !nlohmann::json::accept(json)) {
         throw std::runtime_error{"Invalid UTF-8 JSON in the triangle glTF"};
     }
 

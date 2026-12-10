@@ -1,5 +1,6 @@
 #include <kinetik/serialization/collision_asset.hpp>
 
+#include <kinetik/core/file.hpp>
 #include <kinetik/core/hex.hpp>
 
 #include "little_endian.hpp"
@@ -10,7 +11,6 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
-#include <fstream>
 #include <limits>
 #include <stdexcept>
 
@@ -171,18 +171,13 @@ CollisionAsset decodeCollisionAsset(std::span<const std::byte> bytes)
 
 CollisionAsset readCollisionAsset(const std::filesystem::path& path)
 {
-    std::ifstream input{path, std::ios::binary | std::ios::ate};
-    const std::streamoff size = input.tellg();
-    if (size < static_cast<std::streamoff>(headerSize + payloadPrefix) ||
-        size > static_cast<std::streamoff>(maxBytes)) {
-        throw std::runtime_error{"Cannot open collision resource or size is out of bounds"};
+    const auto bytes = core::readBoundedFile(path, headerSize + payloadPrefix, maxBytes);
+    if (!bytes) {
+        throw std::runtime_error{bytes.error() == core::FileReadError::incompleteRead
+            ? "Cannot read complete collision resource"
+            : "Cannot open collision resource or size is out of bounds"};
     }
-    std::vector<std::byte> data(static_cast<std::size_t>(size));
-    if (!input.seekg(0) || !input.read(reinterpret_cast<char*>(data.data()), size) ||
-        input.peek() != std::char_traits<char>::eof() || input.bad()) {
-        throw std::runtime_error{"Cannot read complete collision resource"};
-    }
-    return decodeCollisionAsset(data);
+    return decodeCollisionAsset(*bytes);
 }
 
 } // namespace kinetik::serialization

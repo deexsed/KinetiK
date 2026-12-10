@@ -8,7 +8,7 @@ FetchContent_MakeAvailable(cgltf)
 
 add_executable(kinetik-forge-mesh import_triangle.cpp)
 target_include_directories(kinetik-forge-mesh SYSTEM PRIVATE "${cgltf_SOURCE_DIR}")
-target_link_libraries(kinetik-forge-mesh PRIVATE kinetik-triangle-mesh-format nlohmann_json::nlohmann_json)
+target_link_libraries(kinetik-forge-mesh PRIVATE kinetik-core kinetik-triangle-mesh-format nlohmann_json::nlohmann_json)
 
 if(BUILD_TESTING)
     add_executable(kinetik-triangle-mesh-check "${PROJECT_SOURCE_DIR}/tests/assets/triangle_mesh_check.cpp")

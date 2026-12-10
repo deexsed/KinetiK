@@ -1,3 +1,4 @@
+#include <kinetik/core/file.hpp>
 #include <kinetik/core/uuid.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
 
@@ -30,7 +31,7 @@ using kinetik::serialization::revisionHex;
 using kinetik::serialization::StaticBox;
 using kinetik::serialization::validateStaticBox;
 
-constexpr std::streamoff maxSourceBytes = 2 * 1024 * 1024;
+constexpr std::size_t maxSourceBytes = 2 * 1024 * 1024;
 
 struct SourceMap {
     Uuid id;
@@ -74,15 +75,13 @@ std::array<float, Size> readComponents(const Json& values)
 
 SourceMap readMap(const std::filesystem::path& path)
 {
-    std::ifstream input{path, std::ios::binary | std::ios::ate};
-    const std::streamoff size = input.tellg();
-    if (size <= 0 || size > maxSourceBytes) {
-        throw std::runtime_error{"Cannot open source map, or file size is invalid"};
+    const auto bytes = kinetik::core::readBoundedFile(path, 1, maxSourceBytes);
+    if (!bytes) {
+        throw std::runtime_error{bytes.error() == kinetik::core::FileReadError::incompleteRead
+            ? "Cannot read complete source map"
+            : "Cannot open source map, or file size is invalid"};
     }
-    std::string text(static_cast<std::size_t>(size), '\0');
-    if (!input.seekg(0) || !input.read(text.data(), size) || input.peek() != std::char_traits<char>::eof() || input.bad()) {
-        throw std::runtime_error{"Cannot read complete source map"};
-    }
+    const std::string_view text{reinterpret_cast<const char*>(bytes->data()), bytes->size()};
     if (text.contains('\0')) {
         throw std::runtime_error{"Source map contains a NUL byte"};
     }
