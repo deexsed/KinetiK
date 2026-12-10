@@ -18,6 +18,8 @@
 #endif
 
 #include <array>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -27,6 +29,8 @@ namespace {
 
 using kinetik::rendering::TriangleRenderer;
 using kinetik::rendering::EditorCamera;
+using kinetik::studio::ScreenPoint;
+using kinetik::studio::WorldPoint;
 constexpr auto colorFormat = vk::Format::eR8G8B8A8Srgb;
 constexpr auto qtTextureFormat = vk::Format::eR8G8B8A8Unorm;
 constexpr auto sampleLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
@@ -153,13 +157,9 @@ public:
 
     void setRect(const QRectF& bounds) { imageNode_->setRect(bounds); }
     void setCamera(const EditorCamera& camera) { camera_ = camera; }
-    void setGuides(bool enabled, const std::optional<QVector3D>& selection)
+    void setGuides(bool enabled, const std::optional<QVector3D>& selection, const Viewport::TranslateHandles& handles,
+                   std::optional<std::size_t> activeAxis)
     {
-        if (debugDraw_ == enabled && selection_ == selection) {
-            return;
-        }
-        debugDraw_ = enabled;
-        selection_ = selection;
         guides_.clear();
         const auto add = [&](const auto& start, const auto& end, const auto& color) {
             if (!guides_.line(start, end, color)) {
@@ -183,9 +183,39 @@ public:
             add(std::array{0.0f, 0.0f, -side}, std::array{0.0f, 0.0f, side}, std::array{0.06f, 0.28f, 0.75f, 1.0f});
             add(std::array{0.0f, 0.0f, 0.0f}, std::array{0.0f, 1.0f, 0.0f}, std::array{0.08f, 0.55f, 0.18f, 1.0f});
         }
-        if (selection) {
+        const auto addWorldLine = [&](const WorldPoint& from, const WorldPoint& to, const std::array<float, 4>& color) {
+            const auto toFloat = [](const WorldPoint& point) {
+                return std::array{static_cast<float>(point[0]), static_cast<float>(point[1]), static_cast<float>(point[2])};
+            };
+            add(toFloat(from), toFloat(to), color);
+        };
+        constexpr std::array axisColors{std::array{0.92f, 0.08f, 0.06f, 1.0f},
+                                        std::array{0.09f, 0.82f, 0.26f, 1.0f},
+                                        std::array{0.10f, 0.42f, 1.0f, 1.0f}};
+        constexpr std::array highlight{0.92f, 0.54f, 0.10f, 1.0f};
+        bool hasHandles = false;
+        for (const auto& handle : handles) {
+            if (!handle) {
+                continue;
+            }
+            hasHandles = true;
+            const auto axis = handle->axis;
+            const auto& color = activeAxis == axis ? highlight : axisColors[axis];
+            addWorldLine(handle->start, handle->end, color);
+            auto headBase = handle->end;
+            const double length = handle->end[axis] - handle->start[axis];
+            headBase[axis] -= length * 0.2;
+            for (const auto crossAxis : {(axis + 1) % 3, (axis + 2) % 3}) {
+                auto low = headBase;
+                auto high = headBase;
+                low[crossAxis] -= length * 0.07;
+                high[crossAxis] += length * 0.07;
+                addWorldLine(low, handle->end, color);
+                addWorldLine(high, handle->end, color);
+            }
+        }
+        if (selection && !hasHandles) {
             constexpr float radius = 0.14f;
-            constexpr std::array highlight{0.92f, 0.54f, 0.10f, 1.0f};
             const std::array origin{selection->x(), selection->y(), selection->z()};
             for (std::size_t axis = 0; axis < origin.size(); ++axis) {
                 auto low = origin;
@@ -290,8 +320,6 @@ private:
     kinetik::rendering::Timings offscreenTimings_;
     kinetik::rendering::Timings compositionTimings_;
     vk::Extent2D extent_;
-    bool debugDraw_{};
-    std::optional<QVector3D> selection_;
     kinetik::rendering::DebugDraw guides_;
     EditorCamera camera_;
     QMetaObject::Connection connection_;
@@ -303,7 +331,7 @@ private:
 Viewport::Viewport(QQuickItem* parent) : QQuickItem{parent}
 {
     setFlag(ItemHasContents);
-    setAcceptedMouseButtons(Qt::RightButton | Qt::MiddleButton);
+    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
 }
 
 void Viewport::setDebugDraw(bool enabled)
@@ -312,6 +340,15 @@ void Viewport::setDebugDraw(bool enabled)
         debugDraw_ = enabled;
         update();
         emit debugDrawChanged();
+    }
+}
+
+void Viewport::setGridSnap(bool enabled)
+{
+    if (gridSnap_ != enabled) {
+        cancelTranslation();
+        gridSnap_ = enabled;
+        emit gridSnapChanged();
     }
 }
 
@@ -342,12 +379,65 @@ void Viewport::setDocument(StudioDocument* document)
 
 void Viewport::refreshSelection()
 {
+    cancelTranslation();
     selectionOrigin_ = document_ ? document_->selectedWorldPosition() : std::nullopt;
+    translationAvailable_ = selectionOrigin_ && document_->canTranslateSelection();
     update();
+}
+
+std::optional<QVector3D> Viewport::displayedSelection() const
+{
+    auto position = selectionOrigin_;
+    if (position && translation_) {
+        const auto axis = static_cast<int>(translation_->handle.axis);
+        (*position)[axis] = static_cast<float>(static_cast<double>((*position)[axis]) + translation_->delta);
+    }
+    return position;
+}
+
+Viewport::TranslateHandles Viewport::translationHandles() const
+{
+    const auto origin = displayedSelection();
+    if (!translationAvailable_ || !origin || !window() || width() <= 0.0 || height() <= 0.0) {
+        return {};
+    }
+    const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize().expandedTo({1, 1});
+    const auto aspect = static_cast<float>(pixels.width()) / static_cast<float>(pixels.height());
+    return kinetik::studio::translationHandles(camera_.viewProjection(aspect),
+                                               {origin->x(), origin->y(), origin->z()}, width(), height());
+}
+
+bool Viewport::cancelTranslation()
+{
+    if (!translation_) {
+        return false;
+    }
+    translation_.reset();
+    unsetCursor();
+    setKeepMouseGrab(false);
+    update();
+    return true;
+}
+
+bool Viewport::updateTranslation(const QPointF& pointer)
+{
+    const auto delta = kinetik::studio::translationDelta(translation_->handle, translation_->start,
+        {pointer.x(), pointer.y()}, gridSnap_ ? std::optional{1.0} : std::nullopt);
+    constexpr auto limit = std::numeric_limits<float>::max();
+    if (!delta || std::abs(*delta) > limit ||
+        std::abs(translation_->handle.start[translation_->handle.axis] + *delta) > limit) {
+        return false;
+    }
+    if (*delta != translation_->delta) {
+        translation_->delta = *delta;
+        update();
+    }
+    return true;
 }
 
 bool Viewport::frameSelection()
 {
+    cancelTranslation();
     if (!selectionOrigin_ || !camera_.frame({selectionOrigin_->x(), selectionOrigin_->y(), selectionOrigin_->z()})) {
         return false;
     }
@@ -358,6 +448,7 @@ bool Viewport::frameSelection()
 
 void Viewport::resetCamera()
 {
+    cancelTranslation();
     endCameraDrag();
     camera_ = EditorCamera{};
     update();
@@ -365,8 +456,23 @@ void Viewport::resetCamera()
 
 void Viewport::mousePressEvent(QMouseEvent* event)
 {
-    if (cameraButton_ != Qt::NoButton || (event->button() != Qt::RightButton && event->button() != Qt::MiddleButton)) {
+    if (cameraButton_ != Qt::NoButton || translation_) {
         event->ignore();
+        return;
+    }
+    if (event->button() == Qt::LeftButton) {
+        const ScreenPoint point{event->position().x(), event->position().y()};
+        const auto handles = translationHandles();
+        if (const auto handle = kinetik::studio::pickTranslationHandle(handles, point)) {
+            translation_ = TranslationDrag{*handle, handles, point, document_->selectedId()};
+            setKeepMouseGrab(true);
+            setCursor(QCursor{Qt::ClosedHandCursor});
+            forceActiveFocus(Qt::MouseFocusReason);
+            update();
+            event->accept();
+        } else {
+            event->ignore();
+        }
         return;
     }
     cameraButton_ = event->button();
@@ -379,6 +485,16 @@ void Viewport::mousePressEvent(QMouseEvent* event)
 
 void Viewport::mouseMoveEvent(QMouseEvent* event)
 {
+    if (translation_) {
+        if (event->buttons().testFlag(Qt::LeftButton)) {
+            updateTranslation(event->position());
+            event->accept();
+        } else {
+            cancelTranslation();
+            event->ignore();
+        }
+        return;
+    }
     if (cameraButton_ == Qt::NoButton || !event->buttons().testFlag(cameraButton_)) {
         endCameraDrag();
         event->ignore();
@@ -396,6 +512,19 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
 
 void Viewport::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (translation_ && event->button() == Qt::LeftButton) {
+        const bool accepted = updateTranslation(event->position());
+        const auto completed = *translation_;
+        cancelTranslation();
+        if (accepted && document_ && completed.delta != 0.0) {
+            QVector3D delta;
+            delta[static_cast<int>(completed.handle.axis)] = static_cast<float>(completed.delta);
+            // The document publishes an error message if the commit is rejected.
+            static_cast<void>(document_->translateSelectedWorld(completed.entityId, delta));
+        }
+        event->accept();
+        return;
+    }
     if (event->button() != cameraButton_) {
         event->ignore();
         return;
@@ -406,6 +535,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
 
 void Viewport::mouseUngrabEvent()
 {
+    cancelTranslation();
     endCameraDrag();
 }
 
@@ -420,6 +550,10 @@ void Viewport::endCameraDrag()
 
 void Viewport::wheelEvent(QWheelEvent* event)
 {
+    if (translation_) {
+        event->accept();
+        return;
+    }
     const double steps = event->pixelDelta().isNull() ? event->angleDelta().y() / 120.0 : event->pixelDelta().y() / 40.0;
     if (steps == 0.0) {
         event->ignore();
@@ -429,6 +563,14 @@ void Viewport::wheelEvent(QWheelEvent* event)
         update();
     }
     event->accept();
+}
+
+void Viewport::geometryChange(const QRectF& geometry, const QRectF& previous)
+{
+    QQuickItem::geometryChange(geometry, previous);
+    if (geometry.size() != previous.size()) {
+        cancelTranslation();
+    }
 }
 
 QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
@@ -447,7 +589,19 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize();
         node->resize(pixels.expandedTo({1, 1}));
         node->setRect(boundingRect());
-        node->setGuides(debugDraw_, selectionOrigin_);
+        auto handles = translation_ ? translation_->originalHandles : translationHandles();
+        std::optional<std::size_t> activeAxis;
+        if (translation_) {
+            activeAxis = translation_->handle.axis;
+            // Preserve the geometry held by the pointer while its world depth changes.
+            for (auto& handle : handles) {
+                if (handle) {
+                    handle->start[*activeAxis] += translation_->delta;
+                    handle->end[*activeAxis] += translation_->delta;
+                }
+            }
+        }
+        node->setGuides(debugDraw_, displayedSelection(), handles, activeAxis);
         node->setCamera(camera_);
         return created ? created.release() : previous;
     } catch (const std::exception& error) {

@@ -239,6 +239,16 @@ Controls.ApplicationWindow {
                 Controls.ToolTip.text: qsTr("Frame selection (F)")
             }
             EditorButton {
+                objectName: "gridSnapControl"
+                text: qsTr("Snap 1 m")
+                icon.source: "qrc:/studio/icons/snap.svg"
+                checkable: true
+                checked: viewport.gridSnap
+                onClicked: viewport.gridSnap = checked
+                Controls.ToolTip.visible: hovered
+                Controls.ToolTip.text: qsTr("Snap movement to metre marks along the dragged axis")
+            }
+            EditorButton {
                 objectName: "guideControl"
                 text: qsTr("Guides")
                 icon.source: "qrc:/studio/icons/grid.svg"
@@ -319,7 +329,10 @@ Controls.ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             focus: true
-            Keys.onEscapePressed: studio.document.selectedId = ""
+            Keys.onEscapePressed: {
+                if (!viewport.cancelTranslation())
+                    studio.document.selectedId = ""
+            }
             Keys.onPressed: event => {
                 if (event.isAutoRepeat)
                     return

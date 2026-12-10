@@ -13,18 +13,25 @@ set(studio_logo "${PROJECT_SOURCE_DIR}/assets/branding/studio-dark.svg")
 set(studio_icon "${PROJECT_SOURCE_DIR}/assets/branding/studio-app.png")
 set(entity_icon "${PROJECT_SOURCE_DIR}/assets/studio/icons/entity.svg")
 set(grid_icon "${PROJECT_SOURCE_DIR}/assets/studio/icons/grid.svg")
+set(snap_icon "${PROJECT_SOURCE_DIR}/assets/studio/icons/snap.svg")
 set_source_files_properties("${studio_logo}" PROPERTIES QT_RESOURCE_ALIAS "studio/branding/studio-dark.svg")
 set_source_files_properties("${studio_icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/branding/studio-app.png")
 set_source_files_properties("${entity_icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/icons/entity.svg")
 set_source_files_properties("${grid_icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/icons/grid.svg")
+set_source_files_properties("${snap_icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/icons/snap.svg")
 qt_add_resources(kinetik-studio-spike "studio-spike"
     PREFIX "/"
-    FILES Main.qml "${studio_logo}" "${studio_icon}" "${entity_icon}" "${grid_icon}")
+    FILES Main.qml "${studio_logo}" "${studio_icon}" "${entity_icon}" "${grid_icon}" "${snap_icon}")
 
 if(BUILD_TESTING)
     add_executable(kinetik-scene-document-check "${PROJECT_SOURCE_DIR}/tests/studio/scene_document.cpp")
     target_link_libraries(kinetik-scene-document-check PRIVATE kinetik-studio-document)
     add_test(NAME studio.scene-document COMMAND kinetik-scene-document-check)
+
+    add_executable(kinetik-translate-gizmo-check "${PROJECT_SOURCE_DIR}/tests/studio/translate_gizmo.cpp")
+    target_include_directories(kinetik-translate-gizmo-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(kinetik-translate-gizmo-check PRIVATE kinetik-rendering-camera)
+    add_test(NAME studio.translate-gizmo COMMAND kinetik-translate-gizmo-check)
 
     qt_add_executable(kinetik-studio-document-check
         "${PROJECT_SOURCE_DIR}/tests/studio/studio_document.cpp" studio_document.cpp studio_document.hpp)
