@@ -1,4 +1,10 @@
-add_library(kinetik-core STATIC src/file.cpp src/log.cpp src/uuid.cpp src/version.cpp)
+add_library(kinetik-core STATIC src/file.cpp src/job_queue.cpp src/log.cpp src/uuid.cpp src/version.cpp)
 target_include_directories(kinetik-core PUBLIC include)
 target_compile_features(kinetik-core PUBLIC cxx_std_23)
 target_compile_definitions(kinetik-core PRIVATE KINETIK_VERSION="${PROJECT_VERSION}")
+
+if(BUILD_TESTING)
+    add_executable(kinetik-job-queue-tests tests/job_queue.cpp)
+    target_link_libraries(kinetik-job-queue-tests PRIVATE kinetik-core)
+    add_test(NAME core.job-queue COMMAND kinetik-job-queue-tests)
+endif()
