@@ -1,8 +1,8 @@
 # ADR 0004 · Общий Vulkan Renderer для Sandbox и Studio
 
-**Статус** Sandbox подтверждён на RTX 3090 Ti. Приёмка Studio и общих требований жизненного цикла зависит от результата синхронизационной валидации Qt Quick.
+**Статус** Принято для Phase 1 на RTX 3090 Ti. Studio подтверждена с исправлением QtBase 6.12.1, описанным ниже.
 
-Sandbox создаёт Vulkan instance и устройство с одной очередью graphics/present. Целевой API прототипа Vulkan 1.3, обязательное расширение устройства `VK_KHR_swapchain`. GPU-замеры требуют ненулевого числа valid timestamp bits. Дополнительные features устройства Sandbox не запрашивает. Проверенный профиль конкретного GPU и версии инструментов приведены в [Phase 1](../roadmap/phase-1.md).
+Минимальный профиль Windows Phase 1 включает Vulkan 1.3, очередь graphics/present, `VK_KHR_swapchain`, поддержку 4× MSAA для выбранного цветового attachment и ненулевое число valid timestamp bits для GPU-замеров. Sandbox создаёт instance и устройство, запрашивая только этот базовый профиль. Для Studio проверен `R8G8B8A8_UNORM` с отдельным однообразцовым изображением, доступным как sampled image. DXC и SPIRV-Tools используют `vulkan1.3`. Проверенный профиль конкретного GPU и версии инструментов приведены в [Phase 1](../roadmap/phase-1.md).
 
 Renderer заимствует физическое и логическое устройство и записывает одну и ту же отрисовку в любом подходящем command buffer. Два прохода используют 4× MSAA с аппаратным resolve в однообразцовое изображение. SDL3 выделяет swapchain и использует финальный layout `PRESENT_SRC_KHR`. Qt Quick владеет устройством, очередью, основным command buffer и swapchain. На потоке scene graph viewport выделяет своё offscreen-изображение и отдаёт его QML как не владеющую Vulkan-изображением текстуру с финальным layout `SHADER_READ_ONLY_OPTIMAL`. Рендеринг viewport и композиция идут в одном command buffer до и во время основного прохода Qt Quick. Перед записью вне Qt QML рендера используется `beginExternalCommands`, затем запрашивается текущий command buffer.
 
@@ -20,4 +20,6 @@ Qt 6.12.0 воспроизводит `VUID-VkImageCreateInfo-initialLayout-12478
 
 Изолированный QRhi-прогон загрузил собранную с патчем `Qt6Gui.dll` и завершил пять пустых кадров и пять кадров с проходом очистки. Оба прогона на втором мониторе прошли синхронизационную валидацию. Путь загруженной библиотеки и результаты сохранены в `build/qt-rhi-investigation/rhi-patched-empty.log` и `rhi-patched-pass.log`.
 
-Для проверки окна Studio нужен согласованный локальный SDK QtBase, QtShaderTools и QtDeclarative. Соберите модули в отдельном префиксе, сконфигурируйте KinetiK с этим префиксом и повторите `kinetik-studio-spike --exercise` при `VK_LAYER_VALIDATE_SYNC=1`.
+Проверенный локальный SDK собран из QtBase, QtShaderTools, QtSvg и QtDeclarative 6.12.1 в конфигурации Release. Для модулей Qt на MSVC используйте короткий путь каталога сборки. Имена генерируемых объектов Qt Quick могут превысить предел длины пути MSVC. Сконфигурируйте KinetiK с префиксом локального SDK и повторите `kinetik-studio-spike --exercise` при `VK_LAYER_VALIDATE_SYNC=1`.
+
+Studio загрузила `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Quick.dll` и `Qt6QuickControls2.dll` из этого префикса. На втором мониторе DELL S2240L оба прогона при 1× и 1,5× подтвердили ввод и пересоздание окна и завершились с `validation_errors=0`. Пути DLL, вывод приложения и тайминги сохранены в `build/qt-rhi-investigation/studio-patched-installed-*.log`.
