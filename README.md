@@ -1,6 +1,6 @@
 # KinetiK
 
-Инфраструктура движка и инструментов для BTR: Build to Roll. Phase 0 даёт минимальные исполняемые цели и общую библиотеку C++23.
+Инфраструктура движка и инструментов для BTR: Build to Roll. Phase 1 добавляет проверяемые прототипы графики, физики, ресурсов и сети.
 
 ## Windows x64
 
@@ -14,13 +14,32 @@ ctest --preset windows-debug
 
 Для RelWithDebInfo используйте `windows-dev` во всех трёх командах. Точка входа находится в `build/windows-debug/apps/sandbox/kinetik-sandbox.exe`, тест выполняет её напрямую.
 
+### Vulkan Sandbox и Studio
+
+Проверка использует Vulkan SDK 1.4.363.1 и инструменты DXC и SPIRV-Tools из его каталога `Bin`. Перед запуском установите `VULKAN_SDK` в путь к SDK, если установщик ещё не обновил окружение текущего терминала.
+
+```powershell
+$env:VULKAN_SDK = 'C:\VulkanSDK\1.4.363.1'
+cmake --preset windows-dev -B build/phase1-graphics -DBUILD_TESTING=OFF -DKINETIK_VULKAN_SPIKE=ON
+rtk err cmake --build build/phase1-graphics --target kinetik-sandbox-vulkan kinetik-phase1-bundles
+$env:VK_LAYER_VALIDATE_SYNC = '1'
+./build/phase1-graphics/apps/sandbox/kinetik-sandbox-vulkan.exe 300
+./build/phase1-graphics/apps/sandbox/kinetik-sandbox-vulkan.exe 240 --exercise
+```
+
+Sandbox рисует импортированную Forge модель glTF через общий Renderer с 4× MSAA. Команда `--exercise` меняет размер, сворачивает и восстанавливает окно. При наличии двух мониторов окно открывается на втором. Архивы `windows-client.zip` и `linux-server.zip` лежат в `build/phase1-graphics/phase1-bundles` и содержат общую ревизию коллизии.
+
+Для сборки viewport добавьте `-DKINETIK_STUDIO_SPIKE=ON -DCMAKE_PREFIX_PATH=C:/Qt/6.12.1/msvc2022_64` к конфигурации и соберите `kinetik-studio-spike`. При запуске добавьте `bin` этого Qt SDK в PATH. Аргумент `--exercise` проверяет изменение размера, скрытие, показ и закрытие окна. Ошибки Khronos Validation приводят к ненулевому коду выхода. Результат и открытые дефекты Qt приведены в [проверках Phase 1](docs/roadmap/phase-1.md).
+
+Для CPU-трассы сконфигурируйте нужную сборку с `-DKINETIK_TRACY=ON` и используйте Tracy 0.15.0 на `127.0.0.1`. Инструменты и команды локального анализа перечислены в [AGENTS.md](AGENTS.md).
+
 ## Linux x86-64
 
 Из корня проекта с доступом к Docker Engine в режиме Linux containers. Сборка внутри контейнера использует те же CMake presets, запускает CTest в Release и под ASan/UBSan. Второй вызов запускает установленный бинарник в отдельном headless-образе без сети.
 
 ```sh
-docker build --platform linux/amd64 -f deployment/linux/Dockerfile -t kinetik-server:phase0 .
-docker run --rm --network none kinetik-server:phase0
+docker build --platform linux/amd64 -f deployment/linux/Dockerfile -t kinetik-server:phase1 .
+docker run --rm --network none kinetik-server:phase1
 ```
 
 Для нативной сборки с GCC 14, CMake 3.25+ и Ninja задайте один из двух presets во всех командах.
@@ -32,5 +51,7 @@ ctest --preset linux-server-release
 ```
 
 Для запуска с санитайзерами используйте `linux-server-sanitize`.
+
+Для проверки Windows Forge артефакта соберите также Docker target `build` и примонтируйте каталог с `.kcol` на чтение. `kinetik-collision-check` проводит физические запросы Jolt. `kinetik-game-server --collision` загружает те же данные и печатает UUID карты, ревизию и число коробок.
 
 [Политика платформ](docs/architecture/platform-policy.md) · [Границы модулей](docs/architecture/module-boundaries.md) · [Статус Phase 0](docs/roadmap/phase-0.md) · [Проверки Phase 1](docs/roadmap/phase-1.md)
