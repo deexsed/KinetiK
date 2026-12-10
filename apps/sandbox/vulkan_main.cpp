@@ -169,8 +169,8 @@ private:
     vk::Device device_;
 };
 
-void runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface,
-               unsigned frameLimit, bool exercise)
+unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface,
+                   unsigned frameLimit, bool exercise)
 {
     const auto adapter = selectAdapter(instance, surface);
     const auto properties = adapter.device.getProperties();
@@ -354,6 +354,68 @@ void runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface
     frameMs.report("frame");
     cpuMs.report("cpu_record_submit");
     gpuMs.report("gpu");
+    return rendered;
+}
+
+std::optional<unsigned> runSandbox(unsigned frames, bool exercise)
+{
+    const Video video;
+    const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{
+        SDL_CreateWindow("KinetiK - Vulkan triangle", 960, 540,
+                         SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                             SDL_WINDOW_HIDDEN),
+        SDL_DestroyWindow};
+    if (!window) {
+        throw std::runtime_error{SDL_GetError()};
+    }
+    int displayCount = 0;
+    const std::unique_ptr<SDL_DisplayID, decltype(&SDL_free)> displays{
+        SDL_GetDisplays(&displayCount), SDL_free};
+    if (!displays) {
+        throw std::runtime_error{SDL_GetError()};
+    }
+    if (displayCount > 1) {
+        const auto primary = SDL_GetPrimaryDisplay();
+        const auto secondary = std::find_if(displays.get(), displays.get() + displayCount,
+                                            [primary](auto display) { return display != primary; });
+        if (secondary != displays.get() + displayCount) {
+            const auto centered = SDL_WINDOWPOS_CENTERED_DISPLAY(*secondary);
+            if (!SDL_SetWindowPosition(window.get(), centered, centered)) {
+                throw std::runtime_error{SDL_GetError()};
+            }
+        }
+    }
+    if (!SDL_ShowWindow(window.get())) {
+        throw std::runtime_error{SDL_GetError()};
+    }
+    std::cout << "display=" << SDL_GetDisplayForWindow(window.get())
+              << " primary_display=" << SDL_GetPrimaryDisplay() << '\n';
+    std::uint32_t count{};
+    const auto required = SDL_Vulkan_GetInstanceExtensions(&count);
+    if (!required) {
+        throw std::runtime_error{SDL_GetError()};
+    }
+    std::vector<const char*> extensions(required, required + count);
+    extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    const vk::ApplicationInfo appInfo{"KinetiK Sandbox", 0, "KinetiK", 0, VK_API_VERSION_1_3};
+    constexpr auto validationLayer = "VK_LAYER_KHRONOS_validation";
+    auto instance = vk::createInstanceUnique({{}, &appInfo, validationLayer, extensions});
+    const VulkanValidation validation{*instance};
+    unsigned rendered;
+    {
+        VkSurfaceKHR rawSurface{};
+        if (!SDL_Vulkan_CreateSurface(window.get(), *instance, nullptr, &rawSurface)) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+        const vk::UniqueSurfaceKHR surface{vk::SurfaceKHR{rawSurface}, {*instance}};
+        rendered = runWindow(window.get(), *instance, *surface, frames, exercise);
+    }
+    const auto errors = validation.errors();
+    std::cout << "validation_errors=" << errors << '\n';
+    if (errors != 0) {
+        return std::nullopt;
+    }
+    return rendered;
 }
 
 } // namespace
@@ -371,59 +433,18 @@ int main(int argc, char** argv)
                 throw std::runtime_error{"Usage: kinetik-sandbox-vulkan [positive-frame-count [--exercise]]"};
             }
         }
-        const Video video;
-        const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{
-            SDL_CreateWindow("KinetiK - Vulkan triangle", 960, 540,
-                             SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
-                                 SDL_WINDOW_HIDDEN),
-            SDL_DestroyWindow};
-        if (!window) {
-            throw std::runtime_error{SDL_GetError()};
+        if (!runSandbox(frames, exercise)) {
+            return EXIT_FAILURE;
         }
-        int displayCount = 0;
-        const std::unique_ptr<SDL_DisplayID, decltype(&SDL_free)> displays{
-            SDL_GetDisplays(&displayCount), SDL_free};
-        if (!displays) {
-            throw std::runtime_error{SDL_GetError()};
-        }
-        if (displayCount > 1) {
-            const auto primary = SDL_GetPrimaryDisplay();
-            const auto secondary = std::find_if(displays.get(), displays.get() + displayCount,
-                                                [primary](auto display) { return display != primary; });
-            if (secondary != displays.get() + displayCount) {
-                const auto centered = SDL_WINDOWPOS_CENTERED_DISPLAY(*secondary);
-                if (!SDL_SetWindowPosition(window.get(), centered, centered)) {
-                    throw std::runtime_error{SDL_GetError()};
-                }
+        if (exercise) {
+            constexpr unsigned recreatedFrames = 60;
+            if (runSandbox(recreatedFrames, false) != recreatedFrames) {
+                std::cerr << "Sandbox recreation did not complete the requested frames\n";
+                return EXIT_FAILURE;
             }
+            std::cout << "window_recreated=1 frames=" << recreatedFrames << '\n';
         }
-        if (!SDL_ShowWindow(window.get())) {
-            throw std::runtime_error{SDL_GetError()};
-        }
-        std::cout << "display=" << SDL_GetDisplayForWindow(window.get())
-                  << " primary_display=" << SDL_GetPrimaryDisplay() << '\n';
-        std::uint32_t count{};
-        const auto required = SDL_Vulkan_GetInstanceExtensions(&count);
-        if (!required) {
-            throw std::runtime_error{SDL_GetError()};
-        }
-        std::vector<const char*> extensions(required, required + count);
-        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-        const vk::ApplicationInfo appInfo{"KinetiK Sandbox", 0, "KinetiK", 0, VK_API_VERSION_1_3};
-        constexpr auto validationLayer = "VK_LAYER_KHRONOS_validation";
-        auto instance = vk::createInstanceUnique({{}, &appInfo, validationLayer, extensions});
-        const VulkanValidation validation{*instance};
-        {
-            VkSurfaceKHR rawSurface{};
-            if (!SDL_Vulkan_CreateSurface(window.get(), *instance, nullptr, &rawSurface)) {
-                throw std::runtime_error{SDL_GetError()};
-            }
-            const vk::UniqueSurfaceKHR surface{vk::SurfaceKHR{rawSurface}, {*instance}};
-            runWindow(window.get(), *instance, *surface, frames, exercise);
-        }
-        const auto errors = validation.errors();
-        std::cout << "validation_errors=" << errors << '\n';
-        return errors == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+        return EXIT_SUCCESS;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return EXIT_FAILURE;

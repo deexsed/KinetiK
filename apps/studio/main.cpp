@@ -92,7 +92,24 @@ int main(int argc, char** argv) try
             QTimer::singleShot(800, window, [window] { window->resize(720, 420); });
             QTimer::singleShot(1600, window, &QQuickWindow::hide);
             QTimer::singleShot(2400, window, &QQuickWindow::show);
-            QTimer::singleShot(4000, window, &QQuickWindow::close);
+            QTimer::singleShot(3200, window, [window] {
+                window->hide();
+                window->destroy();
+                if (window->handle()) {
+                    qCritical("Studio native window destruction failed");
+                    QCoreApplication::exit(EXIT_FAILURE);
+                }
+            });
+            QTimer::singleShot(4000, window, &QQuickWindow::show);
+            QTimer::singleShot(4800, window, [window] {
+                const bool recreated = window->handle() && window->isExposed();
+                qInfo("window_recreated=%d", recreated);
+                if (!recreated) {
+                    QCoreApplication::exit(EXIT_FAILURE);
+                } else {
+                    window->close();
+                }
+            });
         }
         result = app.exec();
     }
