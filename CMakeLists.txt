@@ -36,7 +36,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(CTest)
+option(KINETIK_TRACY "Enable local, on-demand Tracy profiling" OFF)
 option(KINETIK_NETWORK_SPIKE "Build the direct UDP prototype" OFF)
+if(KINETIK_TRACY)
+    include(cmake/Tracy.cmake)
+endif()
 
 add_subdirectory(engine/core)
 add_subdirectory(engine/serialization)

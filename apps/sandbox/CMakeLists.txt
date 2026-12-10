@@ -23,4 +23,7 @@ if(KINETIK_VULKAN_SPIKE)
 
     add_executable(kinetik-sandbox-vulkan vulkan_main.cpp)
     target_link_libraries(kinetik-sandbox-vulkan PRIVATE kinetik-vulkan SDL3::SDL3-static)
+    if(KINETIK_TRACY)
+        target_link_libraries(kinetik-sandbox-vulkan PRIVATE Tracy::TracyClient)
+    endif()
 endif()

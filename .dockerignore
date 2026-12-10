@@ -6,6 +6,8 @@
 !engine/core/**
 !engine/serialization/
 !engine/serialization/**
+!cmake/
+!cmake/**
 !tests/
 !tests/physics/
 !tests/physics/**

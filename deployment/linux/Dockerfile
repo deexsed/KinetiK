@@ -11,6 +11,7 @@ WORKDIR /src
 COPY CMakeLists.txt CMakePresets.json ./
 COPY engine/core engine/core
 COPY engine/serialization engine/serialization
+COPY cmake cmake
 COPY tests/physics tests/physics
 COPY tests/collision tests/collision
 COPY tests/vehicle tests/vehicle
