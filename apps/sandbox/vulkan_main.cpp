@@ -1,0 +1,369 @@
+#include <kinetik/rendering/triangle_renderer.hpp>
+#include <kinetik/rendering/timings.hpp>
+#include <kinetik/rendering/vulkan_validation.hpp>
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <SDL3/SDL_vulkan.h>
+
+#ifdef TRACY_ENABLE
+#include <tracy/Tracy.hpp>
+#endif
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+using kinetik::rendering::TriangleRenderer;
+using kinetik::rendering::Timings;
+using kinetik::rendering::VulkanValidation;
+using Clock = std::chrono::steady_clock;
+
+struct Video final {
+    Video()
+    {
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+    }
+    ~Video() { SDL_Quit(); }
+    Video(const Video&) = delete;
+    Video& operator=(const Video&) = delete;
+};
+
+struct Adapter {
+    vk::PhysicalDevice device;
+    std::uint32_t queueFamily;
+    std::uint32_t timestampBits;
+};
+
+Adapter selectAdapter(vk::Instance instance, vk::SurfaceKHR surface)
+{
+    for (const auto device : instance.enumeratePhysicalDevices()) {
+        if (device.getProperties().apiVersion < VK_API_VERSION_1_3) {
+            continue;
+        }
+        const auto extensions = device.enumerateDeviceExtensionProperties();
+        const auto swapchainAvailable = std::ranges::any_of(extensions, [](const auto& extension) {
+            return std::string_view{extension.extensionName.data()} == VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        });
+        if (!swapchainAvailable) {
+            continue;
+        }
+        const auto families = device.getQueueFamilyProperties();
+        for (std::uint32_t index = 0; index < families.size(); ++index) {
+            const auto& family = families[index];
+            if ((family.queueFlags & vk::QueueFlagBits::eGraphics) && family.timestampValidBits &&
+                device.getSurfaceSupportKHR(index, surface)) {
+                return {device, index, family.timestampValidBits};
+            }
+        }
+    }
+    throw std::runtime_error{"No Vulkan 1.3 device with swapchain, timestamps and a graphics/present queue"};
+}
+
+struct Swapchain {
+    struct Image {
+        vk::UniqueImageView view;
+        kinetik::rendering::TriangleFramebuffer framebuffer;
+        vk::UniqueSemaphore rendered;
+    };
+
+    vk::Extent2D extent;
+    vk::UniqueSwapchainKHR handle;
+    std::unique_ptr<TriangleRenderer> renderer;
+    std::vector<Image> images;
+};
+
+Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::SurfaceKHR surface,
+                          vk::Extent2D requested, vk::SwapchainKHR previous)
+{
+    const auto capabilities = adapter.device.getSurfaceCapabilitiesKHR(surface);
+    const auto formats = adapter.device.getSurfaceFormatsKHR(surface);
+    if (formats.empty() || !(capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eColorAttachment)) {
+        throw std::runtime_error{"Surface does not support a color attachment swapchain"};
+    }
+    const auto srgb = std::ranges::find_if(formats, [](const auto& format) {
+        return format.format == vk::Format::eB8G8R8A8Srgb &&
+               format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;
+    });
+    const auto format = srgb != formats.end() ? *srgb : formats.front();
+    auto extent = capabilities.currentExtent;
+    if (extent.width == UINT32_MAX) {
+        extent.width = std::clamp(requested.width, capabilities.minImageExtent.width,
+                                  capabilities.maxImageExtent.width);
+        extent.height = std::clamp(requested.height, capabilities.minImageExtent.height,
+                                   capabilities.maxImageExtent.height);
+    }
+    auto imageCount = capabilities.minImageCount + 1;
+    if (capabilities.maxImageCount != 0) {
+        imageCount = std::min(imageCount, capabilities.maxImageCount);
+    }
+    const std::array alphaModes{vk::CompositeAlphaFlagBitsKHR::eOpaque,
+                                vk::CompositeAlphaFlagBitsKHR::ePreMultiplied,
+                                vk::CompositeAlphaFlagBitsKHR::ePostMultiplied,
+                                vk::CompositeAlphaFlagBitsKHR::eInherit};
+    const auto alpha = std::ranges::find_if(alphaModes, [&](auto mode) {
+        return static_cast<bool>(capabilities.supportedCompositeAlpha & mode);
+    });
+    if (alpha == alphaModes.end()) {
+        throw std::runtime_error{"Surface reports no composite alpha mode"};
+    }
+    Swapchain result{};
+    result.extent = extent;
+    result.handle = device.createSwapchainKHRUnique(
+        {{}, surface, imageCount, format.format, format.colorSpace, extent, 1,
+         vk::ImageUsageFlagBits::eColorAttachment, vk::SharingMode::eExclusive, {},
+         capabilities.currentTransform, *alpha, vk::PresentModeKHR::eFifo, true, previous});
+    result.renderer = std::make_unique<TriangleRenderer>(adapter.device, device, format.format,
+                                                         vk::ImageLayout::ePresentSrcKHR);
+    for (const auto image : device.getSwapchainImagesKHR(*result.handle)) {
+        auto view = device.createImageViewUnique(
+            {{}, image, vk::ImageViewType::e2D, format.format, {},
+             {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}});
+        auto framebuffer = result.renderer->framebuffer(*view, extent);
+        result.images.push_back({std::move(view), std::move(framebuffer), device.createSemaphoreUnique({})});
+    }
+    std::cout << "swapchain=" << extent.width << 'x' << extent.height << " images=" << result.images.size()
+              << " format=" << vk::to_string(format.format) << " present=FIFO samples=4\n";
+    return result;
+}
+
+struct DrainDevice final {
+    explicit DrainDevice(vk::Device device) : device_{device} {}
+    ~DrainDevice() { vkDeviceWaitIdle(device_); }
+    DrainDevice(const DrainDevice&) = delete;
+    DrainDevice& operator=(const DrainDevice&) = delete;
+private:
+    vk::Device device_;
+};
+
+void runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface,
+               unsigned frameLimit, bool exercise)
+{
+    const auto adapter = selectAdapter(instance, surface);
+    const auto properties = adapter.device.getProperties();
+    const auto version = properties.apiVersion;
+    std::cout << "gpu=" << properties.deviceName.data()
+              << " api=" << VK_API_VERSION_MAJOR(version) << '.' << VK_API_VERSION_MINOR(version)
+              << '.' << VK_API_VERSION_PATCH(version) << " driver_raw=" << properties.driverVersion
+              << " max_image_2d=" << properties.limits.maxImageDimension2D
+              << " timestamp_period_ns=" << properties.limits.timestampPeriod
+              << " timestamp_bits=" << adapter.timestampBits << " family=" << adapter.queueFamily
+              << " extension=VK_KHR_swapchain optional_features=none\n";
+
+    constexpr float priority = 1.0f;
+    const vk::DeviceQueueCreateInfo queueInfo{{}, adapter.queueFamily, 1, &priority};
+    constexpr auto swapchainExtension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    auto device = adapter.device.createDeviceUnique({{}, queueInfo, {}, swapchainExtension});
+    const auto queue = device->getQueue(adapter.queueFamily, 0);
+    const auto pool = device->createCommandPoolUnique(
+        {vk::CommandPoolCreateFlagBits::eResetCommandBuffer, adapter.queueFamily});
+    const auto buffers = device->allocateCommandBuffersUnique({*pool, vk::CommandBufferLevel::ePrimary, 1});
+    const auto commands = *buffers.front();
+    const auto acquired = device->createSemaphoreUnique({});
+    const auto fence = device->createFenceUnique({});
+    const auto queries = device->createQueryPoolUnique({{}, vk::QueryType::eTimestamp, 2});
+    std::optional<Swapchain> swapchain;
+    const DrainDevice drain{*device};
+
+    auto previousFrame = Clock::now();
+    bool rebuild = true;
+    bool quit = false;
+    unsigned rendered = 0;
+    Timings frameMs, cpuMs, gpuMs;
+    const auto tickMask = UINT64_MAX >> (64 - adapter.timestampBits);
+    std::optional<Clock::time_point> restoreAt;
+    while (!quit && (frameLimit == 0 || rendered < frameLimit)) {
+        SDL_Event event{};
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_EVENT_QUIT ||
+                (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE)) {
+                quit = true;
+                break;
+            }
+            rebuild |= event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+                       event.type == SDL_EVENT_WINDOW_RESTORED;
+        }
+        if (quit) {
+            break;
+        }
+        if (restoreAt && Clock::now() >= *restoreAt) {
+            if (!SDL_RestoreWindow(window)) {
+                throw std::runtime_error{SDL_GetError()};
+            }
+            restoreAt.reset();
+        }
+        int width{}, height{};
+        if (!SDL_GetWindowSizeInPixels(window, &width, &height)) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+        if (width <= 0 || height <= 0 || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
+            SDL_Delay(16);
+            continue;
+        }
+        if (rebuild) {
+            device->waitIdle();
+            auto next = createSwapchain(adapter, *device, surface,
+                {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
+                swapchain ? *swapchain->handle : vk::SwapchainKHR{});
+            swapchain.emplace(std::move(next));
+            rebuild = false;
+            previousFrame = Clock::now();
+        }
+
+#ifdef TRACY_ENABLE
+        ZoneScopedN("Sandbox frame");
+#endif
+        std::uint32_t index{};
+        const auto acquireResult = device->acquireNextImageKHR(*swapchain->handle, UINT64_MAX,
+                                                               *acquired, {}, &index);
+        if (acquireResult == vk::Result::eErrorOutOfDateKHR) {
+            rebuild = true;
+            continue;
+        }
+        if (acquireResult != vk::Result::eSuccess && acquireResult != vk::Result::eSuboptimalKHR) {
+            throw std::runtime_error{vk::to_string(acquireResult)};
+        }
+
+        const auto begin = Clock::now();
+        commands.reset();
+        commands.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        commands.resetQueryPool(*queries, 0, 2);
+        commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries, 0);
+        const auto& target = swapchain->images.at(index);
+        swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent);
+        commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries, 1);
+        commands.end();
+        const vk::PipelineStageFlags color = vk::PipelineStageFlagBits::eColorAttachmentOutput;
+        queue.submit(vk::SubmitInfo{*acquired, color, commands, *target.rendered}, *fence);
+        const auto submit = Clock::now();
+
+        const vk::PresentInfoKHR present{*target.rendered, *swapchain->handle, index};
+        const auto presented = queue.presentKHR(&present);
+        if (presented != vk::Result::eSuccess && presented != vk::Result::eSuboptimalKHR &&
+            presented != vk::Result::eErrorOutOfDateKHR) {
+            throw std::runtime_error{vk::to_string(presented)};
+        }
+        rebuild = acquireResult == vk::Result::eSuboptimalKHR || presented != vk::Result::eSuccess;
+        if (device->waitForFences(*fence, true, UINT64_MAX) != vk::Result::eSuccess) {
+            throw std::runtime_error{"Vulkan frame fence wait failed"};
+        }
+        device->resetFences(*fence);
+        const auto timestamps = device->getQueryPoolResults<std::uint64_t>(
+            *queries, 0, 2, 2 * sizeof(std::uint64_t), sizeof(std::uint64_t),
+            vk::QueryResultFlagBits::e64);
+        if (timestamps.result != vk::Result::eSuccess) {
+            throw std::runtime_error{"Vulkan timestamp query failed"};
+        }
+        const auto end = Clock::now();
+        ++rendered;
+        if (rendered > 30 && !rebuild) {
+            using Milliseconds = std::chrono::duration<double, std::milli>;
+            const auto elapsed = (timestamps.value[1] - timestamps.value[0]) & tickMask;
+            cpuMs.add(Milliseconds{submit - begin}.count());
+            frameMs.add(Milliseconds{end - previousFrame}.count());
+            gpuMs.add(static_cast<double>(elapsed) * properties.limits.timestampPeriod / 1'000'000.0);
+        }
+        previousFrame = end;
+        if (exercise && rendered == 40 && !SDL_SetWindowSize(window, 720, 420)) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+        if (exercise && rendered == 80) {
+            if (!SDL_MinimizeWindow(window)) {
+                throw std::runtime_error{SDL_GetError()};
+            }
+            restoreAt = Clock::now() + std::chrono::milliseconds{500};
+        }
+#ifdef TRACY_ENABLE
+        FrameMark;
+#endif
+    }
+    frameMs.report("frame");
+    cpuMs.report("cpu_record_submit");
+    gpuMs.report("gpu");
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    try {
+        unsigned frames = 0;
+        const bool exercise = argc == 3 && std::string_view{argv[2]} == "--exercise";
+        if (argc > 1) {
+            const std::string_view value{argv[1]};
+            const auto [last, error] = std::from_chars(value.data(), value.data() + value.size(), frames);
+            if ((!exercise && argc != 2) || error != std::errc{} ||
+                last != value.data() + value.size() || frames == 0 || (exercise && frames <= 80)) {
+                throw std::runtime_error{"Usage: kinetik-sandbox-vulkan [positive-frame-count [--exercise]]"};
+            }
+        }
+        const Video video;
+        const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{
+            SDL_CreateWindow("KinetiK - Vulkan triangle", 960, 540,
+                             SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                                 SDL_WINDOW_HIDDEN),
+            SDL_DestroyWindow};
+        if (!window) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+        int displayCount = 0;
+        const std::unique_ptr<SDL_DisplayID, decltype(&SDL_free)> displays{
+            SDL_GetDisplays(&displayCount), SDL_free};
+        if (!displays) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+        if (displayCount > 1) {
+            const auto primary = SDL_GetPrimaryDisplay();
+            const auto secondary = std::find_if(displays.get(), displays.get() + displayCount,
+                                                [primary](auto display) { return display != primary; });
+            if (secondary != displays.get() + displayCount) {
+                const auto centered = SDL_WINDOWPOS_CENTERED_DISPLAY(*secondary);
+                if (!SDL_SetWindowPosition(window.get(), centered, centered)) {
+                    throw std::runtime_error{SDL_GetError()};
+                }
+            }
+        }
+        if (!SDL_ShowWindow(window.get())) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+        std::cout << "display=" << SDL_GetDisplayForWindow(window.get())
+                  << " primary_display=" << SDL_GetPrimaryDisplay() << '\n';
+        std::uint32_t count{};
+        const auto required = SDL_Vulkan_GetInstanceExtensions(&count);
+        if (!required) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+        std::vector<const char*> extensions(required, required + count);
+        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        const vk::ApplicationInfo appInfo{"KinetiK Sandbox", 0, "KinetiK", 0, VK_API_VERSION_1_3};
+        constexpr auto validationLayer = "VK_LAYER_KHRONOS_validation";
+        auto instance = vk::createInstanceUnique({{}, &appInfo, validationLayer, extensions});
+        const VulkanValidation validation{*instance};
+        {
+            VkSurfaceKHR rawSurface{};
+            if (!SDL_Vulkan_CreateSurface(window.get(), *instance, nullptr, &rawSurface)) {
+                throw std::runtime_error{SDL_GetError()};
+            }
+            const vk::UniqueSurfaceKHR surface{vk::SurfaceKHR{rawSurface}, {*instance}};
+            runWindow(window.get(), *instance, *surface, frames, exercise);
+        }
+        const auto errors = validation.errors();
+        std::cout << "validation_errors=" << errors << '\n';
+        return errors == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return EXIT_FAILURE;
+    }
+}

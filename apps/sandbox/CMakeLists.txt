@@ -5,3 +5,22 @@ if(BUILD_TESTING)
     add_test(NAME sandbox.startup COMMAND kinetik-sandbox)
     set_tests_properties(sandbox.startup PROPERTIES TIMEOUT 10)
 endif()
+
+if(KINETIK_VULKAN_SPIKE)
+    include(FetchContent)
+    set(SDL_STATIC ON)
+    set(SDL_SHARED OFF)
+    set(SDL_AUDIO OFF)
+    set(SDL_RENDER OFF)
+    set(SDL_GPU OFF)
+    set(SDL_TEST_LIBRARY OFF)
+    FetchContent_Declare(sdl
+        URL https://codeload.github.com/libsdl-org/SDL/tar.gz/4efb4a0d95e8187a77f2574d197e6843e483c5bf
+        URL_HASH SHA256=712c9ca459f1becf42fd141c5544f0ddb88050187430716049ea0c5d2cfb375e
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+        SYSTEM)
+    FetchContent_MakeAvailable(sdl)
+
+    add_executable(kinetik-sandbox-vulkan vulkan_main.cpp)
+    target_link_libraries(kinetik-sandbox-vulkan PRIVATE kinetik-vulkan SDL3::SDL3-static)
+endif()
