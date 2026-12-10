@@ -1,5 +1,7 @@
 #pragma once
 
+#include <kinetik/rendering/editor_camera.hpp>
+
 #include <QPointer>
 #include <QQuickItem>
 #include <QVector3D>
@@ -20,6 +22,9 @@ public:
     void setDebugDraw(bool enabled);
     [[nodiscard]] StudioDocument* document() const noexcept;
     void setDocument(StudioDocument* document);
+    [[nodiscard]] const kinetik::rendering::EditorCamera& camera() const noexcept { return camera_; }
+    Q_INVOKABLE bool frameSelection();
+    Q_INVOKABLE void resetCamera();
 
 signals:
     void debugDrawChanged();
@@ -27,11 +32,20 @@ signals:
 
 protected:
     QSGNode* updatePaintNode(QSGNode* previous, UpdatePaintNodeData*) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseUngrabEvent() override;
+    void wheelEvent(QWheelEvent* event) override;
 
 private:
     void refreshSelection();
+    void endCameraDrag();
 
     bool debugDraw_{};
     QPointer<StudioDocument> document_;
     std::optional<QVector3D> selectionOrigin_;
+    kinetik::rendering::EditorCamera camera_;
+    QPointF lastCameraPointer_;
+    Qt::MouseButton cameraButton_{Qt::NoButton};
 };

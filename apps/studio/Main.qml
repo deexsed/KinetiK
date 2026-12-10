@@ -228,6 +228,17 @@ Controls.ApplicationWindow {
             }
             Item { Layout.fillWidth: true }
             EditorButton {
+                objectName: "frameSelectionControl"
+                text: qsTr("Frame")
+                enabled: studio.document.hasSelectedTransform
+                onClicked: {
+                    viewport.forceActiveFocus()
+                    viewport.frameSelection()
+                }
+                Controls.ToolTip.visible: hovered
+                Controls.ToolTip.text: qsTr("Frame selection (F)")
+            }
+            EditorButton {
                 objectName: "guideControl"
                 text: qsTr("Guides")
                 icon.source: "qrc:/studio/icons/grid.svg"
@@ -310,8 +321,16 @@ Controls.ApplicationWindow {
             focus: true
             Keys.onEscapePressed: studio.document.selectedId = ""
             Keys.onPressed: event => {
-                if (event.key === Qt.Key_F3 && !event.isAutoRepeat) {
+                if (event.isAutoRepeat)
+                    return
+                if (event.key === Qt.Key_F3) {
                     viewport.debugDraw = !viewport.debugDraw
+                    event.accepted = true
+                } else if (event.key === Qt.Key_F) {
+                    viewport.frameSelection()
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Home) {
+                    viewport.resetCamera()
                     event.accepted = true
                 }
             }

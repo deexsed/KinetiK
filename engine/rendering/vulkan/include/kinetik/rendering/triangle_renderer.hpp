@@ -77,6 +77,8 @@ public:
     [[nodiscard]] TriangleFramebuffer framebuffer(vk::ImageView view, vk::Extent2D extent) const;
     void record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
                 std::span<const DebugVertex> debugVertices = {}) const;
+    void record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
+                const std::array<float, 16>& clipFromWorld, std::span<const DebugVertex> debugVertices) const;
 
 private:
     static constexpr auto samples_ = vk::SampleCountFlagBits::e4;

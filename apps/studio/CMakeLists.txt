@@ -5,7 +5,8 @@ target_include_directories(kinetik-studio-document PUBLIC "${CMAKE_CURRENT_SOURC
 target_link_libraries(kinetik-studio-document PUBLIC kinetik-scene-format)
 
 qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp viewport.cpp viewport.hpp)
-target_link_libraries(kinetik-studio-spike PRIVATE kinetik-studio-document kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+target_link_libraries(kinetik-studio-spike PRIVATE
+    kinetik-studio-document kinetik-rendering-camera kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 set_target_properties(kinetik-studio-spike PROPERTIES AUTOMOC ON)
 
 set(studio_logo "${PROJECT_SOURCE_DIR}/assets/branding/studio-dark.svg")

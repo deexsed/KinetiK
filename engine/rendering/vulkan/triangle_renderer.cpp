@@ -286,6 +286,15 @@ TriangleFramebuffer TriangleRenderer::framebuffer(vk::ImageView view, vk::Extent
 void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
                               std::span<const DebugVertex> debugVertices) const
 {
+    const auto projection = perspectiveProjection(std::numbers::pi_v<float> / 3.0f,
+        static_cast<float>(extent.width) / static_cast<float>(extent.height), 0.1f, 100.0f);
+    record(commands, target, extent, projection, debugVertices);
+}
+
+void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
+                              const std::array<float, 16>& clipFromWorld,
+                              std::span<const DebugVertex> debugVertices) const
+{
     const vk::Rect2D area{{0, 0}, extent};
     const std::array clear{
         vk::ClearValue{vk::ClearColorValue{std::array{0.019f, 0.025f, 0.04f, 1.0f}}},
@@ -293,8 +302,6 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
         vk::ClearValue{vk::ClearDepthStencilValue{1.0f, 0}}};
     const vk::Viewport viewport{0.0f, 0.0f, static_cast<float>(extent.width),
                                 static_cast<float>(extent.height), 0.0f, 1.0f};
-    const auto projection = perspectiveProjection(std::numbers::pi_v<float> / 3.0f,
-                                                   viewport.width / viewport.height, 0.1f, 100.0f);
     debugLines_->recordUpload(commands, debugVertices);
     commands.beginRenderPass({*renderPass_, target, area, clear}, vk::SubpassContents::eInline);
     commands.setViewport(0, viewport);
@@ -304,7 +311,7 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
         commands.bindVertexBuffers(0, *vertexBuffer_, vk::DeviceSize{0});
         const auto draw = [&](std::size_t material, float cameraX, float cameraZ) {
             constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
-            const TrianglePushConstants constants{projection, {cameraX, 0.0f, cameraZ, 0.0f},
+            const TrianglePushConstants constants{clipFromWorld, {cameraX, 0.0f, cameraZ, 0.0f},
                                                   materials_->colors_[material], lightDirectionAndAmbient};
             commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *pipelineLayout_, 0, materialSets_[material], {});
             commands.pushConstants(*pipelineLayout_, shaderStages, 0,
@@ -315,7 +322,7 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
         draw(0, -0.22f, -1.65f);
         draw(1, 0.24f, -2.40f);
     }
-    debugLines_->draw(commands, projection, static_cast<std::uint32_t>(debugVertices.size()));
+    debugLines_->draw(commands, clipFromWorld, static_cast<std::uint32_t>(debugVertices.size()));
     commands.endRenderPass();
 }
 

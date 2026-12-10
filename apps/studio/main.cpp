@@ -16,6 +16,7 @@
 #include <QTimer>
 #include <QVariant>
 #include <QVulkanInstance>
+#include <QWheelEvent>
 
 #include <cstdio>
 #include <cstdlib>
@@ -109,6 +110,37 @@ bool exerciseDocument(QQuickWindow& window, StudioDocument& document)
     return passed;
 }
 
+bool exerciseCamera(QQuickWindow& window)
+{
+    auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
+    if (!viewport) {
+        return false;
+    }
+    const auto center = viewport->mapToScene({viewport->width() / 2, viewport->height() / 2}).toPoint();
+    const auto drag = [&](Qt::MouseButton button, const QPoint& movement) {
+        QTest::mousePress(&window, button, Qt::NoModifier, center);
+        QTest::mouseMove(&window, center + movement);
+        QTest::mouseRelease(&window, button, Qt::NoModifier, center + movement);
+    };
+    const auto initial = viewport->camera();
+    drag(Qt::RightButton, {63, 41});
+    const auto orbited = viewport->camera();
+    drag(Qt::MiddleButton, {24, -18});
+    const auto panned = viewport->camera();
+    QWheelEvent zoom{center, window.mapToGlobal(center), {}, {0, 120}, Qt::NoButton, Qt::NoModifier,
+                     Qt::NoScrollPhase, false};
+    QCoreApplication::sendEvent(&window, &zoom);
+    const auto zoomed = viewport->camera();
+    QTest::keyClick(&window, Qt::Key_Home);
+    const bool reset = viewport->camera() == initial;
+    drag(Qt::RightButton, {63, 41});
+    QTest::keyClick(&window, Qt::Key_F);
+    const bool framed = viewport->camera() != orbited;
+    const bool passed = orbited != initial && panned != orbited && zoomed != panned && reset && framed;
+    qInfo("camera_orbit_pan_zoom_reset_frame=%d", passed);
+    return passed;
+}
+
 bool exerciseWindow(QQuickWindow& window, StudioDocument& document)
 {
     unsigned frames = 0;
@@ -137,7 +169,7 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document)
     };
 
     if (!waitForFrames("startup") || !exerciseInput(window) || !exerciseDocument(window, document) ||
-        !waitForFrames("document edits")) {
+        !waitForFrames("document edits") || !exerciseCamera(window) || !waitForFrames("camera navigation")) {
         qCritical("Studio input exercise failed");
         return false;
     }

@@ -5,10 +5,13 @@
 #include "studio_document.hpp"
 
 #include <QCoreApplication>
+#include <QCursor>
 #include <QMetaObject>
+#include <QMouseEvent>
 #include <QQuickWindow>
 #include <QSGImageNode>
 #include <QSGTexture>
+#include <QWheelEvent>
 
 #ifdef TRACY_ENABLE
 #include <tracy/Tracy.hpp>
@@ -23,6 +26,7 @@
 namespace {
 
 using kinetik::rendering::TriangleRenderer;
+using kinetik::rendering::EditorCamera;
 constexpr auto colorFormat = vk::Format::eR8G8B8A8Srgb;
 constexpr auto qtTextureFormat = vk::Format::eR8G8B8A8Unorm;
 constexpr auto sampleLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
@@ -148,6 +152,7 @@ public:
     }
 
     void setRect(const QRectF& bounds) { imageNode_->setRect(bounds); }
+    void setCamera(const EditorCamera& camera) { camera_ = camera; }
     void setGuides(bool enabled, const std::optional<QVector3D>& selection)
     {
         if (debugDraw_ == enabled && selection_ == selection) {
@@ -162,15 +167,26 @@ public:
             }
         };
         if (enabled) {
-            const auto grid = kinetik::rendering::triangleSceneDebugVertices();
-            for (std::size_t index = 0; index < grid.size(); index += 2) {
-                add(grid[index].position, grid[index + 1].position, grid[index].colorLinear);
+            constexpr float side = 15.0f;
+            constexpr std::array minor{0.048f, 0.069f, 0.099f, 1.0f};
+            constexpr std::array major{0.09f, 0.128f, 0.18f, 1.0f};
+            for (int line = -15; line <= 15; ++line) {
+                if (line == 0) {
+                    continue;
+                }
+                const auto offset = static_cast<float>(line);
+                const auto& color = line % 5 == 0 ? major : minor;
+                add(std::array{-side, 0.0f, offset}, std::array{side, 0.0f, offset}, color);
+                add(std::array{offset, 0.0f, -side}, std::array{offset, 0.0f, side}, color);
             }
+            add(std::array{-side, 0.0f, 0.0f}, std::array{side, 0.0f, 0.0f}, std::array{0.70f, 0.05f, 0.04f, 1.0f});
+            add(std::array{0.0f, 0.0f, -side}, std::array{0.0f, 0.0f, side}, std::array{0.06f, 0.28f, 0.75f, 1.0f});
+            add(std::array{0.0f, 0.0f, 0.0f}, std::array{0.0f, 1.0f, 0.0f}, std::array{0.08f, 0.55f, 0.18f, 1.0f});
         }
         if (selection) {
             constexpr float radius = 0.14f;
             constexpr std::array highlight{0.92f, 0.54f, 0.10f, 1.0f};
-            const std::array origin{selection->x(), selection->y(), selection->z() - 3.0f};
+            const std::array origin{selection->x(), selection->y(), selection->z()};
             for (std::size_t axis = 0; axis < origin.size(); ++axis) {
                 auto low = origin;
                 auto high = origin;
@@ -231,7 +247,9 @@ private:
             }
             commandBuffer.resetQueryPool(*queries_, query, 3);
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries_, query);
-            renderer_.record(commandBuffer, *target_->framebuffer.handle, extent_, guides_.vertices());
+            const auto aspect = static_cast<float>(extent_.width) / static_cast<float>(extent_.height);
+            renderer_.record(commandBuffer, *target_->framebuffer.handle, extent_, camera_.viewProjection(aspect),
+                             guides_.vertices());
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries_, query + 1);
             activeSlot_ = slot;
         } catch (const std::exception& error) {
@@ -275,6 +293,7 @@ private:
     bool debugDraw_{};
     std::optional<QVector3D> selection_;
     kinetik::rendering::DebugDraw guides_;
+    EditorCamera camera_;
     QMetaObject::Connection connection_;
     QMetaObject::Connection finishConnection_;
 };
@@ -284,6 +303,7 @@ private:
 Viewport::Viewport(QQuickItem* parent) : QQuickItem{parent}
 {
     setFlag(ItemHasContents);
+    setAcceptedMouseButtons(Qt::RightButton | Qt::MiddleButton);
 }
 
 void Viewport::setDebugDraw(bool enabled)
@@ -326,6 +346,91 @@ void Viewport::refreshSelection()
     update();
 }
 
+bool Viewport::frameSelection()
+{
+    if (!selectionOrigin_ || !camera_.frame({selectionOrigin_->x(), selectionOrigin_->y(), selectionOrigin_->z()})) {
+        return false;
+    }
+    endCameraDrag();
+    update();
+    return true;
+}
+
+void Viewport::resetCamera()
+{
+    endCameraDrag();
+    camera_ = EditorCamera{};
+    update();
+}
+
+void Viewport::mousePressEvent(QMouseEvent* event)
+{
+    if (cameraButton_ != Qt::NoButton || (event->button() != Qt::RightButton && event->button() != Qt::MiddleButton)) {
+        event->ignore();
+        return;
+    }
+    cameraButton_ = event->button();
+    lastCameraPointer_ = event->position();
+    setKeepMouseGrab(true);
+    setCursor(QCursor{Qt::ClosedHandCursor});
+    forceActiveFocus(Qt::MouseFocusReason);
+    event->accept();
+}
+
+void Viewport::mouseMoveEvent(QMouseEvent* event)
+{
+    if (cameraButton_ == Qt::NoButton || !event->buttons().testFlag(cameraButton_)) {
+        endCameraDrag();
+        event->ignore();
+        return;
+    }
+    const auto movement = event->position() - lastCameraPointer_;
+    lastCameraPointer_ = event->position();
+    const bool changed = cameraButton_ == Qt::RightButton
+        ? camera_.orbit(movement.x(), movement.y()) : camera_.pan(movement.x(), movement.y(), height());
+    if (changed) {
+        update();
+    }
+    event->accept();
+}
+
+void Viewport::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (event->button() != cameraButton_) {
+        event->ignore();
+        return;
+    }
+    endCameraDrag();
+    event->accept();
+}
+
+void Viewport::mouseUngrabEvent()
+{
+    endCameraDrag();
+}
+
+void Viewport::endCameraDrag()
+{
+    if (cameraButton_ != Qt::NoButton) {
+        cameraButton_ = Qt::NoButton;
+        unsetCursor();
+        setKeepMouseGrab(false);
+    }
+}
+
+void Viewport::wheelEvent(QWheelEvent* event)
+{
+    const double steps = event->pixelDelta().isNull() ? event->angleDelta().y() / 120.0 : event->pixelDelta().y() / 40.0;
+    if (steps == 0.0) {
+        event->ignore();
+        return;
+    }
+    if (camera_.zoom(steps)) {
+        update();
+    }
+    event->accept();
+}
+
 QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
 {
     if (width() <= 0 || height() <= 0) {
@@ -343,6 +448,7 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         node->resize(pixels.expandedTo({1, 1}));
         node->setRect(boundingRect());
         node->setGuides(debugDraw_, selectionOrigin_);
+        node->setCamera(camera_);
         return created ? created.release() : previous;
     } catch (const std::exception& error) {
         reportFailure(error);
