@@ -1,0 +1,4 @@
+{
+  "baseColorLinear": [0.35, 0.35, 0.35, 1.0],
+  "albedoTexture": "triangle-albedo.ktx2"
+}
