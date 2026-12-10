@@ -15,17 +15,18 @@ namespace kinetik::serialization {
 namespace {
 
 constexpr std::array magic{std::byte{'K'}, std::byte{'M'}, std::byte{'S'}, std::byte{'H'}};
-constexpr std::uint32_t version = 2;
+constexpr std::uint32_t version = 3;
 constexpr auto vertexCount = TriangleMesh{}.positions.size();
-constexpr auto componentCount = TriangleMesh{}.positions.front().size();
+constexpr auto componentCount = TriangleMesh{}.positions.front().size() + TriangleMesh{}.texcoords.front().size();
 using MeshBytes = std::array<std::byte, triangleMeshSizeBytes>;
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
+static_assert(TriangleMesh{}.texcoords.size() == vertexCount);
 static_assert(triangleMeshSizeBytes == magic.size() + 4 * (1 + vertexCount * componentCount));
 
 void validateCoordinate(float value)
 {
     if (!std::isfinite(value)) {
-        throw std::runtime_error{"Non-finite triangle position"};
+        throw std::runtime_error{"Non-finite triangle coordinate"};
     }
 }
 
@@ -52,12 +53,16 @@ TriangleMesh readTriangleMesh(std::istream& input)
     }
 
     TriangleMesh mesh;
-    for (auto& position : mesh.positions) {
-        for (float& coordinate : position) {
-            coordinate = std::bit_cast<float>(take());
-            validateCoordinate(coordinate);
+    const auto readCoordinates = [&take](auto& attribute) {
+        for (auto& vertex : attribute) {
+            for (auto& coordinate : vertex) {
+                coordinate = std::bit_cast<float>(take());
+                validateCoordinate(coordinate);
+            }
         }
-    }
+    };
+    readCoordinates(mesh.positions);
+    readCoordinates(mesh.texcoords);
     return mesh;
 }
 
@@ -66,12 +71,16 @@ void writeTriangleMesh(std::ostream& output, const TriangleMesh& mesh)
     MeshBytes bytes{};
     auto next = std::ranges::copy(magic, bytes.begin()).out;
     next = std::ranges::copy(detail::encodeU32(version), next).out;
-    for (const auto& position : mesh.positions) {
-        for (const float coordinate : position) {
-            validateCoordinate(coordinate);
-            next = std::ranges::copy(detail::encodeU32(std::bit_cast<std::uint32_t>(coordinate)), next).out;
+    const auto writeCoordinates = [&next](const auto& attribute) {
+        for (const auto& vertex : attribute) {
+            for (const float coordinate : vertex) {
+                validateCoordinate(coordinate);
+                next = std::ranges::copy(detail::encodeU32(std::bit_cast<std::uint32_t>(coordinate)), next).out;
+            }
         }
-    }
+    };
+    writeCoordinates(mesh.positions);
+    writeCoordinates(mesh.texcoords);
     if (!output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size())) {
         throw std::runtime_error{"Cannot write the compiled triangle mesh"};
     }

@@ -15,11 +15,15 @@ using namespace kinetik::serialization;
 
 constexpr TriangleMesh triangle{.positions = {{{1.0f, -2.0f, 0.5f},
                                                {0.0f, -0.5f, 4.0f},
-                                               {2.0f, 3.0f, -4.0f}}}};
-constexpr char goldenBytes[] = "KMSH\x02\x00\x00\x00"
+                                               {2.0f, 3.0f, -4.0f}}},
+                                .texcoords = {{{0.0f, 0.0f}, {1.0f, 0.25f}, {-0.5f, 2.0f}}}};
+constexpr char goldenBytes[] = "KMSH\x03\x00\x00\x00"
     "\x00\x00\x80\x3f\x00\x00\x00\xc0\x00\x00\x00\x3f"
     "\x00\x00\x00\x00\x00\x00\x00\xbf\x00\x00\x80\x40"
-    "\x00\x00\x00\x40\x00\x00\x40\x40\x00\x00\x80\xc0";
+    "\x00\x00\x00\x40\x00\x00\x40\x40\x00\x00\x80\xc0"
+    "\x00\x00\x00\x00\x00\x00\x00\x00"
+    "\x00\x00\x80\x3f\x00\x00\x80\x3e"
+    "\x00\x00\x00\xbf\x00\x00\x00\x40";
 constexpr std::string_view golden{goldenBytes, sizeof(goldenBytes) - 1};
 static_assert(golden.size() == triangleMeshSizeBytes);
 
@@ -54,20 +58,25 @@ int main() try
 {
     std::ostringstream output;
     writeTriangleMesh(output, triangle);
-    require(output.str() == golden, "Encoded mesh bytes differ from the KMSH v2 contract");
+    require(output.str() == golden, "Encoded mesh bytes differ from the KMSH v3 contract");
     std::istringstream input{std::string{golden}};
-    require(readTriangleMesh(input).positions == triangle.positions, "KMSH v2 decoded different coordinates");
+    const auto decoded = readTriangleMesh(input);
+    require(decoded.positions == triangle.positions, "KMSH v3 decoded different positions");
+    require(decoded.texcoords == triangle.texcoords, "KMSH v3 decoded different texture coordinates");
 
     auto bad = std::string{golden};
     bad.front() = 'X';
     expectUnreadable(std::move(bad), "magic");
     bad = golden;
-    bad[4] = '\x01';
+    bad[4] = '\x02';
     expectUnreadable(std::move(bad), "version");
     expectUnreadable(std::string{golden.substr(0, golden.size() - 1)}, "size");
     expectUnreadable(std::string{golden} + '\0', "size");
     bad = golden;
     bad.replace(8, 4, "\x00\x00\xc0\x7f", 4);
+    expectUnreadable(std::move(bad), "Non-finite");
+    bad = golden;
+    bad.replace(44, 4, "\x00\x00\xc0\x7f", 4);
     expectUnreadable(std::move(bad), "Non-finite");
 
     auto nonFinite = triangle;
@@ -75,6 +84,10 @@ int main() try
     std::ostringstream rejectedOutput;
     expectError([&] { writeTriangleMesh(rejectedOutput, nonFinite); }, "Non-finite");
     require(rejectedOutput.view().empty(), "Invalid mesh produced partial bytes");
+    nonFinite = triangle;
+    nonFinite.texcoords[2][1] = std::numeric_limits<float>::infinity();
+    expectError([&] { writeTriangleMesh(rejectedOutput, nonFinite); }, "Non-finite");
+    require(rejectedOutput.view().empty(), "Invalid texture coordinates produced partial bytes");
 
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {

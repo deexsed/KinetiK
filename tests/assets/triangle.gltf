@@ -3,18 +3,24 @@
   "scene": 0,
   "scenes": [{ "nodes": [0] }],
   "nodes": [{ "mesh": 0 }],
-  "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
-  "accessors": [{
-    "bufferView": 0,
-    "componentType": 5126,
-    "count": 3,
-    "type": "VEC3",
-    "min": [-0.62, -0.62, 0],
-    "max": [0.62, 0.56, 0]
-  }],
-  "bufferViews": [{ "buffer": 0, "byteLength": 36, "target": 34962 }],
+  "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0, "TEXCOORD_0": 1 } }] }],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 3,
+      "type": "VEC3",
+      "min": [-0.62, -0.62, 0],
+      "max": [0.62, 0.56, 0]
+    },
+    { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2" }
+  ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 24, "target": 34962 }
+  ],
   "buffers": [{
-    "byteLength": 36,
-    "uri": "data:application/octet-stream;base64,UrgevylcDz8AAAAAUrgePylcDz8AAAAAAAAAAFK4Hr8AAAAA"
+    "byteLength": 60,
+    "uri": "data:application/octet-stream;base64,UrgevylcDz8AAAAAUrgePylcDz8AAAAAAAAAAFK4Hr8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAD8AAIA/"
   }]
 }
