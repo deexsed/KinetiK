@@ -8,6 +8,10 @@ Renderer заимствует физическое и логическое ус�
 
 Перед перезаписью изображения зависимость render pass упорядочивает предыдущее чтение текстуры в fragment stage и предыдущие операции color attachment. Перед выборкой нового содержимого цветовые записи видимы fragment stage. GPU timestamp queries привязаны к frame slot Qt Quick. Приложения удерживают Vulkan-объекты до завершения команд. В прототипе пересоздание целей и выход используют `vkDeviceWaitIdle`. Стоимость ожидания требует отдельной оценки перед переносом в рабочий редактор.
 
+Трассы `VK_LAYER_LUNARG_api_dump` из Vulkan SDK 1.4.363.1 на RTX 3090 Ti подтверждают путь композиции. Для каждого записанного offscreen-изображения attachment рендерера и `COMBINED_IMAGE_SAMPLER` Qt Quick ссылаются через свои `VkImageView` на один `VkImage`. Память изображений имеет только `DEVICE_LOCAL` и не отображается в адресное пространство CPU. В записанных вызовах нет `vkCmdCopyImageToBuffer` и `vkCopyImageToMemory`. В первом кадре оба render pass записаны в один command buffer.
+
+Трасса `build/phase1-studio-api-path.vulkan.log` содержит три показа кадра и заканчивается по тайм-ауту после вывода `validation_errors`. Ограниченная трасса `build/phase1-studio-api-path-limited.vulkan.log` содержит два показа и доходит до `vkDestroyInstance`. В этом прогоне вызов сценария ввода завершился ошибкой. Для приёмки ввода и жизненного цикла используются отдельные прогоны с синхронизационной валидацией без API dump.
+
 Qt 6.12.0 воспроизводит `VUID-VkImageCreateInfo-initialLayout-12478` на чистом QML с Controls. Qt 6.12.1 меняет исходный layout оптимально размещённых текстур на `UNDEFINED`. Отдельный воспроизводимый sync hazard в Qt QRhi относится к переходу swapchain-изображения из `UNDEFINED` в `PRESENT_SRC_KHR` при пустом кадре. Он остаётся в официальной 6.12.1. Диагностика работает с включённой синхронизационной валидацией. [Исходник Qt 6.12.1](https://github.com/qt/qtbase/blob/v6.12.1/src/gui/rhi/qrhivulkan.cpp)
 
 ## Воспроизведение исправления QtBase
