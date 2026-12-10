@@ -1,9 +1,11 @@
-get_filename_component(shader_tools_directory "${Vulkan_dxc_EXECUTABLE}" DIRECTORY)
-find_program(KINETIK_SPIRV_VAL spirv-val
-    HINTS "${shader_tools_directory}" NO_DEFAULT_PATH REQUIRED)
-execute_process(COMMAND "${Vulkan_dxc_EXECUTABLE}" --version
+# The Windows SDK also provides DXC. Use both tools from the selected Vulkan SDK.
+get_filename_component(vulkan_sdk_directory "${Vulkan_INCLUDE_DIR}" DIRECTORY)
+set(shader_tools_directory "${vulkan_sdk_directory}/Bin")
+find_program(shader_dxc dxc HINTS "${shader_tools_directory}" NO_DEFAULT_PATH NO_CACHE REQUIRED)
+find_program(shader_spirv_val spirv-val HINTS "${shader_tools_directory}" NO_DEFAULT_PATH NO_CACHE REQUIRED)
+execute_process(COMMAND "${shader_dxc}" --version
     OUTPUT_VARIABLE dxc_version COMMAND_ERROR_IS_FATAL ANY)
-execute_process(COMMAND "${KINETIK_SPIRV_VAL}" --version
+execute_process(COMMAND "${shader_spirv_val}" --version
     OUTPUT_VARIABLE spirv_tools_version COMMAND_ERROR_IS_FATAL ANY)
 if(NOT dxc_version MATCHES "1\\.9\\.0\\.5512" OR
    NOT spirv_tools_version MATCHES "v2026\\.4-0-gef96ed76")
@@ -23,11 +25,11 @@ foreach(stage IN ITEMS vs ps)
     add_custom_command(
         OUTPUT "${bytecode}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${shader_directory}"
-        COMMAND Vulkan::dxc_exe -spirv -fspv-target-env=vulkan1.3 -T "${stage}_6_0"
+        COMMAND "${shader_dxc}" -spirv -fspv-target-env=vulkan1.3 -T "${stage}_6_0"
                 -E "${entry}" -Fo "${temporary_bytecode}" "${shader_source}"
-        COMMAND "${KINETIK_SPIRV_VAL}" --target-env vulkan1.3 "${temporary_bytecode}"
+        COMMAND "${shader_spirv_val}" --target-env vulkan1.3 "${temporary_bytecode}"
         COMMAND "${CMAKE_COMMAND}" -E rename "${temporary_bytecode}" "${bytecode}"
-        DEPENDS "${shader_source}" Vulkan::dxc_exe "${KINETIK_SPIRV_VAL}"
+        DEPENDS "${shader_source}" "${shader_dxc}" "${shader_spirv_val}"
         VERBATIM)
     list(APPEND shader_outputs "${bytecode}")
 endforeach()
