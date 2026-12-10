@@ -48,9 +48,15 @@ bool exerciseInput(QQuickWindow& window)
     const bool viewportAcceptedFocus = viewport->hasActiveFocus();
     QTest::keyClick(&window, Qt::Key_D);
     const bool viewportAcceptedKey = !window.property("dimmed").toBool();
+    const bool initialDebugDraw = viewport->debugDraw();
+    QTest::keyClick(&window, Qt::Key_F3);
+    const bool debugDrawChanged = viewport->debugDraw() != initialDebugDraw;
+    QTest::keyClick(&window, Qt::Key_F3);
+    const bool debugDrawRestored = viewport->debugDraw() == initialDebugDraw;
     qInfo("input_button=%d input_viewport_focus=%d input_viewport_key=%d",
           buttonAcceptedInput, viewportAcceptedFocus, viewportAcceptedKey);
-    return buttonAcceptedInput && viewportAcceptedFocus && viewportAcceptedKey;
+    qInfo("input_debug_draw=%d", debugDrawChanged && debugDrawRestored);
+    return buttonAcceptedInput && viewportAcceptedFocus && viewportAcceptedKey && debugDrawChanged && debugDrawRestored;
 }
 
 bool exerciseWindow(QQuickWindow& window)
@@ -127,6 +133,7 @@ int main(int argc, char** argv) try
     int result;
     {
         QQmlApplicationEngine engine;
+        engine.setInitialProperties({{QStringLiteral("debugDraw"), app.arguments().contains("--debug-draw")}});
         engine.load(QUrl{"qrc:/Main.qml"});
         auto* window = engine.rootObjects().isEmpty() ? nullptr
             : qobject_cast<QQuickWindow*>(engine.rootObjects().front());

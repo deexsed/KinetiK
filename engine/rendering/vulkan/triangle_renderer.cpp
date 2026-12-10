@@ -4,7 +4,9 @@
 #include <kinetik/rendering/visual_material.hpp>
 #include <kinetik/serialization/triangle_mesh.hpp>
 
+#include "debug_line_pass.hpp"
 #include "host_buffer.hpp"
+#include "shader_module.hpp"
 
 #include <array>
 #include <cstddef>
@@ -15,7 +17,6 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace kinetik::rendering {
 namespace {
@@ -75,23 +76,6 @@ std::array<Vertex, 3> loadVertices(const std::filesystem::path& resourceDirector
     return vertices;
 }
 
-vk::UniqueShaderModule loadShader(vk::Device device, const std::filesystem::path& resourceDirectory,
-                                  const char* fileName)
-{
-    std::ifstream file{resourceDirectory / fileName, std::ios::binary | std::ios::ate};
-    const std::streamoff size = file.tellg();
-    constexpr std::streamoff wordSize = sizeof(std::uint32_t);
-    if (size < 5 * wordSize || size % wordSize != 0 || size > 1024 * 1024) {
-        throw std::runtime_error{std::string{"Cannot read SPIR-V module or size is invalid: "} + fileName};
-    }
-    std::vector<std::uint32_t> words(static_cast<std::size_t>(size / wordSize));
-    if (!file.seekg(0) || !file.read(reinterpret_cast<char*>(words.data()), size) ||
-        words.front() != 0x07230203u) {
-        throw std::runtime_error{std::string{"Invalid SPIR-V file: "} + fileName};
-    }
-    return device.createShaderModuleUnique({{}, words});
-}
-
 vk::UniqueRenderPass createRenderPass(vk::Device device, vk::Format format,
                                       vk::SampleCountFlagBits samples, vk::ImageLayout finalLayout)
 {
@@ -139,6 +123,32 @@ vk::UniqueRenderPass createRenderPass(vk::Device device, vk::Format format,
 std::filesystem::path defaultTriangleResourceDirectory()
 {
     return KINETIK_TRIANGLE_RESOURCES;
+}
+
+std::span<const DebugVertex> triangleSceneDebugVertices()
+{
+    static const DebugDraw guides = [] {
+        DebugDraw batch;
+        const auto addLine = [&](std::array<float, 3> start, std::array<float, 3> end, const Float4& color) {
+            if (!batch.line(start, end, color)) {
+                throw std::logic_error{"Invalid triangle scene guide"};
+            }
+        };
+        constexpr Float4 grid{0.073f, 0.105f, 0.15f, 1.0f};
+        for (int rear = 2; rear <= 6; ++rear) {
+            const auto z = -static_cast<float>(rear);
+            addLine({-3.0f, -0.66f, z}, {3.0f, -0.66f, z}, grid);
+        }
+        for (int column = -3; column <= 3; ++column) {
+            const auto x = static_cast<float>(column);
+            addLine({x, -0.66f, -1.0f}, {x, -0.66f, -6.0f}, grid);
+        }
+        addLine({-1.1f, -0.17f, -2.0f}, {1.1f, -0.17f, -2.0f}, {1.0f, 0.04f, 0.02f, 1.0f});
+        addLine({0.0f, -0.66f, -2.0f}, {0.0f, 0.5f, -2.0f}, {0.06f, 1.0f, 0.32f, 1.0f});
+        addLine({0.0f, -0.17f, -3.7f}, {0.0f, -0.17f, -1.2f}, {0.08f, 0.38f, 1.0f, 1.0f});
+        return batch;
+    }();
+    return guides.vertices();
 }
 
 TriangleMaterials::TriangleMaterials(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
@@ -216,8 +226,8 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
 
     const vk::PushConstantRange constants{shaderStages, 0, sizeof(TrianglePushConstants)};
     pipelineLayout_ = device.createPipelineLayoutUnique({{}, *materialLayout_, constants});
-    const auto vertex = loadShader(device, resourceDirectory, "triangle-lit.vs.spv");
-    const auto fragment = loadShader(device, resourceDirectory, "triangle-lit.ps.spv");
+    const auto vertex = detail::loadShader(device, resourceDirectory, "triangle-lit.vs.spv");
+    const auto fragment = detail::loadShader(device, resourceDirectory, "triangle-lit.ps.spv");
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eVertex, *vertex, "VSMain"},
         vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eFragment, *fragment, "PSMain"}};
@@ -244,7 +254,10 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
     pipeline_ = device.createGraphicsPipelineUnique(
         {}, {{}, stages, &vertexInput, &assembly, nullptr, &viewport, &rasterization,
              &samples, &depth, &blend, &dynamic, *pipelineLayout_, *renderPass_}).value;
+    debugLines_ = std::make_unique<detail::DebugLinePass>(adapter, device, *renderPass_, samples_, resourceDirectory);
 }
+
+TriangleRenderer::~TriangleRenderer() = default;
 
 TriangleFramebuffer TriangleRenderer::framebuffer(vk::ImageView view, vk::Extent2D extent) const
 {
@@ -267,7 +280,8 @@ TriangleFramebuffer TriangleRenderer::framebuffer(vk::ImageView view, vk::Extent
     return target;
 }
 
-void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent) const
+void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
+                              std::span<const DebugVertex> debugVertices) const
 {
     const vk::Rect2D area{{0, 0}, extent};
     const std::array clear{
@@ -278,6 +292,7 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
                                 static_cast<float>(extent.height), 0.0f, 1.0f};
     const auto projection = perspectiveProjection(std::numbers::pi_v<float> / 3.0f,
                                                    viewport.width / viewport.height, 0.1f, 100.0f);
+    debugLines_->recordUpload(commands, debugVertices);
     commands.beginRenderPass({*renderPass_, target, area, clear}, vk::SubpassContents::eInline);
     commands.setViewport(0, viewport);
     commands.setScissor(0, area);
@@ -295,6 +310,7 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
     // Draw the near triangle first so its overlap with the far triangle exercises depth testing.
     draw(0, -0.22f, -1.65f);
     draw(1, 0.24f, -2.40f);
+    debugLines_->draw(commands, projection, static_cast<std::uint32_t>(debugVertices.size()));
     commands.endRenderPass();
 }
 

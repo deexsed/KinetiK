@@ -20,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <print>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -35,12 +36,13 @@ using Clock = std::chrono::steady_clock;
 struct SandboxOptions {
     unsigned frames = 0;
     bool exercise = false;
+    bool debugDraw = false;
     std::filesystem::path resourceDirectory;
 };
 
 SandboxOptions parseOptions(int argc, char** argv)
 {
-    constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--resources <directory>]";
+    constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] [--resources <directory>]";
     SandboxOptions options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument{argv[index]};
@@ -56,6 +58,8 @@ SandboxOptions parseOptions(int argc, char** argv)
             options.resourceDirectory = std::u8string{directory.begin(), directory.end()};
         } else if (argument == "--exercise" && !options.exercise) {
             options.exercise = true;
+        } else if (argument == "--debug-draw" && !options.debugDraw) {
+            options.debugDraw = true;
         } else {
             unsigned frames{};
             const auto end = argument.data() + argument.size();
@@ -93,7 +97,7 @@ struct Video final {
 
 constexpr SDL_MouseID exerciseMouse = 0xFFFFFFF0u;
 
-void pushExerciseInput(SDL_WindowID windowId, SDL_EventType type)
+void pushExerciseInput(SDL_WindowID windowId, SDL_EventType type, SDL_Keycode key = SDLK_ESCAPE)
 {
     SDL_Event event{};
     event.type = type;
@@ -103,7 +107,7 @@ void pushExerciseInput(SDL_WindowID windowId, SDL_EventType type)
         event.button.button = SDL_BUTTON_LEFT;
     } else if (type == SDL_EVENT_KEY_DOWN) {
         event.key.windowID = windowId;
-        event.key.key = SDLK_ESCAPE;
+        event.key.key = key;
     } else {
         event.window.windowID = windowId;
     }
@@ -170,7 +174,14 @@ Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::Surface
         return format.format == vk::Format::eB8G8R8A8Srgb &&
                format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;
     });
-    const auto format = srgb != formats.end() ? *srgb : formats.front();
+    const auto selected = srgb != formats.end() ? srgb : std::ranges::find_if(formats, [&](const auto& format) {
+        return static_cast<bool>(adapter.device.getFormatProperties(format.format).optimalTilingFeatures &
+                                 vk::FormatFeatureFlagBits::eColorAttachmentBlend);
+    });
+    if (selected == formats.end()) {
+        throw std::runtime_error{"Surface has no color attachment format with blending support"};
+    }
+    const auto format = *selected;
     auto extent = capabilities.currentExtent;
     if (extent.width == UINT32_MAX) {
         extent.width = std::clamp(requested.width, capabilities.minImageExtent.width,
@@ -221,9 +232,11 @@ private:
     vk::Device device_;
 };
 
-unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface,
-                   unsigned frameLimit, bool exercise, const std::filesystem::path& resourceDirectory)
+unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface, const SandboxOptions& options)
 {
+    const auto frameLimit = options.frames;
+    const auto exercise = options.exercise;
+    const auto& resourceDirectory = options.resourceDirectory;
     const auto adapter = selectAdapter(instance, surface);
     const auto properties = adapter.device.getProperties();
     const auto version = properties.apiVersion;
@@ -258,6 +271,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     bool focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
     bool exerciseKey = false;
     unsigned exerciseClicks = 0;
+    unsigned debugToggles = 0;
+    bool debugDraw = options.debugDraw;
     const auto windowId = SDL_GetWindowID(window);
     unsigned rendered = 0;
     Timings frameMs, cpuMs, gpuMs;
@@ -284,6 +299,10 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                 exerciseKey = exercise && rendered >= frameLimit;
                 quit = true;
                 break;
+            }
+            if (focused && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F3 && !event.key.repeat) {
+                debugDraw = !debugDraw;
+                ++debugToggles;
             }
             rebuild |= event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
                        event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED ||
@@ -338,7 +357,9 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         commands.resetQueryPool(*queries, 0, 2);
         commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries, 0);
         const auto& target = swapchain->images.at(index);
-        swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent);
+        const auto guides = debugDraw ? kinetik::rendering::triangleSceneDebugVertices()
+                                      : std::span<const kinetik::rendering::DebugVertex>{};
+        swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent, guides);
         commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries, 1);
         commands.end();
         const vk::PipelineStageFlags color = vk::PipelineStageFlagBits::eColorAttachmentOutput;
@@ -386,6 +407,10 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             gpuMs.add(static_cast<double>(elapsed) * properties.limits.timestampPeriod / 1'000'000.0);
         }
         previousFrame = end;
+        if (exercise && (rendered == 24 || rendered == 32)) {
+            pushExerciseInput(windowId, SDL_EVENT_WINDOW_FOCUS_GAINED);
+            pushExerciseInput(windowId, SDL_EVENT_KEY_DOWN, SDLK_F3);
+        }
         if (exercise && rendered == 40 && !SDL_SetWindowSize(window, 720, 420)) {
             throw std::runtime_error{SDL_GetError()};
         }
@@ -401,7 +426,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     }
     if (exercise) {
         std::cout << "input_accepted_clicks=" << exerciseClicks << " input_escape=" << exerciseKey << '\n';
-        if (exerciseClicks != 1 || !exerciseKey) {
+        std::cout << "input_debug_toggles=" << debugToggles << '\n';
+        if (exerciseClicks != 1 || !exerciseKey || debugToggles != 2 || debugDraw != options.debugDraw) {
             throw std::runtime_error{"SDL input exercise failed"};
         }
     }
@@ -411,8 +437,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     return rendered;
 }
 
-std::optional<unsigned> runSandbox(unsigned frames, bool exercise,
-                                   const std::filesystem::path& resourceDirectory)
+std::optional<unsigned> runSandbox(const SandboxOptions& options)
 {
     const Video video;
     const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{
@@ -463,7 +488,7 @@ std::optional<unsigned> runSandbox(unsigned frames, bool exercise,
             throw std::runtime_error{SDL_GetError()};
         }
         const vk::UniqueSurfaceKHR surface{vk::SurfaceKHR{rawSurface}, {*instance}};
-        rendered = runWindow(window.get(), *instance, *surface, frames, exercise, resourceDirectory);
+        rendered = runWindow(window.get(), *instance, *surface, options);
     }
     const auto errors = validation.errors();
     std::cout << "validation_errors=" << errors << '\n';
@@ -481,12 +506,15 @@ int main(int argc, char** argv)
         const auto options = parseOptions(argc, argv);
         const auto resourceDirectoryUtf8 = options.resourceDirectory.u8string();
         std::println("resource_directory={}", reinterpret_cast<const char*>(resourceDirectoryUtf8.c_str()));
-        if (!runSandbox(options.frames, options.exercise, options.resourceDirectory)) {
+        if (!runSandbox(options)) {
             return EXIT_FAILURE;
         }
         if (options.exercise) {
             constexpr unsigned recreatedFrames = 60;
-            if (runSandbox(recreatedFrames, false, options.resourceDirectory) != recreatedFrames) {
+            auto recreated = options;
+            recreated.frames = recreatedFrames;
+            recreated.exercise = false;
+            if (runSandbox(recreated) != recreatedFrames) {
                 std::cerr << "Sandbox recreation did not complete the requested frames\n";
                 return EXIT_FAILURE;
             }

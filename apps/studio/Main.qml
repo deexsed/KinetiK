@@ -5,6 +5,7 @@ import KinetiK
 ApplicationWindow {
     id: studio
     property alias dimmed: dimControl.checked
+    property alias debugDraw: viewport.debugDraw
     width: 960
     height: 540
     visible: false
@@ -19,6 +20,9 @@ ApplicationWindow {
         Keys.onPressed: event => {
             if (event.key === Qt.Key_D && !event.isAutoRepeat) {
                 studio.dimmed = !studio.dimmed
+                event.accepted = true
+            } else if (event.key === Qt.Key_F3 && !event.isAutoRepeat) {
+                viewport.debugDraw = !viewport.debugDraw
                 event.accepted = true
             }
         }

@@ -1,20 +1,25 @@
 #pragma once
 
+#include <kinetik/rendering/debug_draw.hpp>
+
 #include <vulkan/vulkan.hpp>
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 
 namespace kinetik::rendering {
 
 class ColorTexture;
+namespace detail { class DebugLinePass; }
 
 [[nodiscard]] vk::UniqueDeviceMemory allocateImageMemory(
     vk::PhysicalDevice adapter, vk::Device device, vk::Image image);
 
 [[nodiscard]] std::filesystem::path defaultTriangleResourceDirectory();
+[[nodiscard]] std::span<const DebugVertex> triangleSceneDebugVertices();
 
 // Material data and textures belong to the device, so target recreation can reuse them.
 // Load with exclusive host access to the graphics queue. Keep this set and the
@@ -58,17 +63,20 @@ public:
 
 // All methods are render-thread only. The caller owns the device, targets and
 // submission and materials, and keeps them and the renderer alive until GPU completion.
-// The renderer reads the mesh and both shaders from resourceDirectory during construction.
+// Recordings are submitted in order on one graphics queue. The renderer reads the mesh
+// and shaders from resourceDirectory during construction.
 class TriangleRenderer final {
 public:
     TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device,
                      vk::Format colorFormat, vk::ImageLayout finalLayout,
                      const std::filesystem::path& resourceDirectory, const TriangleMaterials& materials);
+    ~TriangleRenderer();
     TriangleRenderer(const TriangleRenderer&) = delete;
     TriangleRenderer& operator=(const TriangleRenderer&) = delete;
 
     [[nodiscard]] TriangleFramebuffer framebuffer(vk::ImageView view, vk::Extent2D extent) const;
-    void record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent) const;
+    void record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
+                std::span<const DebugVertex> debugVertices = {}) const;
 
 private:
     static constexpr auto samples_ = vk::SampleCountFlagBits::e4;
@@ -84,6 +92,7 @@ private:
     std::array<vk::DescriptorSet, 2> materialSets_;
     vk::UniquePipelineLayout pipelineLayout_;
     vk::UniquePipeline pipeline_;
+    std::unique_ptr<detail::DebugLinePass> debugLines_;
 };
 
 } // namespace kinetik::rendering

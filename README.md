@@ -39,6 +39,8 @@ Expand-Archive -LiteralPath build/phase1-graphics/phase1-bundles/windows-client.
 
 Для сборки viewport добавьте `-DKINETIK_STUDIO_SPIKE=ON -DCMAKE_PREFIX_PATH=C:/Qt/6.12.1/msvc2022_64` к конфигурации и соберите `kinetik-studio-spike`. При запуске добавьте `bin` этого Qt SDK в PATH. Аргумент `--exercise` проверяет клик по оверлею, передачу фокуса во viewport, клавишу D, изменение размера, скрытие, показ и пересоздание нативного окна. Для проверки масштабирования повторите прогон с `QT_SCALE_FACTOR=1.5`. Ошибки Khronos Validation приводят к ненулевому коду выхода. Результат и открытые дефекты Qt приведены в [проверках Phase 1](docs/roadmap/phase-1.md).
 
+В Sandbox и Studio клавиша F3 переключает отладочные оси и метровую сетку, когда viewport принимает клавиатурный ввод. Передайте `--debug-draw`, чтобы включить их сразу при запуске. Линии учитывают буфер глубины сцены. Для запуска из архива нужны также `debug-line.vs.spv` и `debug-line.ps.spv`.
+
 Для CPU-трассы сконфигурируйте нужную сборку с `-DKINETIK_TRACY=ON` и используйте Tracy 0.15.0 на `127.0.0.1`. Инструменты и команды локального анализа перечислены в [AGENTS.md](AGENTS.md).
 
 ## Linux x86-64

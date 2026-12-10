@@ -16,6 +16,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -149,6 +150,7 @@ public:
     }
 
     void setRect(const QRectF& bounds) { imageNode_->setRect(bounds); }
+    void setDebugDraw(bool enabled) noexcept { debugDraw_ = enabled; }
 
 private:
     void createQueries(int frameSlots)
@@ -200,7 +202,9 @@ private:
             }
             commandBuffer.resetQueryPool(*queries_, query, 3);
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries_, query);
-            renderer_.record(commandBuffer, *target_->framebuffer.handle, extent_);
+            const auto guides = debugDraw_ ? kinetik::rendering::triangleSceneDebugVertices()
+                                           : std::span<const kinetik::rendering::DebugVertex>{};
+            renderer_.record(commandBuffer, *target_->framebuffer.handle, extent_, guides);
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries_, query + 1);
             activeSlot_ = slot;
         } catch (const std::exception& error) {
@@ -242,6 +246,7 @@ private:
     kinetik::rendering::Timings offscreenTimings_;
     kinetik::rendering::Timings compositionTimings_;
     vk::Extent2D extent_;
+    bool debugDraw_{};
     QMetaObject::Connection connection_;
     QMetaObject::Connection finishConnection_;
 };
@@ -251,6 +256,15 @@ private:
 Viewport::Viewport(QQuickItem* parent) : QQuickItem{parent}
 {
     setFlag(ItemHasContents);
+}
+
+void Viewport::setDebugDraw(bool enabled)
+{
+    if (debugDraw_ != enabled) {
+        debugDraw_ = enabled;
+        update();
+        emit debugDrawChanged();
+    }
 }
 
 QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
@@ -269,6 +283,7 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize();
         node->resize(pixels.expandedTo({1, 1}));
         node->setRect(boundingRect());
+        node->setDebugDraw(debugDraw_);
         return created ? created.release() : previous;
     } catch (const std::exception& error) {
         reportFailure(error);
