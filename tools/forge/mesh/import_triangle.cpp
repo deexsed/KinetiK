@@ -1,10 +1,8 @@
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
 
-#include <kinetik/rendering/triangle_mesh.hpp>
+#include <kinetik/serialization/triangle_mesh.hpp>
 
-#include <algorithm>
-#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -15,7 +13,7 @@
 
 namespace {
 
-using kinetik::rendering::TriangleMesh;
+using kinetik::serialization::TriangleMesh;
 
 TriangleMesh importTriangle(const char* path)
 {
@@ -61,8 +59,7 @@ TriangleMesh importTriangle(const char* path)
     TriangleMesh result{};
     for (std::size_t i = 0; i < result.positions.size(); ++i) {
         auto& position = result.positions[i];
-        if (!cgltf_accessor_read_float(accessor, i, position.data(), position.size()) ||
-            !std::ranges::all_of(position, [](float value) { return std::isfinite(value); })) {
+        if (!cgltf_accessor_read_float(accessor, i, position.data(), position.size())) {
             throw std::runtime_error{"Invalid glTF position"};
         }
     }
@@ -78,10 +75,13 @@ int main(int argc, char** argv) try
     }
     const auto mesh = importTriangle(argv[1]);
     std::ofstream output{argv[2], std::ios::binary | std::ios::trunc};
-    if (!output.write(reinterpret_cast<const char*>(&mesh), sizeof(mesh)) || !output.flush()) {
+    kinetik::serialization::writeTriangleMesh(output, mesh);
+    output.close();
+    if (!output) {
         throw std::runtime_error{"Cannot write the compiled triangle mesh"};
     }
-    std::cout << "compiled_mesh vertices=" << mesh.positions.size() << " size=" << sizeof(mesh) << '\n';
+    std::cout << "compiled_mesh vertices=" << mesh.positions.size()
+              << " size=" << kinetik::serialization::triangleMeshSizeBytes << '\n';
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

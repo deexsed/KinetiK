@@ -1,9 +1,8 @@
 #include <kinetik/rendering/triangle_renderer.hpp>
-#include <kinetik/rendering/triangle_mesh.hpp>
+#include <kinetik/serialization/triangle_mesh.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -19,17 +18,12 @@ Positions loadPositions()
 {
     const auto path = std::filesystem::path{KINETIK_TRIANGLE_RESOURCES} / "triangle.kmesh";
     std::ifstream file{path, std::ios::binary};
-    TriangleMesh mesh;
-    if (!file.read(reinterpret_cast<char*>(&mesh), sizeof(mesh)) ||
-        file.peek() != std::char_traits<char>::eof() ||
-        mesh.magic != TriangleMesh::expectedMagic || mesh.version != TriangleMesh::expectedVersion) {
-        throw std::runtime_error{"Invalid compiled triangle: " + path.string()};
+    if (!file) {
+        throw std::runtime_error{"Cannot open the compiled triangle: " + path.string()};
     }
+    const auto mesh = serialization::readTriangleMesh(file);
     Positions positions{};
     for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
-        if (!std::ranges::all_of(mesh.positions[i], [](float value) { return std::isfinite(value); })) {
-            throw std::runtime_error{"Non-finite triangle position: " + path.string()};
-        }
         std::ranges::copy(mesh.positions[i], positions[i].begin());
         positions[i][3] = 1.0f;
     }

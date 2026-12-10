@@ -1,5 +1,7 @@
 #include <kinetik/serialization/collision_asset.hpp>
 
+#include "little_endian.hpp"
+
 #include <blake3.h>
 
 #include <algorithm>
@@ -37,9 +39,8 @@ std::string hex(std::span<const std::byte> bytes)
 
 void appendU32(std::vector<std::byte>& bytes, std::uint32_t value)
 {
-    for (unsigned shift = 0; shift < 32; shift += 8) {
-        bytes.push_back(static_cast<std::byte>((value >> shift) & 0xff));
-    }
+    const auto field = detail::encodeU32(value);
+    bytes.insert(bytes.end(), field.begin(), field.end());
 }
 
 void appendFloats(std::vector<std::byte>& bytes, std::span<const float> values)
@@ -52,10 +53,7 @@ void appendFloats(std::vector<std::byte>& bytes, std::span<const float> values)
 // The caller establishes the exact buffer length before handing out field spans.
 std::uint32_t takeU32(std::span<const std::byte>& bytes)
 {
-    std::uint32_t value = 0;
-    for (unsigned index = 0; index < 4; ++index) {
-        value |= std::to_integer<std::uint32_t>(bytes[index]) << (8 * index);
-    }
+    const auto value = detail::decodeU32(bytes.first<4>());
     bytes = bytes.subspan(4);
     return value;
 }

@@ -8,7 +8,13 @@ FetchContent_MakeAvailable(cgltf)
 
 add_executable(kinetik-forge-mesh import_triangle.cpp)
 target_include_directories(kinetik-forge-mesh SYSTEM PRIVATE "${cgltf_SOURCE_DIR}")
-target_include_directories(kinetik-forge-mesh PRIVATE "${PROJECT_SOURCE_DIR}/engine/rendering/vulkan/include")
+target_link_libraries(kinetik-forge-mesh PRIVATE kinetik-triangle-mesh-format)
+
+if(BUILD_TESTING)
+    add_executable(kinetik-triangle-mesh-check "${PROJECT_SOURCE_DIR}/tests/assets/triangle_mesh_check.cpp")
+    target_link_libraries(kinetik-triangle-mesh-check PRIVATE kinetik-triangle-mesh-format)
+    add_test(NAME assets.triangle-mesh COMMAND kinetik-triangle-mesh-check)
+endif()
 
 set(KINETIK_CLIENT_SPIKE_RESOURCES "${PROJECT_BINARY_DIR}/phase1-client" CACHE INTERNAL
     "Directory holding the Windows client resource spike output")
