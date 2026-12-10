@@ -12,10 +12,26 @@
 #include <QVariant>
 #include <QVulkanInstance>
 
+#include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <print>
+#include <string_view>
+#include <system_error>
 
 namespace {
+
+void writeQtMessage(QtMsgType level, const QMessageLogContext& context, const QString& message)
+{
+    const auto text = qFormatLogMessage(level, context, message).toUtf8();
+    const std::string_view bytes{text.constData(), static_cast<std::size_t>(text.size())};
+    try {
+        std::println(stderr, "{}", bytes);
+    } catch (const std::system_error&) {
+        std::fwrite(bytes.data(), 1, bytes.size(), stderr);
+        std::fputc('\n', stderr);
+    }
+}
 
 bool exerciseInput(QQuickWindow& window)
 {
@@ -93,6 +109,7 @@ bool exerciseWindow(QQuickWindow& window)
 
 int main(int argc, char** argv) try
 {
+    qInstallMessageHandler(writeQtMessage);
     const QGuiApplication app{argc, argv};
     QVulkanInstance instance;
     instance.setApiVersion({1, 3});

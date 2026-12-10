@@ -19,6 +19,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <print>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -476,7 +477,7 @@ int main(int argc, char** argv)
     try {
         const auto options = parseOptions(argc, argv);
         const auto resourceDirectoryUtf8 = options.resourceDirectory.u8string();
-        std::cout << "resource_directory=" << reinterpret_cast<const char*>(resourceDirectoryUtf8.c_str()) << '\n';
+        std::println("resource_directory={}", reinterpret_cast<const char*>(resourceDirectoryUtf8.c_str()));
         if (!runSandbox(options.frames, options.exercise, options.resourceDirectory)) {
             return EXIT_FAILURE;
         }
