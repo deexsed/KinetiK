@@ -14,12 +14,11 @@ namespace {
 
 using Positions = std::array<std::array<float, 4>, 3>;
 
-Positions loadPositions()
+Positions loadPositions(const std::filesystem::path& resourceDirectory)
 {
-    const auto path = std::filesystem::path{KINETIK_TRIANGLE_RESOURCES} / "triangle.kmesh";
-    std::ifstream file{path, std::ios::binary};
+    std::ifstream file{resourceDirectory / "triangle.kmesh", std::ios::binary};
     if (!file) {
-        throw std::runtime_error{"Cannot open the compiled triangle: " + path.string()};
+        throw std::runtime_error{"Cannot open triangle.kmesh in the resource directory"};
     }
     const auto mesh = serialization::readTriangleMesh(file);
     Positions positions{};
@@ -30,19 +29,19 @@ Positions loadPositions()
     return positions;
 }
 
-vk::UniqueShaderModule loadShader(vk::Device device, const char* fileName)
+vk::UniqueShaderModule loadShader(vk::Device device, const std::filesystem::path& resourceDirectory,
+                                  const char* fileName)
 {
-    const auto path = std::filesystem::path{KINETIK_TRIANGLE_RESOURCES} / fileName;
-    std::ifstream file{path, std::ios::binary | std::ios::ate};
+    std::ifstream file{resourceDirectory / fileName, std::ios::binary | std::ios::ate};
     const std::streamoff size = file.tellg();
     constexpr std::streamoff wordSize = sizeof(std::uint32_t);
     if (size < 5 * wordSize || size % wordSize != 0 || size > 1024 * 1024) {
-        throw std::runtime_error{"Invalid SPIR-V file size: " + path.string()};
+        throw std::runtime_error{std::string{"Cannot read SPIR-V module or size is invalid: "} + fileName};
     }
     std::vector<std::uint32_t> words(static_cast<std::size_t>(size / wordSize));
     if (!file.seekg(0) || !file.read(reinterpret_cast<char*>(words.data()), size) ||
         words.front() != 0x07230203u) {
-        throw std::runtime_error{"Invalid SPIR-V file: " + path.string()};
+        throw std::runtime_error{std::string{"Invalid SPIR-V file: "} + fileName};
     }
     return device.createShaderModuleUnique({{}, words});
 }
@@ -81,6 +80,11 @@ vk::UniqueRenderPass createRenderPass(vk::Device device, vk::Format format,
 
 } // namespace
 
+std::filesystem::path defaultTriangleResourceDirectory()
+{
+    return KINETIK_TRIANGLE_RESOURCES;
+}
+
 vk::UniqueDeviceMemory allocateImageMemory(vk::PhysicalDevice adapter, vk::Device device, vk::Image image)
 {
     const auto requirements = device.getImageMemoryRequirements(image);
@@ -95,9 +99,10 @@ vk::UniqueDeviceMemory allocateImageMemory(vk::PhysicalDevice adapter, vk::Devic
 }
 
 TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device,
-                                   vk::Format colorFormat, vk::ImageLayout finalLayout)
+                                   vk::Format colorFormat, vk::ImageLayout finalLayout,
+                                   const std::filesystem::path& resourceDirectory)
     : adapter_{adapter}, device_{device}, colorFormat_{colorFormat},
-      positions_{loadPositions()}
+      positions_{loadPositions(resourceDirectory)}
 {
     const auto properties = adapter.getImageFormatProperties(colorFormat, vk::ImageType::e2D,
         vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransientAttachment);
@@ -107,8 +112,8 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
     renderPass_ = createRenderPass(device, colorFormat, samples_, finalLayout);
     const vk::PushConstantRange positions{vk::ShaderStageFlagBits::eVertex, 0, sizeof(Positions)};
     pipelineLayout_ = device.createPipelineLayoutUnique({{}, {}, positions});
-    const auto vertex = loadShader(device, "triangle.vs.spv");
-    const auto fragment = loadShader(device, "triangle.ps.spv");
+    const auto vertex = loadShader(device, resourceDirectory, "triangle.vs.spv");
+    const auto fragment = loadShader(device, resourceDirectory, "triangle.ps.spv");
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eVertex, *vertex, "VSMain"},
         vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eFragment, *fragment, "PSMain"}};

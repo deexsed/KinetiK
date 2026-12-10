@@ -29,6 +29,14 @@ $env:VK_LAYER_VALIDATE_SYNC = '1'
 
 Sandbox рисует импортированную Forge модель glTF через общий Renderer с 4× MSAA. Команда `--exercise` меняет размер, сворачивает и восстанавливает окно, проверяет клик и Escape через очередь SDL, затем создаёт новое окно и рисует в нём 60 кадров. При наличии двух мониторов окна открываются на втором. Архивы `windows-client.zip` и `linux-server.zip` лежат в `build/phase1-graphics/phase1-bundles` и содержат общую ревизию коллизии.
 
+По умолчанию Sandbox и Studio используют ресурсы из каталога сборки. Чтобы Sandbox прочитал `triangle.kmesh`, `triangle.vs.spv` и `triangle.ps.spv` из клиентского архива, распакуйте его и передайте каталог с файлами.
+
+```powershell
+$clientResources = 'build/phase1-graphics/unpacked-windows-client'
+Expand-Archive -LiteralPath build/phase1-graphics/phase1-bundles/windows-client.zip -DestinationPath $clientResources -Force
+./build/phase1-graphics/apps/sandbox/kinetik-sandbox-vulkan.exe 300 --resources $clientResources
+```
+
 Для сборки viewport добавьте `-DKINETIK_STUDIO_SPIKE=ON -DCMAKE_PREFIX_PATH=C:/Qt/6.12.1/msvc2022_64` к конфигурации и соберите `kinetik-studio-spike`. При запуске добавьте `bin` этого Qt SDK в PATH. Аргумент `--exercise` проверяет клик по оверлею, передачу фокуса во viewport, клавишу D, изменение размера, скрытие, показ и пересоздание нативного окна. Для проверки масштабирования повторите прогон с `QT_SCALE_FACTOR=1.5`. Ошибки Khronos Validation приводят к ненулевому коду выхода. Результат и открытые дефекты Qt приведены в [проверках Phase 1](docs/roadmap/phase-1.md).
 
 Для CPU-трассы сконфигурируйте нужную сборку с `-DKINETIK_TRACY=ON` и используйте Tracy 0.15.0 на `127.0.0.1`. Инструменты и команды локального анализа перечислены в [AGENTS.md](AGENTS.md).

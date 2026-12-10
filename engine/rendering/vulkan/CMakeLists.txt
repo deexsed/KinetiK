@@ -37,5 +37,5 @@ add_library(kinetik-vulkan STATIC triangle_renderer.cpp vulkan_validation.cpp)
 target_include_directories(kinetik-vulkan PUBLIC include)
 target_link_libraries(kinetik-vulkan PUBLIC Vulkan::Vulkan PRIVATE kinetik-triangle-mesh-format)
 target_compile_definitions(kinetik-vulkan PRIVATE
-    KINETIK_TRIANGLE_RESOURCES="${shader_directory}")
+    KINETIK_TRIANGLE_RESOURCES=u8"${shader_directory}")
 add_dependencies(kinetik-vulkan kinetik-triangle-shaders kinetik-triangle-mesh)

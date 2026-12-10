@@ -66,7 +66,8 @@ public:
         : window_{window},
           adapter_{sceneGraphHandle<VkPhysicalDevice>(window, QSGRendererInterface::PhysicalDeviceResource)},
           device_{sceneGraphHandle<VkDevice>(window, QSGRendererInterface::DeviceResource)},
-          renderer_{adapter_, device_, colorFormat, sampleLayout},
+          renderer_{adapter_, device_, colorFormat, sampleLayout,
+                    kinetik::rendering::defaultTriangleResourceDirectory()},
           imageNode_{window.createImageNode()}
     {
         if (adapter_.getProperties().apiVersion < VK_API_VERSION_1_3) {

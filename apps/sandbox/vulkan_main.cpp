@@ -15,10 +15,12 @@
 #include <charconv>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -28,6 +30,53 @@ using kinetik::rendering::TriangleRenderer;
 using kinetik::rendering::Timings;
 using kinetik::rendering::VulkanValidation;
 using Clock = std::chrono::steady_clock;
+
+struct SandboxOptions {
+    unsigned frames = 0;
+    bool exercise = false;
+    std::filesystem::path resourceDirectory;
+};
+
+SandboxOptions parseOptions(int argc, char** argv)
+{
+    constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--resources <directory>]";
+    SandboxOptions options;
+    for (int index = 1; index < argc; ++index) {
+        const std::string_view argument{argv[index]};
+        if (argument == "--resources") {
+            if (!options.resourceDirectory.empty() || ++index == argc) {
+                throw std::runtime_error{usage};
+            }
+            const std::string_view directory{argv[index]};
+            if (directory.empty() || directory.starts_with("--")) {
+                throw std::runtime_error{usage};
+            }
+            // SDL supplies command-line arguments in UTF-8 on Windows.
+            options.resourceDirectory = std::u8string{directory.begin(), directory.end()};
+        } else if (argument == "--exercise" && !options.exercise) {
+            options.exercise = true;
+        } else {
+            unsigned frames{};
+            const auto end = argument.data() + argument.size();
+            const auto [last, error] = std::from_chars(argument.data(), end, frames);
+            if (options.frames != 0 || error != std::errc{} || last != end || frames == 0) {
+                throw std::runtime_error{usage};
+            }
+            options.frames = frames;
+        }
+    }
+    if (options.exercise && options.frames <= 80) {
+        throw std::runtime_error{"--exercise requires a frame count greater than 80"};
+    }
+    if (options.resourceDirectory.empty()) {
+        options.resourceDirectory = kinetik::rendering::defaultTriangleResourceDirectory();
+    }
+    if (!std::filesystem::is_directory(options.resourceDirectory)) {
+        throw std::runtime_error{"The resource path must name an existing directory"};
+    }
+    options.resourceDirectory = std::filesystem::absolute(options.resourceDirectory);
+    return options;
+}
 
 struct Video final {
     Video()
@@ -107,7 +156,8 @@ struct Swapchain {
 };
 
 Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::SurfaceKHR surface,
-                          vk::Extent2D requested, vk::SwapchainKHR previous)
+                          vk::Extent2D requested, vk::SwapchainKHR previous,
+                          const std::filesystem::path& resourceDirectory)
 {
     const auto capabilities = adapter.device.getSurfaceCapabilitiesKHR(surface);
     const auto formats = adapter.device.getSurfaceFormatsKHR(surface);
@@ -147,7 +197,7 @@ Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::Surface
          vk::ImageUsageFlagBits::eColorAttachment, vk::SharingMode::eExclusive, {},
          capabilities.currentTransform, *alpha, vk::PresentModeKHR::eFifo, true, previous});
     result.renderer = std::make_unique<TriangleRenderer>(adapter.device, device, format.format,
-                                                         vk::ImageLayout::ePresentSrcKHR);
+                                                         vk::ImageLayout::ePresentSrcKHR, resourceDirectory);
     for (const auto image : device.getSwapchainImagesKHR(*result.handle)) {
         auto view = device.createImageViewUnique(
             {{}, image, vk::ImageViewType::e2D, format.format, {},
@@ -170,7 +220,7 @@ private:
 };
 
 unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface,
-                   unsigned frameLimit, bool exercise)
+                   unsigned frameLimit, bool exercise, const std::filesystem::path& resourceDirectory)
 {
     const auto adapter = selectAdapter(instance, surface);
     const auto properties = adapter.device.getProperties();
@@ -258,7 +308,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                       << " pixel_density=" << SDL_GetWindowPixelDensity(window) << '\n';
             auto next = createSwapchain(adapter, *device, surface,
                 {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
-                swapchain ? *swapchain->handle : vk::SwapchainKHR{});
+                swapchain ? *swapchain->handle : vk::SwapchainKHR{}, resourceDirectory);
             swapchain.emplace(std::move(next));
             rebuild = false;
             previousFrame = Clock::now();
@@ -357,7 +407,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     return rendered;
 }
 
-std::optional<unsigned> runSandbox(unsigned frames, bool exercise)
+std::optional<unsigned> runSandbox(unsigned frames, bool exercise,
+                                   const std::filesystem::path& resourceDirectory)
 {
     const Video video;
     const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{
@@ -408,7 +459,7 @@ std::optional<unsigned> runSandbox(unsigned frames, bool exercise)
             throw std::runtime_error{SDL_GetError()};
         }
         const vk::UniqueSurfaceKHR surface{vk::SurfaceKHR{rawSurface}, {*instance}};
-        rendered = runWindow(window.get(), *instance, *surface, frames, exercise);
+        rendered = runWindow(window.get(), *instance, *surface, frames, exercise, resourceDirectory);
     }
     const auto errors = validation.errors();
     std::cout << "validation_errors=" << errors << '\n';
@@ -423,22 +474,15 @@ std::optional<unsigned> runSandbox(unsigned frames, bool exercise)
 int main(int argc, char** argv)
 {
     try {
-        unsigned frames = 0;
-        const bool exercise = argc == 3 && std::string_view{argv[2]} == "--exercise";
-        if (argc > 1) {
-            const std::string_view value{argv[1]};
-            const auto [last, error] = std::from_chars(value.data(), value.data() + value.size(), frames);
-            if ((!exercise && argc != 2) || error != std::errc{} ||
-                last != value.data() + value.size() || frames == 0 || (exercise && frames <= 80)) {
-                throw std::runtime_error{"Usage: kinetik-sandbox-vulkan [positive-frame-count [--exercise]]"};
-            }
-        }
-        if (!runSandbox(frames, exercise)) {
+        const auto options = parseOptions(argc, argv);
+        const auto resourceDirectoryUtf8 = options.resourceDirectory.u8string();
+        std::cout << "resource_directory=" << reinterpret_cast<const char*>(resourceDirectoryUtf8.c_str()) << '\n';
+        if (!runSandbox(options.frames, options.exercise, options.resourceDirectory)) {
             return EXIT_FAILURE;
         }
-        if (exercise) {
+        if (options.exercise) {
             constexpr unsigned recreatedFrames = 60;
-            if (runSandbox(recreatedFrames, false) != recreatedFrames) {
+            if (runSandbox(recreatedFrames, false, options.resourceDirectory) != recreatedFrames) {
                 std::cerr << "Sandbox recreation did not complete the requested frames\n";
                 return EXIT_FAILURE;
             }
