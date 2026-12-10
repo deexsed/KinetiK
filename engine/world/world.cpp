@@ -2,6 +2,8 @@
 
 #include <entt/entity/registry.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <utility>
@@ -17,6 +19,58 @@ struct EntityIdentity {
     std::uint64_t incarnation;
     bool pendingDestroy = false;
 };
+
+struct TransformComponent {
+    LocalTransform local;
+    entt::entity parent = entt::null;
+};
+
+bool allFinite(const auto& values)
+{
+    return std::ranges::all_of(values, [](const auto value) { return std::isfinite(value); });
+}
+
+double squaredNorm(const std::array<float, 4>& rotation)
+{
+    double sum = 0.0;
+    for (const double component : rotation) {
+        sum += component * component;
+    }
+    return sum;
+}
+
+AffineMatrix localMatrix(const LocalTransform& transform)
+{
+    const double x = transform.rotation[0];
+    const double y = transform.rotation[1];
+    const double z = transform.rotation[2];
+    const double w = transform.rotation[3];
+    const double k = 2.0 / squaredNorm(transform.rotation);
+    const auto& [sx, sy, sz] = transform.scale;
+    const auto& [tx, ty, tz] = transform.position;
+    return {
+        (1.0 - k * (y * y + z * z)) * sx, k * (x * y + z * w) * sx, k * (x * z - y * w) * sx, 0.0,
+        k * (x * y - z * w) * sy, (1.0 - k * (x * x + z * z)) * sy, k * (y * z + x * w) * sy, 0.0,
+        k * (x * z + y * w) * sz, k * (y * z - x * w) * sz, (1.0 - k * (x * x + y * y)) * sz, 0.0,
+        tx, ty, tz, 1.0,
+    };
+}
+
+AffineMatrix compose(const AffineMatrix& parent, const AffineMatrix& child)
+{
+    AffineMatrix result{};
+    for (std::size_t column = 0; column < 4; ++column) {
+        const auto offset = column * 4;
+        for (std::size_t row = 0; row < 3; ++row) {
+            result[offset + row] = parent[row] * child[offset] +
+                                   parent[4 + row] * child[offset + 1] +
+                                   parent[8 + row] * child[offset + 2] +
+                                   parent[12 + row] * child[offset + 3];
+        }
+    }
+    result[15] = 1.0;
+    return result;
+}
 
 template <class Left, class Right>
 bool sameOwner(const Left& lhs, const Right& rhs) noexcept
@@ -59,6 +113,17 @@ struct World::Impl {
         const auto entity = static_cast<entt::entity>(handle.key_);
         auto* identity = registry.try_get<EntityIdentity>(entity);
         return identity && identity->incarnation == handle.incarnation_ ? identity : nullptr;
+    }
+
+    [[nodiscard]] std::expected<TransformComponent*, WorldError> resolveTransform(const EntityHandle& handle) noexcept
+    {
+        if (!resolve(handle)) {
+            return std::unexpected{WorldError::invalidEntity};
+        }
+        if (auto* transform = registry.try_get<TransformComponent>(static_cast<entt::entity>(handle.key_))) {
+            return transform;
+        }
+        return std::unexpected{WorldError::missingTransform};
     }
 };
 
@@ -125,6 +190,107 @@ bool World::isAlive(const EntityHandle& handle) const noexcept
     return impl_->resolve(handle) != nullptr;
 }
 
+std::expected<core::Uuid, WorldError> World::uuid(const EntityHandle& handle) const
+{
+    if (const auto* identity = impl_->resolve(handle)) {
+        return identity->uuid;
+    }
+    return std::unexpected{WorldError::invalidEntity};
+}
+
+std::expected<void, WorldError> World::setLocalTransform(const EntityHandle& handle, const LocalTransform& local)
+{
+    if (impl_->readers != 0) {
+        return std::unexpected{WorldError::readInProgress};
+    }
+    const auto transform = impl_->resolveTransform(handle);
+    if (!transform && transform.error() != WorldError::missingTransform) {
+        return std::unexpected{transform.error()};
+    }
+    if (!allFinite(local.position) || !allFinite(local.scale) ||
+        !(std::abs(squaredNorm(local.rotation) - 1.0) <= 1e-6)) {
+        return std::unexpected{WorldError::invalidTransform};
+    }
+    if (transform) {
+        (*transform)->local = local;
+    } else {
+        impl_->registry.emplace<TransformComponent>(static_cast<entt::entity>(handle.key_), TransformComponent{local});
+    }
+    return {};
+}
+
+std::expected<std::optional<LocalTransform>, WorldError> World::localTransform(const EntityHandle& handle) const
+{
+    const auto transform = impl_->resolveTransform(handle);
+    if (transform) {
+        return (*transform)->local;
+    }
+    if (transform.error() == WorldError::missingTransform) {
+        return std::nullopt;
+    }
+    return std::unexpected{transform.error()};
+}
+
+std::expected<void, WorldError> World::setParent(const EntityHandle& child, std::optional<EntityHandle> parent)
+{
+    if (impl_->readers != 0) {
+        return std::unexpected{WorldError::readInProgress};
+    }
+    const auto childTransform = impl_->resolveTransform(child);
+    if (!childTransform) {
+        return std::unexpected{childTransform.error()};
+    }
+
+    entt::entity parentEntity = entt::null;
+    if (parent) {
+        if (const auto transform = impl_->resolveTransform(*parent); !transform) {
+            return std::unexpected{transform.error()};
+        }
+        parentEntity = static_cast<entt::entity>(parent->key_);
+        const auto childEntity = static_cast<entt::entity>(child.key_);
+        for (auto ancestor = parentEntity; ancestor != entt::null;
+             ancestor = impl_->registry.get<TransformComponent>(ancestor).parent) {
+            if (ancestor == childEntity) {
+                return std::unexpected{WorldError::parentCycle};
+            }
+        }
+    }
+    (*childTransform)->parent = parentEntity;
+    return {};
+}
+
+std::expected<std::optional<EntityHandle>, WorldError> World::parent(const EntityHandle& child) const
+{
+    const auto transform = impl_->resolveTransform(child);
+    if (!transform) {
+        return std::unexpected{transform.error()};
+    }
+    const auto entity = (*transform)->parent;
+    if (entity == entt::null) {
+        return std::nullopt;
+    }
+    return impl_->handleFor(entity, std::as_const(impl_->registry).get<EntityIdentity>(entity));
+}
+
+std::expected<AffineMatrix, WorldError> World::worldMatrix(const EntityHandle& handle) const
+{
+    const auto found = impl_->resolveTransform(handle);
+    if (!found) {
+        return std::unexpected{found.error()};
+    }
+    const auto* transform = *found;
+    auto result = localMatrix(transform->local);
+    const auto& registry = std::as_const(impl_->registry);
+    while (transform->parent != entt::null) {
+        transform = &registry.get<TransformComponent>(transform->parent);
+        result = compose(localMatrix(transform->local), result);
+        if (!allFinite(result)) {
+            return std::unexpected{WorldError::transformOverflow};
+        }
+    }
+    return result;
+}
+
 std::expected<void, WorldError> World::requestDestroy(const EntityHandle& handle)
 {
     auto* identity = impl_->resolve(handle);
@@ -144,6 +310,15 @@ std::expected<std::size_t, WorldError> World::flush()
         return std::unexpected{WorldError::readInProgress};
     }
     const auto count = impl_->pendingDestroy.size();
+    if (count == 0) {
+        return 0;
+    }
+    const auto& registry = std::as_const(impl_->registry);
+    for (const auto [entity, transform] : registry.view<TransformComponent>().each()) {
+        if (transform.parent != entt::null && registry.get<EntityIdentity>(transform.parent).pendingDestroy) {
+            impl_->registry.get<TransformComponent>(entity).parent = entt::null;
+        }
+    }
     for (const auto entity : impl_->pendingDestroy) {
         impl_->byUuid.erase(impl_->registry.get<EntityIdentity>(entity).uuid);
         impl_->registry.destroy(entity);

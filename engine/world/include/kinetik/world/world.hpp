@@ -2,6 +2,7 @@
 
 #include <kinetik/core/uuid.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -37,7 +38,23 @@ enum class WorldError {
     invalidEntity,
     readInProgress,
     capacityExhausted,
+    missingTransform,
+    invalidTransform,
+    parentCycle,
+    transformOverflow,
 };
+
+// Right-handed coordinates with +Y up, -Z forward, and positions in metres.
+struct LocalTransform {
+    std::array<float, 3> position{};
+    std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f}; // Unit quaternion XYZW.
+    std::array<float, 3> scale{1.0f, 1.0f, 1.0f};
+
+    bool operator==(const LocalTransform&) const = default;
+};
+
+// Column-major 4x4 matrix, indexed by column * 4 + row, acting on column vectors.
+using AffineMatrix = std::array<double, 16>;
 
 // All access runs on the owning thread. World destruction releases every entity
 // and any outstanding destruction requests. Stable UUIDs are unique per World.
@@ -54,15 +71,27 @@ public:
     [[nodiscard]] std::expected<EntityHandle, WorldError> create(const core::Uuid& uuid);
     [[nodiscard]] std::optional<EntityHandle> find(const core::Uuid& uuid) const;
     [[nodiscard]] bool isAlive(const EntityHandle& handle) const noexcept;
+    [[nodiscard]] std::expected<core::Uuid, WorldError> uuid(const EntityHandle& handle) const;
+
+    // A newly created entity has no transform. Sets or adds finite local TRS.
+    // The quaternion must be unit length within 1e-6 in squared norm.
+    [[nodiscard]] std::expected<void, WorldError> setLocalTransform(const EntityHandle& handle, const LocalTransform& local);
+    [[nodiscard]] std::expected<std::optional<LocalTransform>, WorldError> localTransform(const EntityHandle& handle) const;
+    // Both entities need transforms. Clearing or changing the parent preserves local TRS.
+    [[nodiscard]] std::expected<void, WorldError> setParent(const EntityHandle& child, std::optional<EntityHandle> parent);
+    [[nodiscard]] std::expected<std::optional<EntityHandle>, WorldError> parent(const EntityHandle& child) const;
+    // Composes parent * local using T * R * S. Reports non-finite composition.
+    [[nodiscard]] std::expected<AffineMatrix, WorldError> worldMatrix(const EntityHandle& handle) const;
 
     // A live entity remains readable until flush. Repeated requests are idempotent.
     [[nodiscard]] std::expected<void, WorldError> requestDestroy(const EntityHandle& handle);
     // Applies pending requests in submission order and returns the removal count.
+    // Children of removed parents become roots and keep their local TRS.
     [[nodiscard]] std::expected<std::size_t, WorldError> flush();
 
     // World must outlive the traversal. The visitor borrows its arguments only
     // for that invocation and may copy them.
-    // Reads and destruction requests are allowed during traversal. Create and flush
+    // Reads and destruction requests are allowed during traversal. Other writes
     // report readInProgress. Traversal order is unspecified. A throwing visitor's
     // exception propagates and any accepted requests remain queued.
     void forEach(const std::function<void(const EntityHandle&, const core::Uuid&)>& visitor) const;
