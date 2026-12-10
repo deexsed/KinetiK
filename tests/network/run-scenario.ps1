@@ -92,6 +92,7 @@ function New-Relay([string] $Role, [int] $Stream) {
             ServerRng = [Random]::new($Seed + $Stream + 1)
             ClientReceived = 0
             ClientDropped = 0
+            ClientPortUnreachable = 0
             ServerReceived = 0
             ServerDropped = 0
             Pending = [Collections.Generic.Queue[object]]::new()
@@ -112,7 +113,16 @@ function Receive-Packets($Relay, [bool] $ClientToServer) {
     for ($packet = 0; $packet -lt 64 -and $socket.Poll(0, [Net.Sockets.SelectMode]::SelectRead); ++$packet) {
         if ($ClientToServer) {
             [Net.EndPoint] $source = [Net.IPEndPoint]::new([Net.IPAddress]::Any, 0)
-            $length = $socket.ReceiveFrom($Relay.Buffer, [ref] $source)
+            try {
+                $length = $socket.ReceiveFrom($Relay.Buffer, [ref] $source)
+            } catch [Net.Sockets.SocketException] {
+                # Winsock reports an ICMP Port Unreachable from an earlier UDP send here.
+                if (!$IsWindows -or $_.Exception.GetBaseException().SocketErrorCode -ne [Net.Sockets.SocketError]::ConnectionReset) {
+                    throw
+                }
+                ++$Relay.ClientPortUnreachable
+                continue
+            }
             $Relay.ClientEndpoint = $source
             ++$Relay.ClientReceived
         } else {
@@ -225,6 +235,7 @@ try {
             Role = $_.Role
             ClientToServerPackets = $_.ClientReceived
             ClientToServerDropped = $_.ClientDropped
+            ClientPortUnreachable = $_.ClientPortUnreachable
             ServerToClientPackets = $_.ServerReceived
             ServerToClientDropped = $_.ServerDropped
         } })
