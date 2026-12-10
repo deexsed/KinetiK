@@ -37,6 +37,58 @@ bool exerciseInput(QQuickWindow& window)
     return buttonAcceptedInput && viewportAcceptedFocus && viewportAcceptedKey;
 }
 
+bool exerciseWindow(QQuickWindow& window)
+{
+    unsigned frames = 0;
+    unsigned invalidations = 0;
+    QTimer updates;
+    QObject::connect(&updates, &QTimer::timeout, &window, &QQuickWindow::update);
+    QObject::connect(&window, &QQuickWindow::frameSwapped, &updates, [&] { ++frames; },
+                     Qt::QueuedConnection);
+    QObject::connect(&window, &QQuickWindow::sceneGraphInvalidated, &updates, [&] { ++invalidations; },
+                     Qt::QueuedConnection);
+    updates.start(16);
+
+    const QDeadlineTimer deadline{30'000};
+    const auto waitForFrames = [&](const char* phase) {
+        const auto target = frames + 12;
+        if (!QTest::qWaitFor([&] { return frames >= target && window.isExposed(); }, deadline)) {
+            qCritical("Studio did not present frames during %s", phase);
+            return false;
+        }
+        return true;
+    };
+    const auto hide = [&] {
+        const auto previous = invalidations;
+        window.hide();
+        return QTest::qWaitFor([&] { return invalidations > previous && !window.isExposed(); }, deadline);
+    };
+
+    if (!waitForFrames("startup") || !exerciseInput(window)) {
+        qCritical("Studio input exercise failed");
+        return false;
+    }
+    window.resize(720, 420);
+    if (!waitForFrames("resize") || !hide()) {
+        qCritical("Studio failed to resize or release the hidden scene graph");
+        return false;
+    }
+    window.show();
+    if (!waitForFrames("show") || !hide()) {
+        qCritical("Studio failed to reopen or release the scene graph before destruction");
+        return false;
+    }
+    window.destroy();
+    if (window.handle()) {
+        qCritical("Studio native window destruction failed");
+        return false;
+    }
+    window.show();
+    const bool recreated = waitForFrames("native window recreation") && window.handle();
+    qInfo("window_recreated=%d", recreated);
+    return recreated;
+}
+
 }
 
 int main(int argc, char** argv) try
@@ -79,36 +131,11 @@ int main(int argc, char** argv) try
         qInfo().noquote() << "screen=" << window->screen()->name()
                           << "primary_screen=" << QGuiApplication::primaryScreen()->name()
                           << "device_pixel_ratio=" << window->effectiveDevicePixelRatio();
-        QTimer samples;
         if (app.arguments().contains("--exercise")) {
-            QObject::connect(&samples, &QTimer::timeout, window, &QQuickWindow::update);
-            samples.start(16);
-            QTimer::singleShot(400, window, [window] {
-                if (!exerciseInput(*window)) {
-                    qCritical("Studio input exercise failed");
-                    QCoreApplication::exit(EXIT_FAILURE);
-                }
-            });
-            QTimer::singleShot(800, window, [window] { window->resize(720, 420); });
-            QTimer::singleShot(1600, window, &QQuickWindow::hide);
-            QTimer::singleShot(2400, window, &QQuickWindow::show);
-            QTimer::singleShot(3200, window, [window] {
-                window->hide();
-                window->destroy();
-                if (window->handle()) {
-                    qCritical("Studio native window destruction failed");
-                    QCoreApplication::exit(EXIT_FAILURE);
-                }
-            });
-            QTimer::singleShot(4000, window, &QQuickWindow::show);
-            QTimer::singleShot(4800, window, [window] {
-                const bool recreated = window->handle() && window->isExposed();
-                qInfo("window_recreated=%d", recreated);
-                if (!recreated) {
-                    QCoreApplication::exit(EXIT_FAILURE);
-                } else {
-                    window->close();
-                }
+            QTimer::singleShot(0, window, [window] {
+                const bool passed = exerciseWindow(*window);
+                window->close();
+                QCoreApplication::exit(passed ? EXIT_SUCCESS : EXIT_FAILURE);
             });
         }
         result = app.exec();
