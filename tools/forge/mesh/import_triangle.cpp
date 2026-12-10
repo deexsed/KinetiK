@@ -5,6 +5,8 @@
 #include <kinetik/serialization/triangle_mesh.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -21,8 +23,8 @@ using kinetik::serialization::TriangleMesh;
 constexpr auto vertexCount = TriangleMesh{}.positions.size();
 constexpr auto positionStride = sizeof(float) * TriangleMesh{}.positions.front().size();
 constexpr auto texcoordStride = sizeof(float) * TriangleMesh{}.texcoords.front().size();
-constexpr auto positionBytes = vertexCount * positionStride;
-constexpr auto texcoordBytes = vertexCount * texcoordStride;
+constexpr auto normalStride = sizeof(float) * TriangleMesh{}.normals.front().size();
+constexpr auto bufferBytes = vertexCount * (positionStride + texcoordStride + normalStride);
 
 bool isPackedFloatAttribute(const cgltf_accessor* accessor, cgltf_type type, std::size_t stride,
                             const cgltf_buffer& buffer)
@@ -55,30 +57,36 @@ TriangleMesh importTriangle(const std::filesystem::path& path)
     const std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data{parsed, cgltf_free};
     if (data->file_type != cgltf_file_type_gltf || data->meshes_count != 1 ||
         data->meshes[0].primitives_count != 1 || data->buffers_count != 1 ||
-        data->buffer_views_count != 2 || data->accessors_count != 2 ||
+        data->buffer_views_count != 3 || data->accessors_count != 3 ||
         data->extensions_required_count != 0) {
         throw std::runtime_error{"Expected one embedded and uncompressed glTF triangle"};
     }
     const auto& primitive = data->meshes[0].primitives[0];
     const auto* positions = cgltf_find_accessor(&primitive, cgltf_attribute_type_position, 0);
     const auto* texcoords = cgltf_find_accessor(&primitive, cgltf_attribute_type_texcoord, 0);
+    const auto* normals = cgltf_find_accessor(&primitive, cgltf_attribute_type_normal, 0);
     const auto& buffer = data->buffers[0];
-    if (primitive.type != cgltf_primitive_type_triangles || primitive.indices || primitive.attributes_count != 2 ||
+    if (primitive.type != cgltf_primitive_type_triangles || primitive.indices || primitive.attributes_count != 3 ||
         !isPackedFloatAttribute(positions, cgltf_type_vec3, positionStride, buffer) ||
-        !isPackedFloatAttribute(texcoords, cgltf_type_vec2, texcoordStride, buffer)) {
-        throw std::runtime_error{"The triangle must have three packed FLOAT VEC3 POSITION and FLOAT VEC2 TEXCOORD_0 values"};
+        !isPackedFloatAttribute(texcoords, cgltf_type_vec2, texcoordStride, buffer) ||
+        !isPackedFloatAttribute(normals, cgltf_type_vec3, normalStride, buffer)) {
+        throw std::runtime_error{"The triangle requires packed FLOAT VEC3 POSITION, FLOAT VEC2 TEXCOORD_0 and FLOAT VEC3 NORMAL"};
     }
-    const auto positionOffset = positions->buffer_view->offset;
-    const auto texcoordOffset = texcoords->buffer_view->offset;
-    const bool contiguous = (positionOffset == 0 && texcoordOffset == positionBytes) ||
-                            (texcoordOffset == 0 && positionOffset == texcoordBytes);
+    std::array<const cgltf_buffer_view*, 3> views{positions->buffer_view, texcoords->buffer_view, normals->buffer_view};
+    std::ranges::sort(views, {}, &cgltf_buffer_view::offset);
+    std::size_t nextOffset = 0;
+    for (const auto* view : views) {
+        if (view->offset != nextOffset) {
+            throw std::runtime_error{"The triangle must use three contiguous views of one embedded buffer"};
+        }
+        nextOffset += view->size;
+    }
     constexpr std::string_view uriPrefix = "data:application/octet-stream;base64,";
-    constexpr auto bufferBytes = positionBytes + texcoordBytes;
     constexpr auto encodedBytes = ((bufferBytes + 2) / 3) * 4;
     const std::string_view uri{buffer.uri ? buffer.uri : ""};
-    if (!contiguous || buffer.size != bufferBytes || !uri.starts_with(uriPrefix) ||
+    if (buffer.size != bufferBytes || !uri.starts_with(uriPrefix) ||
         uri.size() != uriPrefix.size() + encodedBytes) {
-        throw std::runtime_error{"The triangle must use two contiguous views of one embedded buffer"};
+        throw std::runtime_error{"The triangle must use one embedded buffer of the expected size"};
     }
     if (cgltf_load_buffers(&options, data.get(), nullptr) != cgltf_result_success ||
         cgltf_validate(data.get()) != cgltf_result_success) {
@@ -95,6 +103,7 @@ TriangleMesh importTriangle(const std::filesystem::path& path)
     TriangleMesh result{};
     readAttribute(positions, result.positions);
     readAttribute(texcoords, result.texcoords);
+    readAttribute(normals, result.normals);
     return result;
 }
 
