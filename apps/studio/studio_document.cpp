@@ -6,6 +6,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -52,6 +53,72 @@ float coordinate(double value)
         throw std::runtime_error{"Position must contain finite coordinates representable in metres"};
     }
     return static_cast<float>(value);
+}
+
+using Vector = std::array<double, 3>;
+
+Vector cross(const Vector& a, const Vector& b)
+{
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+
+double dot(const Vector& a, const Vector& b)
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+struct ParentBasis {
+    std::array<Vector, 3> inverseRows{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    Vector columnScales{1, 1, 1};
+};
+
+std::optional<ParentBasis> inverseParentBasis(const kinetik::world::World& world, const Uuid& id)
+{
+    const auto entity = world.find(id);
+    if (!entity) {
+        return std::nullopt;
+    }
+    const auto parent = world.parent(*entity);
+    if (!parent) {
+        return std::nullopt;
+    }
+    ParentBasis basis;
+    if (!*parent) {
+        return basis;
+    }
+    const auto matrix = world.worldMatrix(**parent);
+    if (!matrix) {
+        return std::nullopt;
+    }
+
+    // Equilibrate columns first. Nonuniform scale alone should not make a
+    // rotated basis appear singular, nor overflow the cofactor products.
+    std::array<Vector, 3> columns;
+    for (std::size_t axis = 0; axis < columns.size(); ++axis) {
+        auto& column = columns[axis];
+        column = {(*matrix)[4 * axis], (*matrix)[4 * axis + 1], (*matrix)[4 * axis + 2]};
+        const auto scale = std::max({std::abs(column[0]), std::abs(column[1]), std::abs(column[2])});
+        if (scale == 0.0) {
+            return std::nullopt;
+        }
+        basis.columnScales[axis] = scale;
+        for (auto& component : column) {
+            component /= scale;
+        }
+    }
+    const auto& [x, y, z] = columns;
+    basis.inverseRows = {cross(y, z), cross(z, x), cross(x, y)};
+    const auto determinant = dot(x, basis.inverseRows[0]);
+    // Near-collinear equilibrated columns do not define a stable inverse.
+    if (std::abs(determinant) <= 64.0 * std::numeric_limits<double>::epsilon()) {
+        return std::nullopt;
+    }
+    for (auto& row : basis.inverseRows) {
+        for (auto& component : row) {
+            component /= determinant;
+        }
+    }
+    return basis;
 }
 
 } // namespace
@@ -161,6 +228,34 @@ std::optional<QVector3D> StudioDocument::selectedWorldPosition() const
                      static_cast<float>((*matrix)[14])};
 }
 
+bool StudioDocument::canTranslateSelection() const
+{
+    return selected_ && selectedTransform() && inverseParentBasis(document_->world(), *selected_);
+}
+
+bool StudioDocument::translateSelectedWorld(const QString& expectedId, const QVector3D& worldDelta)
+{
+    return attempt([&] {
+        if (!selected_ || expectedId != selectedId()) {
+            throw std::runtime_error{"Selection changed during the move"};
+        }
+        auto local = selectedTransform();
+        if (!local) {
+            throw std::runtime_error{"Select an entity with a transform"};
+        }
+        const auto basis = inverseParentBasis(document_->world(), *selected_);
+        if (!basis) {
+            throw std::runtime_error{"The parent transform cannot be inverted for a world-space move"};
+        }
+        const Vector delta{worldDelta.x(), worldDelta.y(), worldDelta.z()};
+        for (std::size_t axis = 0; axis < local->position.size(); ++axis) {
+            const auto displacement = dot(basis->inverseRows[axis], delta) / basis->columnScales[axis];
+            local->position[axis] = coordinate(local->position[axis] + displacement);
+        }
+        applySelectedTransform(*local);
+    });
+}
+
 template <class Operation>
 bool StudioDocument::attempt(Operation&& operation)
 {
@@ -236,10 +331,15 @@ bool StudioDocument::setSelectedPosition(double x, double y, double z)
             throw std::runtime_error{"Select an entity with a transform"};
         }
         local->position = {coordinate(x), coordinate(y), coordinate(z)};
-        if (document_->setLocalTransform(*selected_, *local)) {
-            publishEdit(false);
-        }
+        applySelectedTransform(*local);
     });
+}
+
+void StudioDocument::applySelectedTransform(const LocalTransform& local)
+{
+    if (document_->setLocalTransform(*selected_, local)) {
+        publishEdit(false);
+    }
 }
 
 bool StudioDocument::reparentSelected(const QString& parentId)

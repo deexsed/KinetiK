@@ -46,6 +46,11 @@ public:
     [[nodiscard]] std::optional<QVector3D> selectedWorldPosition() const;
     [[nodiscard]] QString errorMessage() const { return error_; }
 
+    // A world-space gizmo requires an invertible parent basis. Commit a delta
+    // in metres as one local transform command on the GUI thread.
+    [[nodiscard]] bool canTranslateSelection() const;
+    [[nodiscard]] bool translateSelectedWorld(const QString& expectedId, const QVector3D& worldDelta);
+
     Q_INVOKABLE bool newScene();
     Q_INVOKABLE bool openScene(const QUrl& file);
     Q_INVOKABLE bool saveScene(const QUrl& file);
@@ -75,6 +80,7 @@ private:
 
     template <class Operation> bool attempt(Operation&& operation);
     [[nodiscard]] std::optional<LocalTransform> selectedTransform() const;
+    void applySelectedTransform(const LocalTransform& local);
     void rebuildHierarchy();
     void publishEdit(bool hierarchyChanged);
     void replaceDocument(std::unique_ptr<SceneDocument> document, const QUrl& url);
