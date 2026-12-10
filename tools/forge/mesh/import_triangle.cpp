@@ -2,8 +2,11 @@
 #include <cgltf.h>
 
 #include <kinetik/serialization/triangle_mesh.hpp>
+#include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -15,7 +18,7 @@ namespace {
 
 using kinetik::serialization::TriangleMesh;
 
-TriangleMesh importTriangle(const char* path)
+TriangleMesh importTriangle(const std::filesystem::path& path)
 {
     std::ifstream input{path, std::ios::binary | std::ios::ate};
     const std::streamoff size = input.tellg();
@@ -25,6 +28,9 @@ TriangleMesh importTriangle(const char* path)
     std::vector<char> json(static_cast<std::size_t>(size));
     if (!input.seekg(0) || !input.read(json.data(), size)) {
         throw std::runtime_error{"Cannot read the triangle glTF"};
+    }
+    if (std::ranges::contains(json, '\0') || !nlohmann::json::accept(json)) {
+        throw std::runtime_error{"Invalid UTF-8 JSON in the triangle glTF"};
     }
 
     const cgltf_options options{};
@@ -68,13 +74,17 @@ TriangleMesh importTriangle(const char* path)
 
 } // namespace
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) try
+#else
 int main(int argc, char** argv) try
+#endif
 {
     if (argc != 3) {
         throw std::runtime_error{"Usage: kinetik-forge-mesh <triangle.gltf> <triangle.kmesh>"};
     }
-    const auto mesh = importTriangle(argv[1]);
-    std::ofstream output{argv[2], std::ios::binary | std::ios::trunc};
+    const auto mesh = importTriangle(std::filesystem::path{argv[1]});
+    std::ofstream output{std::filesystem::path{argv[2]}, std::ios::binary | std::ios::trunc};
     kinetik::serialization::writeTriangleMesh(output, mesh);
     output.close();
     if (!output) {

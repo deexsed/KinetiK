@@ -8,12 +8,17 @@ FetchContent_MakeAvailable(cgltf)
 
 add_executable(kinetik-forge-mesh import_triangle.cpp)
 target_include_directories(kinetik-forge-mesh SYSTEM PRIVATE "${cgltf_SOURCE_DIR}")
-target_link_libraries(kinetik-forge-mesh PRIVATE kinetik-triangle-mesh-format)
+target_link_libraries(kinetik-forge-mesh PRIVATE kinetik-triangle-mesh-format nlohmann_json::nlohmann_json)
 
 if(BUILD_TESTING)
     add_executable(kinetik-triangle-mesh-check "${PROJECT_SOURCE_DIR}/tests/assets/triangle_mesh_check.cpp")
     target_link_libraries(kinetik-triangle-mesh-check PRIVATE kinetik-triangle-mesh-format)
     add_test(NAME assets.triangle-mesh COMMAND kinetik-triangle-mesh-check)
+    add_test(NAME assets.forge-mesh-unicode COMMAND "${CMAKE_COMMAND}"
+        "-DFORGE=$<TARGET_FILE:kinetik-forge-mesh>"
+        "-DSOURCE=${PROJECT_SOURCE_DIR}/tests/assets/triangle.gltf"
+        "-DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/unicode"
+        -P "${PROJECT_SOURCE_DIR}/tests/assets/forge_mesh_unicode.cmake")
 endif()
 
 set(KINETIK_CLIENT_SPIKE_RESOURCES "${PROJECT_BINARY_DIR}/phase1-client" CACHE INTERNAL
