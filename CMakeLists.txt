@@ -36,7 +36,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(CTest)
+
 add_subdirectory(engine/core)
+
+if(BUILD_TESTING)
+    add_subdirectory(tests/physics)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     add_subdirectory(apps/sandbox)

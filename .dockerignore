@@ -4,6 +4,9 @@
 !engine/
 !engine/core/
 !engine/core/**
+!tests/
+!tests/physics/
+!tests/physics/**
 !apps/
 !apps/server/
 !apps/server/**

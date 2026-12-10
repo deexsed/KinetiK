@@ -5,11 +5,12 @@ RUN apt-get update \
 
 FROM base AS build
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends g++-14=14.2.0-19 cmake ninja-build \
+    && apt-get install -y --no-install-recommends ca-certificates g++-14=14.2.0-19 cmake git ninja-build \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY CMakeLists.txt CMakePresets.json ./
 COPY engine/core engine/core
+COPY tests/physics tests/physics
 COPY apps/server apps/server
 RUN cmake --preset linux-server-release \
     && cmake --build --preset linux-server-release \
