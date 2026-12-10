@@ -14,9 +14,23 @@ namespace kinetik::rendering {
 
 // Destruction order follows framebuffer -> view -> image -> memory.
 struct TriangleFramebuffer {
-    vk::UniqueDeviceMemory memory;
-    vk::UniqueImage multisampleImage;
-    vk::UniqueImageView multisampleView;
+    TriangleFramebuffer() = default;
+    TriangleFramebuffer(TriangleFramebuffer&&) noexcept = default;
+    TriangleFramebuffer& operator=(TriangleFramebuffer&& other) noexcept;
+
+private:
+    friend class TriangleRenderer;
+
+    struct Attachment {
+        vk::UniqueDeviceMemory memory;
+        vk::UniqueImage image;
+        vk::UniqueImageView view;
+    };
+
+    Attachment color_;
+    Attachment depth_;
+
+public:
     vk::UniqueFramebuffer handle;
 };
 

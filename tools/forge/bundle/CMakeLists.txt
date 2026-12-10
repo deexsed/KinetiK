@@ -13,8 +13,8 @@ add_custom_command(
         -P "${bundle_script}"
     DEPENDS kinetik-forge-collision "${map_source}" "${bundle_script}"
         "${resource_directory}/triangle.kmesh"
-        "${resource_directory}/triangle.vs.spv"
-        "${resource_directory}/triangle.ps.spv"
+        "${resource_directory}/triangle-depth.vs.spv"
+        "${resource_directory}/triangle-depth.ps.spv"
     VERBATIM)
 add_custom_target(kinetik-phase1-bundles
     DEPENDS "${bundle_directory}/windows-client.zip" "${bundle_directory}/linux-server.zip")

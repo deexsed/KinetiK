@@ -1,30 +1,31 @@
 struct VertexOutput
 {
     float4 Position : SV_Position;
-    float3 Color : COLOR0;
+    float4 Color : COLOR0;
 };
 
 struct Triangle
 {
+    float4 ProjectionColumns[4];
     float4 Positions[3];
+    float4 Tint;
 };
 
 [[vk::push_constant]] ConstantBuffer<Triangle> Mesh;
 
 VertexOutput VSMain(uint vertex : SV_VertexID)
 {
-    const float3 colors[] = {
-        float3(0.12, 0.76, 0.94),
-        float3(0.88, 0.23, 0.40),
-        float3(0.96, 0.67, 0.17)
-    };
+    const float4 position = Mesh.Positions[vertex];
     VertexOutput output;
-    output.Position = Mesh.Positions[vertex];
-    output.Color = colors[vertex];
+    output.Position = Mesh.ProjectionColumns[0] * position.x +
+                      Mesh.ProjectionColumns[1] * position.y +
+                      Mesh.ProjectionColumns[2] * position.z +
+                      Mesh.ProjectionColumns[3] * position.w;
+    output.Color = Mesh.Tint;
     return output;
 }
 
 float4 PSMain(VertexOutput input) : SV_Target0
 {
-    return float4(input.Color, 1.0);
+    return input.Color;
 }

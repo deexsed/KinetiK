@@ -16,7 +16,7 @@ if(NOT revision_size EQUAL 64)
 endif()
 
 file(COPY "${server_stage}/barrier.kcol" DESTINATION "${client_stage}")
-set(client_only triangle.kmesh triangle.vs.spv triangle.ps.spv)
+set(client_only triangle.kmesh triangle-depth.vs.spv triangle-depth.ps.spv)
 foreach(resource IN LISTS client_only)
     file(COPY "${CLIENT_RESOURCES}/${resource}" DESTINATION "${client_stage}")
 endforeach()
