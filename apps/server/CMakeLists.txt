@@ -1,5 +1,5 @@
 add_executable(kinetik-game-server main.cpp)
-target_link_libraries(kinetik-game-server PRIVATE kinetik-core)
+target_link_libraries(kinetik-game-server PRIVATE kinetik-core kinetik-collision-format)
 
 include(GNUInstallDirs)
 install(TARGETS kinetik-game-server RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(KinetiK VERSION 0.1.0 LANGUAGES CXX)
+project(KinetiK VERSION 0.1.0 LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "KinetiK requires a 64-bit toolchain")
@@ -38,9 +38,15 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 include(CTest)
 
 add_subdirectory(engine/core)
+add_subdirectory(engine/serialization)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    add_subdirectory(tools/forge/collision)
+endif()
 
 if(BUILD_TESTING)
     add_subdirectory(tests/physics)
+    add_subdirectory(tests/collision)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")

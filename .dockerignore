@@ -4,9 +4,13 @@
 !engine/
 !engine/core/
 !engine/core/**
+!engine/serialization/
+!engine/serialization/**
 !tests/
 !tests/physics/
 !tests/physics/**
+!tests/collision/
+!tests/collision/**
 !apps/
 !apps/server/
 !apps/server/**

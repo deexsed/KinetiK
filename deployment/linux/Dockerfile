@@ -10,7 +10,9 @@ RUN apt-get update \
 WORKDIR /src
 COPY CMakeLists.txt CMakePresets.json ./
 COPY engine/core engine/core
+COPY engine/serialization engine/serialization
 COPY tests/physics tests/physics
+COPY tests/collision tests/collision
 COPY apps/server apps/server
 RUN cmake --preset linux-server-release \
     && cmake --build --preset linux-server-release \
