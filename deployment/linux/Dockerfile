@@ -14,6 +14,7 @@ COPY engine/serialization engine/serialization
 COPY engine/world engine/world
 COPY engine/rendering/CMakeLists.txt engine/rendering/CMakeLists.txt
 COPY engine/rendering/include/kinetik/rendering/camera.hpp engine/rendering/include/kinetik/rendering/camera.hpp
+COPY engine/rendering/include/kinetik/rendering/editor_camera.hpp engine/rendering/include/kinetik/rendering/editor_camera.hpp
 COPY engine/rendering/include/kinetik/rendering/debug_draw.hpp engine/rendering/include/kinetik/rendering/debug_draw.hpp
 COPY cmake cmake
 COPY tests/physics tests/physics

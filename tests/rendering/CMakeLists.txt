@@ -4,6 +4,12 @@ target_link_libraries(kinetik-camera-tests PRIVATE kinetik-rendering-camera)
 add_test(NAME rendering.camera-projection COMMAND kinetik-camera-tests)
 set_tests_properties(rendering.camera-projection PROPERTIES TIMEOUT 15)
 
+add_executable(kinetik-editor-camera-tests editor_camera.cpp)
+target_link_libraries(kinetik-editor-camera-tests PRIVATE kinetik-rendering-camera)
+
+add_test(NAME rendering.editor-camera COMMAND kinetik-editor-camera-tests)
+set_tests_properties(rendering.editor-camera PROPERTIES TIMEOUT 15)
+
 add_executable(kinetik-debug-draw-tests debug_draw.cpp)
 target_link_libraries(kinetik-debug-draw-tests PRIVATE kinetik-rendering-debug-draw)
 
