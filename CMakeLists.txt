@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(KinetiK VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "KinetiK requires a 64-bit toolchain")
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
+       OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+        message(FATAL_ERROR "Windows Sandbox requires MSVC x64")
+    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+        message(FATAL_ERROR "Linux Server requires x86-64")
+    endif()
+else()
+    message(FATAL_ERROR "Supported targets: Windows x86-64 and Linux x86-64")
+endif()
+
+option(KINETIK_SANITIZERS "Enable Linux address and undefined-behavior sanitizers" OFF)
+if(KINETIK_SANITIZERS)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"
+       OR NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+        message(FATAL_ERROR "Sanitizers require Linux with GCC or Clang")
+    endif()
+
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer
+                        -fno-sanitize-recover=undefined -fno-pie)
+    add_link_options(-fsanitize=address,undefined -no-pie)
+endif()
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(CTest)
+add_subdirectory(engine/core)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    add_subdirectory(apps/sandbox)
+else()
+    add_subdirectory(apps/server)
+endif()

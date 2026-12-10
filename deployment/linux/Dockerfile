@@ -1,0 +1,25 @@
+FROM debian:13.8-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d AS base
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libstdc++6=14.2.0-19 \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM base AS build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends g++-14=14.2.0-19 cmake ninja-build \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY CMakeLists.txt CMakePresets.json ./
+COPY engine/core engine/core
+COPY apps/server apps/server
+RUN cmake --preset linux-server-release \
+    && cmake --build --preset linux-server-release \
+    && ctest --preset linux-server-release \
+    && cmake --install build/linux-server-release --prefix /out
+RUN cmake --preset linux-server-sanitize \
+    && cmake --build --preset linux-server-sanitize \
+    && ctest --preset linux-server-sanitize
+
+FROM base AS runtime
+COPY --from=build /out/bin/kinetik-game-server /usr/local/bin/
+USER 65534:65534
+ENTRYPOINT ["/usr/local/bin/kinetik-game-server"]

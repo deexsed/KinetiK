@@ -1,0 +1,9 @@
+**
+!CMakeLists.txt
+!CMakePresets.json
+!engine/
+!engine/core/
+!engine/core/**
+!apps/
+!apps/server/
+!apps/server/**
