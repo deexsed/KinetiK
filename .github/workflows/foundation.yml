@@ -26,6 +26,17 @@ jobs:
           cmake --preset ${{ matrix.preset }} || exit /b 1
           cmake --build --preset ${{ matrix.preset }} || exit /b 1
           ctest --preset ${{ matrix.preset }} || exit /b 1
+      - name: Record the Windows Forge collision revision
+        if: matrix.preset == 'windows-debug'
+        shell: pwsh
+        run: |
+          $resources = 'build/windows-debug/tests/collision'
+          $forge = 'build/windows-debug/tools/forge/collision/kinetik-forge-collision.exe'
+          [string]$revision = & $forge compile tests/collision/barrier.map.json "$resources/barrier.kcol"
+          if ($LASTEXITCODE -ne 0 -or $revision -cnotmatch '^revision=[0-9a-f]{64}$') {
+            throw 'Windows Forge did not produce a valid collision revision'
+          }
+          Set-Content "$resources/manifest.txt" -Encoding ascii -NoNewline -Value "target=linux-server`n$revision`n"
       - name: Publish Windows Forge collision resources
         if: matrix.preset == 'windows-debug'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -33,6 +44,7 @@ jobs:
           name: phase1-windows-collision
           path: |
             build/windows-debug/tests/collision/barrier.kcol
+            build/windows-debug/tests/collision/manifest.txt
             build/windows-debug/tests/vehicle/range.kcol
           if-no-files-found: error
 
@@ -51,8 +63,9 @@ jobs:
         run: |
           docker build --platform linux/amd64 --file deployment/linux/Dockerfile --target build --tag kinetik-validation:ci .
           docker run --rm --network none --mount "type=bind,src=$PWD/build/phase1-input,dst=/fixtures,readonly" kinetik-validation:ci sh -ec '
+            revision=$(sed -n "s/^revision=//p" /fixtures/collision/manifest.txt)
             for preset in linux-server-release linux-server-sanitize; do
-              "/src/build/$preset/tests/collision/kinetik-collision-check" /fixtures/collision/barrier.kcol
+              "/src/build/$preset/tests/collision/kinetik-collision-check" /fixtures/collision/barrier.kcol "$revision"
               "/src/build/$preset/tests/vehicle/kinetik-vehicle-range" /fixtures/vehicle/range.kcol
             done
           '
