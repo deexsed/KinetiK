@@ -8,6 +8,11 @@
 !engine/serialization/**
 !engine/world/
 !engine/world/**
+!engine/rendering/
+!engine/rendering/CMakeLists.txt
+!engine/rendering/include/
+!engine/rendering/include/**
+engine/rendering/vulkan/
 !cmake/
 !cmake/**
 !tests/
@@ -21,6 +26,8 @@
 !tests/world/**
 !tests/scene/
 !tests/scene/**
+!tests/rendering/
+!tests/rendering/**
 !apps/
 !apps/server/
 !apps/server/**

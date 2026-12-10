@@ -12,12 +12,15 @@ COPY CMakeLists.txt CMakePresets.json ./
 COPY engine/core engine/core
 COPY engine/serialization engine/serialization
 COPY engine/world engine/world
+COPY engine/rendering/CMakeLists.txt engine/rendering/CMakeLists.txt
+COPY engine/rendering/include/kinetik/rendering/camera.hpp engine/rendering/include/kinetik/rendering/camera.hpp
 COPY cmake cmake
 COPY tests/physics tests/physics
 COPY tests/collision tests/collision
 COPY tests/vehicle tests/vehicle
 COPY tests/world tests/world
 COPY tests/scene tests/scene
+COPY tests/rendering tests/rendering
 COPY apps/server apps/server
 RUN cmake --preset linux-server-release \
     && cmake --build --preset linux-server-release \
