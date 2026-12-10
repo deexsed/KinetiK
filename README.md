@@ -27,9 +27,9 @@ $env:VK_LAYER_VALIDATE_SYNC = '1'
 ./build/phase1-graphics/apps/sandbox/kinetik-sandbox-vulkan.exe 240 --exercise
 ```
 
-Sandbox и Studio рисуют два экземпляра импортированной Forge модели glTF через общий Vulkan-рендерер с перспективой, буфером глубины, 4× MSAA и цветовой текстурой KTX2. Forge генерирует уровни mipmap из исходного PNG. Команда Sandbox `--exercise` меняет размер, сворачивает и восстанавливает окно, проверяет клик и Escape через очередь SDL, затем создаёт новое окно и рисует в нём 60 кадров. При наличии двух мониторов окна открываются на втором. Архивы `windows-client.zip` и `linux-server.zip` лежат в `build/phase1-graphics/phase1-bundles` и содержат общую ревизию коллизии.
+Sandbox и Studio рисуют два экземпляра импортированной Forge модели glTF через общий Vulkan-рендерер с перспективой, буфером глубины, 4× MSAA и направленным освещением. Forge импортирует нормали, генерирует KTX2 с mip-уровнями из PNG и компилирует визуальные материалы из JSON в FlatBuffers. Команда Sandbox `--exercise` меняет размер, сворачивает и восстанавливает окно, проверяет клик и Escape через очередь SDL, затем создаёт новое окно и рисует в нём 60 кадров. При наличии двух мониторов окна открываются на втором. Архивы `windows-client.zip` и `linux-server.zip` лежат в `build/phase1-graphics/phase1-bundles` и содержат общую ревизию коллизии.
 
-По умолчанию Sandbox и Studio используют ресурсы из каталога сборки. Для запуска Sandbox с упакованными ресурсами пересоберите клиентский архив, распакуйте `triangle.kmesh`, `triangle-albedo.ktx2`, `triangle-albedo.vs.spv` и `triangle-albedo.ps.spv` и передайте каталог с файлами.
+По умолчанию Sandbox и Studio используют ресурсы из каталога сборки. Для запуска Sandbox с упакованными ресурсами пересоберите и распакуйте клиентский архив. Аргумент `--resources` принимает каталог, в котором лежат `triangle.kmesh`, `triangle-*.kmat`, `triangle-albedo.ktx2` и `triangle-lit.*.spv`.
 
 ```powershell
 $clientResources = 'build/phase1-graphics/unpacked-windows-client'

@@ -20,7 +20,7 @@ foreach(stage IN ITEMS vs ps)
     else()
         set(entry PSMain)
     endif()
-    set(bytecode "${shader_directory}/triangle-albedo.${stage}.spv")
+    set(bytecode "${shader_directory}/triangle-lit.${stage}.spv")
     set(temporary_bytecode "${bytecode}.tmp")
     add_custom_command(
         OUTPUT "${bytecode}"
@@ -38,7 +38,7 @@ add_custom_target(kinetik-triangle-shaders DEPENDS ${shader_outputs})
 add_library(kinetik-vulkan STATIC color_texture.cpp triangle_renderer.cpp vulkan_validation.cpp)
 target_include_directories(kinetik-vulkan PUBLIC include)
 target_link_libraries(kinetik-vulkan PUBLIC Vulkan::Vulkan
-    PRIVATE kinetik-core kinetik-rendering-camera kinetik-triangle-mesh-format ktx_read)
+    PRIVATE kinetik-core kinetik-rendering-camera kinetik-triangle-mesh-format kinetik-visual-material ktx_read)
 target_compile_definitions(kinetik-vulkan PRIVATE
     KINETIK_TRIANGLE_RESOURCES=u8"${shader_directory}")
-add_dependencies(kinetik-vulkan kinetik-triangle-shaders kinetik-triangle-mesh kinetik-triangle-albedo)
+add_dependencies(kinetik-vulkan kinetik-triangle-shaders kinetik-triangle-mesh kinetik-triangle-albedo kinetik-triangle-materials)

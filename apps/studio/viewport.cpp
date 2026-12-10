@@ -1,4 +1,3 @@
-#include <kinetik/rendering/color_texture.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
 
@@ -80,9 +79,9 @@ public:
           adapter_{sceneGraphHandle<VkPhysicalDevice>(window, QSGRendererInterface::PhysicalDeviceResource)},
           device_{sceneGraphHandle<VkDevice>(window, QSGRendererInterface::DeviceResource)},
           queueFamily_{graphicsQueueFamily(window)},
-          albedo_{adapter_, device_, sceneGraphHandle<VkQueue>(window, QSGRendererInterface::CommandQueueResource),
-                  queueFamily_, resourceDirectory / "triangle-albedo.ktx2"},
-          renderer_{adapter_, device_, colorFormat, sampleLayout, resourceDirectory, albedo_},
+          materials_{adapter_, device_, sceneGraphHandle<VkQueue>(window, QSGRendererInterface::CommandQueueResource),
+                     queueFamily_, resourceDirectory},
+          renderer_{adapter_, device_, colorFormat, sampleLayout, resourceDirectory, materials_},
           imageNode_{window.createImageNode()}
     {
         if (adapter_.getProperties().apiVersion < VK_API_VERSION_1_3) {
@@ -231,7 +230,7 @@ private:
     vk::PhysicalDevice adapter_;
     vk::Device device_;
     std::uint32_t queueFamily_;
-    kinetik::rendering::ColorTexture albedo_;
+    kinetik::rendering::TriangleMaterials materials_;
     TriangleRenderer renderer_;
     std::unique_ptr<OffscreenTarget> target_;
     std::unique_ptr<QSGImageNode> imageNode_;

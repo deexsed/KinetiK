@@ -1,4 +1,3 @@
-#include <kinetik/rendering/color_texture.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
 #include <kinetik/rendering/vulkan_validation.hpp>
@@ -160,7 +159,7 @@ struct Swapchain {
 Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::SurfaceKHR surface,
                           vk::Extent2D requested, vk::SwapchainKHR previous,
                           const std::filesystem::path& resourceDirectory,
-                          const kinetik::rendering::ColorTexture& albedo)
+                          const kinetik::rendering::TriangleMaterials& materials)
 {
     const auto capabilities = adapter.device.getSurfaceCapabilitiesKHR(surface);
     const auto formats = adapter.device.getSurfaceFormatsKHR(surface);
@@ -200,7 +199,7 @@ Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::Surface
          vk::ImageUsageFlagBits::eColorAttachment, vk::SharingMode::eExclusive, {},
          capabilities.currentTransform, *alpha, vk::PresentModeKHR::eFifo, true, previous});
     result.renderer = std::make_unique<TriangleRenderer>(adapter.device, device, format.format,
-                                                         vk::ImageLayout::ePresentSrcKHR, resourceDirectory, albedo);
+                                                         vk::ImageLayout::ePresentSrcKHR, resourceDirectory, materials);
     for (const auto image : device.getSwapchainImagesKHR(*result.handle)) {
         auto view = device.createImageViewUnique(
             {{}, image, vk::ImageViewType::e2D, format.format, {},
@@ -241,8 +240,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     constexpr auto swapchainExtension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     auto device = adapter.device.createDeviceUnique({{}, queueInfo, {}, swapchainExtension});
     const auto queue = device->getQueue(adapter.queueFamily, 0);
-    const kinetik::rendering::ColorTexture albedo{adapter.device, *device, queue, adapter.queueFamily,
-                                                resourceDirectory / "triangle-albedo.ktx2"};
+    const kinetik::rendering::TriangleMaterials materials{adapter.device, *device, queue,
+                                                         adapter.queueFamily, resourceDirectory};
     const auto pool = device->createCommandPoolUnique(
         {vk::CommandPoolCreateFlagBits::eResetCommandBuffer, adapter.queueFamily});
     const auto buffers = device->allocateCommandBuffersUnique({*pool, vk::CommandBufferLevel::ePrimary, 1});
@@ -313,7 +312,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                       << " pixel_density=" << SDL_GetWindowPixelDensity(window) << '\n';
             auto next = createSwapchain(adapter, *device, surface,
                 {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
-                swapchain ? *swapchain->handle : vk::SwapchainKHR{}, resourceDirectory, albedo);
+                swapchain ? *swapchain->handle : vk::SwapchainKHR{}, resourceDirectory, materials);
             swapchain.emplace(std::move(next));
             rebuild = false;
             previousFrame = Clock::now();

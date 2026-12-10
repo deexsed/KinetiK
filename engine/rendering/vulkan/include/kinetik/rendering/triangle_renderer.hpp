@@ -2,7 +2,10 @@
 
 #include <vulkan/vulkan.hpp>
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
+#include <memory>
 
 namespace kinetik::rendering {
 
@@ -12,6 +15,24 @@ class ColorTexture;
     vk::PhysicalDevice adapter, vk::Device device, vk::Image image);
 
 [[nodiscard]] std::filesystem::path defaultTriangleResourceDirectory();
+
+// Material data and textures belong to the device, so target recreation can reuse them.
+// Load with exclusive host access to the graphics queue. Keep this set and the
+// device alive until GPU work using them has completed.
+class TriangleMaterials final {
+public:
+    TriangleMaterials(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
+                      std::uint32_t queueFamily, const std::filesystem::path& resourceDirectory);
+    ~TriangleMaterials();
+    TriangleMaterials(const TriangleMaterials&) = delete;
+    TriangleMaterials& operator=(const TriangleMaterials&) = delete;
+
+private:
+    friend class TriangleRenderer;
+    std::array<std::array<float, 4>, 2> colors_;
+    std::unique_ptr<ColorTexture> nearAlbedo_;
+    std::unique_ptr<ColorTexture> farAlbedo_;
+};
 
 // Destruction order follows framebuffer -> view -> image -> memory.
 struct TriangleFramebuffer {
@@ -36,13 +57,13 @@ public:
 };
 
 // All methods are render-thread only. The caller owns the device, targets and
-// submission and texture, and keeps them and the renderer alive until GPU completion.
+// submission and materials, and keeps them and the renderer alive until GPU completion.
 // The renderer reads the mesh and both shaders from resourceDirectory during construction.
 class TriangleRenderer final {
 public:
     TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device,
                      vk::Format colorFormat, vk::ImageLayout finalLayout,
-                     const std::filesystem::path& resourceDirectory, const ColorTexture& albedo);
+                     const std::filesystem::path& resourceDirectory, const TriangleMaterials& materials);
     TriangleRenderer(const TriangleRenderer&) = delete;
     TriangleRenderer& operator=(const TriangleRenderer&) = delete;
 
@@ -54,12 +75,13 @@ private:
     vk::PhysicalDevice adapter_;
     vk::Device device_;
     vk::Format colorFormat_;
+    const TriangleMaterials& materials_;
     vk::UniqueDeviceMemory vertexMemory_;
     vk::UniqueBuffer vertexBuffer_;
     vk::UniqueRenderPass renderPass_;
     vk::UniqueDescriptorSetLayout materialLayout_;
     vk::UniqueDescriptorPool materialPool_;
-    vk::DescriptorSet material_;
+    std::array<vk::DescriptorSet, 2> materialSets_;
     vk::UniquePipelineLayout pipelineLayout_;
     vk::UniquePipeline pipeline_;
 };
