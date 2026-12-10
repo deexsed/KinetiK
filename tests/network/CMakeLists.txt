@@ -1,4 +1,7 @@
 find_package(GameNetworkingSockets CONFIG REQUIRED)
+if(NOT TARGET GameNetworkingSockets::GameNetworkingSockets_s)
+    message(FATAL_ERROR "Install the static GameNetworkingSockets package, e.g. vcpkg x64-windows-static-md")
+endif()
 if(NOT TARGET kinetik-vehicle-prototype OR NOT TARGET kinetik-collision-format)
     message(FATAL_ERROR "The UDP prototype requires the vehicle and collision prototypes")
 endif()

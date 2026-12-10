@@ -7,7 +7,7 @@
 Включите `KINETIK_NETWORK_SPIKE` вместе с `BUILD_TESTING` и укажите vcpkg toolchain и манифест `tests/network`. Команды выполняются из корня проекта в окружении выбранного компилятора.
 
 ```powershell
-cmake --preset windows-dev -B build/network-win -DKINETIK_NETWORK_SPIKE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_MANIFEST_DIR=$PWD/tests/network" -DVCPKG_TARGET_TRIPLET=x64-windows
+cmake --preset windows-dev -B build/network-win -DKINETIK_NETWORK_SPIKE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_MANIFEST_DIR=$PWD/tests/network" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
 rtk err cmake --build build/network-win --target kinetik-network-spike kinetik-network-wire-tests kinetik-forge-collision
 rtk test ctest --test-dir build/network-win -R network.wire-format --output-on-failure
 & build/network-win/tools/forge/collision/kinetik-forge-collision.exe compile tests/network/course.map.json build/course.kcol
