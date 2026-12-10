@@ -12,9 +12,16 @@ ApplicationWindow {
 
     VulkanViewport {
         id: viewport
+        objectName: "vulkanViewport"
         anchors.fill: parent
         focus: true
         Keys.onEscapePressed: studio.close()
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_D && !event.isAutoRepeat) {
+                studio.dimmed = !studio.dimmed
+                event.accepted = true
+            }
+        }
         TapHandler {
             onTapped: viewport.forceActiveFocus()
         }
@@ -28,10 +35,12 @@ ApplicationWindow {
 
     Button {
         id: dimControl
+        objectName: "dimControl"
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.margins: 16
         text: checked ? qsTr("Restore brightness") : qsTr("Dim viewport")
         checkable: true
+        focusPolicy: Qt.StrongFocus
     }
 }

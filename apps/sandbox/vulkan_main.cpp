@@ -41,6 +41,27 @@ struct Video final {
     Video& operator=(const Video&) = delete;
 };
 
+constexpr SDL_MouseID exerciseMouse = 0xFFFFFFF0u;
+
+void pushExerciseInput(SDL_WindowID windowId, SDL_EventType type)
+{
+    SDL_Event event{};
+    event.type = type;
+    if (type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        event.button.windowID = windowId;
+        event.button.which = exerciseMouse;
+        event.button.button = SDL_BUTTON_LEFT;
+    } else if (type == SDL_EVENT_KEY_DOWN) {
+        event.key.windowID = windowId;
+        event.key.key = SDLK_ESCAPE;
+    } else {
+        event.window.windowID = windowId;
+    }
+    if (!SDL_PushEvent(&event)) {
+        throw std::runtime_error{"Could not queue SDL exercise input"};
+    }
+}
+
 struct Adapter {
     vk::PhysicalDevice device;
     std::uint32_t queueFamily;
@@ -180,22 +201,41 @@ void runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface
     auto previousFrame = Clock::now();
     bool rebuild = true;
     bool quit = false;
+    bool focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    bool exerciseKey = false;
+    unsigned exerciseClicks = 0;
+    const auto windowId = SDL_GetWindowID(window);
     unsigned rendered = 0;
     Timings frameMs, cpuMs, gpuMs;
     const auto tickMask = UINT64_MAX >> (64 - adapter.timestampBits);
     std::optional<Clock::time_point> restoreAt;
-    while (!quit && (frameLimit == 0 || rendered < frameLimit)) {
+    while (!quit) {
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_EVENT_QUIT ||
-                (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE)) {
+            if (event.type == SDL_EVENT_QUIT) {
+                quit = true;
+                break;
+            }
+            if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                focused = event.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
+            }
+            if (focused && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
+                if (event.button.which == exerciseMouse) {
+                    ++exerciseClicks;
+                } else {
+                    std::cout << "viewport_click x=" << event.button.x << " y=" << event.button.y << '\n';
+                }
+            }
+            if (focused && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+                exerciseKey = exercise && rendered >= frameLimit;
                 quit = true;
                 break;
             }
             rebuild |= event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+                       event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED ||
                        event.type == SDL_EVENT_WINDOW_RESTORED;
         }
-        if (quit) {
+        if (quit || (frameLimit != 0 && rendered >= frameLimit)) {
             break;
         }
         if (restoreAt && Clock::now() >= *restoreAt) {
@@ -214,6 +254,8 @@ void runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface
         }
         if (rebuild) {
             device->waitIdle();
+            std::cout << "display_scale=" << SDL_GetWindowDisplayScale(window)
+                      << " pixel_density=" << SDL_GetWindowPixelDensity(window) << '\n';
             auto next = createSwapchain(adapter, *device, surface,
                 {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
                 swapchain ? *swapchain->handle : vk::SwapchainKHR{});
@@ -248,6 +290,11 @@ void runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface
         const vk::PipelineStageFlags color = vk::PipelineStageFlagBits::eColorAttachmentOutput;
         queue.submit(vk::SubmitInfo{*acquired, color, commands, *target.rendered}, *fence);
         const auto submit = Clock::now();
+        const bool exerciseShutdown = exercise && rendered + 1 == frameLimit;
+        if (exerciseShutdown) {
+            std::cout << "shutdown_fence_pending=" << (device->getFenceStatus(*fence) == vk::Result::eNotReady)
+                      << '\n';
+        }
 
         const vk::PresentInfoKHR present{*target.rendered, *swapchain->handle, index};
         const auto presented = queue.presentKHR(&present);
@@ -256,6 +303,15 @@ void runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface
             throw std::runtime_error{vk::to_string(presented)};
         }
         rebuild = acquireResult == vk::Result::eSuboptimalKHR || presented != vk::Result::eSuccess;
+        if (exerciseShutdown) {
+            ++rendered;
+            pushExerciseInput(windowId, SDL_EVENT_WINDOW_FOCUS_LOST);
+            pushExerciseInput(windowId, SDL_EVENT_MOUSE_BUTTON_DOWN);
+            pushExerciseInput(windowId, SDL_EVENT_WINDOW_FOCUS_GAINED);
+            pushExerciseInput(windowId, SDL_EVENT_MOUSE_BUTTON_DOWN);
+            pushExerciseInput(windowId, SDL_EVENT_KEY_DOWN);
+            continue;
+        }
         if (device->waitForFences(*fence, true, UINT64_MAX) != vk::Result::eSuccess) {
             throw std::runtime_error{"Vulkan frame fence wait failed"};
         }
@@ -288,6 +344,12 @@ void runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface
 #ifdef TRACY_ENABLE
         FrameMark;
 #endif
+    }
+    if (exercise) {
+        std::cout << "input_accepted_clicks=" << exerciseClicks << " input_escape=" << exerciseKey << '\n';
+        if (exerciseClicks != 1 || !exerciseKey) {
+            throw std::runtime_error{"SDL input exercise failed"};
+        }
     }
     frameMs.report("frame");
     cpuMs.report("cpu_record_submit");

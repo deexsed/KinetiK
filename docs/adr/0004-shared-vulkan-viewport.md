@@ -14,4 +14,6 @@ Qt 6.12.0 воспроизводит `VUID-VkImageCreateInfo-initialLayout-12478
 
 Для эксперимента подготовлен [патч барьера acquire](../patches/qtbase-6.12.1-swapchain-acquire.patch) к QtBase 6.12.1, commit `5af1a37e31a869cd6eb8a73d82e2c71a450e6634`. SHA-256 официального архива модуля `cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53`. `git apply --check` подтвердил применимость. Патч ставит source stage перехода на стадию `COLOR_ATTACHMENT_OUTPUT`, на которой Qt ждёт семафор получения изображения. [Исходные архивы Qt 6.12.1](https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/)
 
+Изолированный QRhi-прогон загрузил собранную с патчем `Qt6Gui.dll` и завершил пять пустых кадров и пять кадров с проходом очистки. Оба прогона на втором мониторе прошли синхронизационную валидацию. Путь загруженной библиотеки и результаты сохранены в `build/qt-rhi-investigation/rhi-patched-empty.log` и `rhi-patched-pass.log`.
+
 Для проверки окна Studio нужен согласованный локальный SDK QtBase, QtShaderTools и QtDeclarative. Соберите модули в отдельном префиксе, сконфигурируйте KinetiK с этим префиксом и повторите `kinetik-studio-spike --exercise` при `VK_LAYER_VALIDATE_SYNC=1`.
