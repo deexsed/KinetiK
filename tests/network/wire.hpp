@@ -1,5 +1,6 @@
 #pragma once
 
+#include <kinetik/core/uuid.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
 
 #include <array>
@@ -12,7 +13,6 @@
 namespace kinetik::network_test {
 
 using serialization::Revision;
-using serialization::Uuid;
 
 constexpr std::size_t recentInputs = 8;
 constexpr std::uint32_t inputWindow = 64;
@@ -28,7 +28,7 @@ struct ChassisPacket {
 };
 
 struct WorldChange {
-    Uuid barrier{};
+    core::Uuid barrier{};
     std::uint32_t generation{};
     std::uint32_t tick{};
 };

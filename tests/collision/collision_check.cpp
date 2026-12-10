@@ -8,6 +8,7 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
+#include <kinetik/core/uuid.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
 
 #include <array>
@@ -21,6 +22,7 @@
 
 namespace {
 
+using kinetik::core::parseUuid;
 using namespace kinetik::serialization;
 
 constexpr std::string_view mapId = "097ca355-dd20-4ad8-9ce2-860e566f3180";
@@ -49,6 +51,7 @@ void expectInvalid(std::span<const std::byte> data, std::string_view diagnostic)
 void checkCodec()
 {
     const auto id = parseUuid(mapId);
+    require(kinetik::core::uuidString(id) == mapId, "UUID roundtrip changed its canonical text");
     const StaticBox a{parseUuid(barrierId), {1, 2, 3}, {1, 1, 1}, {0, 0, 0, 1}};
     const StaticBox b{parseUuid(floorId), {2, 3, 4}, {1, 2, 3}, {0.6f, 0.8f, 0, 0}};
     const auto encoded = encodeCollisionAsset(id, std::array{a, b});

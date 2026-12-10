@@ -199,7 +199,7 @@ int main(int argc, char** argv)
     }
     try {
         const auto asset = kinetik::serialization::readCollisionAsset(argv[1]);
-        const auto barrier = std::ranges::find(asset.boxes, kinetik::serialization::parseUuid(barrierId), &StaticBox::id);
+        const auto barrier = std::ranges::find(asset.boxes, kinetik::core::parseUuid(barrierId), &StaticBox::id);
         if (barrier == asset.boxes.end()) {
             throw std::runtime_error{"Driving range artifact is missing its barrier"};
         }

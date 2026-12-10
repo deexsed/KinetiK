@@ -1,3 +1,4 @@
+#include <kinetik/core/uuid.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
 
 #include <nlohmann/json.hpp>
@@ -20,13 +21,13 @@
 namespace {
 
 using Json = nlohmann::json;
+using kinetik::core::parseUuid;
+using kinetik::core::Uuid;
+using kinetik::core::uuidString;
 using kinetik::serialization::encodeCollisionAsset;
 using kinetik::serialization::maxCollisionBoxes;
-using kinetik::serialization::parseUuid;
 using kinetik::serialization::revisionHex;
 using kinetik::serialization::StaticBox;
-using kinetik::serialization::Uuid;
-using kinetik::serialization::uuidString;
 using kinetik::serialization::validateStaticBox;
 
 constexpr std::streamoff maxSourceBytes = 2 * 1024 * 1024;

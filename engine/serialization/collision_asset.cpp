@@ -1,5 +1,7 @@
 #include <kinetik/serialization/collision_asset.hpp>
 
+#include <kinetik/core/hex.hpp>
+
 #include "little_endian.hpp"
 
 #include <blake3.h>
@@ -18,24 +20,11 @@ namespace {
 constexpr std::array magic{std::byte{'K'}, std::byte{'C'}, std::byte{'O'}, std::byte{'L'}};
 constexpr std::uint32_t version = 1;
 constexpr std::size_t headerSize = magic.size() + sizeof(version) + Revision{}.size();
-constexpr std::size_t payloadPrefix = Uuid{}.size() + sizeof(std::uint32_t);
-constexpr std::size_t recordSize = Uuid{}.size() + 10 * sizeof(std::uint32_t);
+constexpr std::size_t payloadPrefix = core::Uuid{}.size() + sizeof(std::uint32_t);
+constexpr std::size_t recordSize = core::Uuid{}.size() + 10 * sizeof(std::uint32_t);
 constexpr std::size_t maxBytes = headerSize + payloadPrefix + maxCollisionBoxes * recordSize;
-constexpr std::string_view hexDigits = "0123456789abcdef";
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 static_assert(BLAKE3_OUT_LEN == Revision{}.size());
-
-std::string hex(std::span<const std::byte> bytes)
-{
-    std::string text;
-    text.reserve(bytes.size() * 2);
-    for (const auto byte : bytes) {
-        const auto value = std::to_integer<unsigned>(byte);
-        text.push_back(hexDigits[value >> 4]);
-        text.push_back(hexDigits[value & 15]);
-    }
-    return text;
-}
 
 void appendU32(std::vector<std::byte>& bytes, std::uint32_t value)
 {
@@ -87,48 +76,14 @@ Revision hash(std::span<const std::byte> data)
 
 } // namespace
 
-Uuid parseUuid(std::string_view text)
-{
-    if (text.size() != 36 || text[8] != '-' || text[13] != '-' || text[18] != '-' || text[23] != '-') {
-        throw std::runtime_error{"Invalid UUID layout"};
-    }
-    Uuid uuid{};
-    std::size_t offset = 0;
-    for (auto& byte : uuid) {
-        if (offset == 8 || offset == 13 || offset == 18 || offset == 23) {
-            ++offset;
-        }
-        const auto high = hexDigits.find(text[offset]);
-        const auto low = hexDigits.find(text[offset + 1]);
-        if (high == std::string_view::npos || low == std::string_view::npos) {
-            throw std::runtime_error{"UUID must use lowercase hexadecimal"};
-        }
-        byte = static_cast<std::byte>((high << 4) | low);
-        offset += 2;
-    }
-    if (uuid == Uuid{}) {
-        throw std::runtime_error{"UUID must be nonzero"};
-    }
-    return uuid;
-}
-
-std::string uuidString(const Uuid& uuid)
-{
-    auto text = hex(uuid);
-    for (const auto index : {20, 16, 12, 8}) {
-        text.insert(index, 1, '-');
-    }
-    return text;
-}
-
 std::string revisionHex(const Revision& revision)
 {
-    return hex(revision);
+    return core::lowercaseHex(revision);
 }
 
 void validateStaticBox(const StaticBox& box)
 {
-    if (box.id == Uuid{}) {
+    if (box.id == core::Uuid{}) {
         throw std::runtime_error{"Static box has a zero UUID"};
     }
     if (!std::ranges::all_of(box.center, [](float value) { return std::abs(value) <= 100'000.0f; })) {
@@ -146,9 +101,9 @@ void validateStaticBox(const StaticBox& box)
     }
 }
 
-EncodedCollision encodeCollisionAsset(const Uuid& mapId, std::span<const StaticBox> boxes)
+EncodedCollision encodeCollisionAsset(const core::Uuid& mapId, std::span<const StaticBox> boxes)
 {
-    if (mapId == Uuid{} || boxes.empty() || boxes.size() > maxCollisionBoxes) {
+    if (mapId == core::Uuid{} || boxes.empty() || boxes.size() > maxCollisionBoxes) {
         throw std::runtime_error{"Invalid collision map UUID or box count"};
     }
     std::vector<StaticBox> sorted{boxes.begin(), boxes.end()};
@@ -195,7 +150,7 @@ CollisionAsset decodeCollisionAsset(std::span<const std::byte> bytes)
     }
     takeBytes(bytes, result.mapId);
     const auto count = takeU32(bytes);
-    if (result.mapId == Uuid{} || count == 0 || count > maxCollisionBoxes || bytes.size() != count * recordSize) {
+    if (result.mapId == core::Uuid{} || count == 0 || count > maxCollisionBoxes || bytes.size() != count * recordSize) {
         throw std::runtime_error{"Invalid collision payload UUID, record count or length"};
     }
     result.boxes.reserve(count);

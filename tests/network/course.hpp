@@ -25,7 +25,7 @@ constexpr float courseExitZ = -7.0F;
 
 inline std::size_t findBarrier(const serialization::CollisionAsset& asset)
 {
-    const auto id = serialization::parseUuid("c9fdaa9d-afa1-424c-82eb-3ffb8724f2cb");
+    const auto id = core::parseUuid("c9fdaa9d-afa1-424c-82eb-3ffb8724f2cb");
     const auto box = std::ranges::find(asset.boxes, id, &serialization::StaticBox::id);
     if (box == asset.boxes.end() || std::abs(box->center[2] + box->halfExtents[2] - barrierNearEdgeZ) > 0.001F) {
         throw std::runtime_error("course is missing the expected barrier geometry");

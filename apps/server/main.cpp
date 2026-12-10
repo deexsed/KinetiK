@@ -1,4 +1,5 @@
 #include <kinetik/core/log.hpp>
+#include <kinetik/core/uuid.hpp>
 #include <kinetik/core/version.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
 
@@ -21,7 +22,7 @@ int main(int argc, char** argv) try
         }
         using namespace kinetik::serialization;
         const auto resource = readCollisionAsset(argv[2]);
-        std::cout << "map=" << uuidString(resource.mapId) << " revision=" << revisionHex(resource.revision)
+        std::cout << "map=" << kinetik::core::uuidString(resource.mapId) << " revision=" << revisionHex(resource.revision)
                   << " static_boxes=" << resource.boxes.size() << '\n';
     }
     return std::cout ? EXIT_SUCCESS : EXIT_FAILURE;

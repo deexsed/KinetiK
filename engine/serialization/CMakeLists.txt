@@ -11,7 +11,7 @@ set_property(DIRECTORY "${blake3_SOURCE_DIR}/c" PROPERTY EXCLUDE_FROM_ALL ON)
 
 add_library(kinetik-collision-format STATIC collision_asset.cpp)
 target_include_directories(kinetik-collision-format PUBLIC include)
-target_link_libraries(kinetik-collision-format PRIVATE BLAKE3::blake3)
+target_link_libraries(kinetik-collision-format PUBLIC kinetik-core PRIVATE BLAKE3::blake3)
 
 add_library(kinetik-triangle-mesh-format STATIC EXCLUDE_FROM_ALL triangle_mesh.cpp)
 target_include_directories(kinetik-triangle-mesh-format PUBLIC include)

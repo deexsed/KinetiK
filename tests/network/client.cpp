@@ -253,7 +253,7 @@ private:
     }
 
     const serialization::CollisionAsset& asset_;
-    Uuid barrierId_;
+    core::Uuid barrierId_;
     VehicleRig rig_;
     Transport transport_;
     SteamNetworkingIPAddr endpoint_;

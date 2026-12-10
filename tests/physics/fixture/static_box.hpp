@@ -23,7 +23,7 @@ inline JPH::BodyID addStaticBox(JPH::BodyInterface& bodies, const serialization:
                                             {qx, qy, qz, qw}, JPH::EMotionType::Static, layer};
     const auto id = bodies.CreateAndAddBody(settings, JPH::EActivation::DontActivate);
     if (id.IsInvalid()) {
-        throw std::runtime_error{"Jolt could not create static box " + serialization::uuidString(box.id)};
+        throw std::runtime_error{"Jolt could not create static box " + core::uuidString(box.id)};
     }
     return id;
 }
