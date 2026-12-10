@@ -26,12 +26,37 @@ jobs:
           cmake --preset ${{ matrix.preset }} || exit /b 1
           cmake --build --preset ${{ matrix.preset }} || exit /b 1
           ctest --preset ${{ matrix.preset }} || exit /b 1
+      - name: Publish Windows Forge collision resources
+        if: matrix.preset == 'windows-debug'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: phase1-windows-collision
+          path: |
+            build/windows-debug/tests/collision/barrier.kcol
+            build/windows-debug/tests/vehicle/range.kcol
+          if-no-files-found: error
 
   linux:
     runs-on: ubuntu-24.04
+    needs: windows
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: phase1-windows-collision
+          path: build/phase1-input
       - name: Build and test the headless server
         run: docker build --platform linux/amd64 --file deployment/linux/Dockerfile --tag kinetik-server:ci .
+      - name: Verify Windows Forge artifacts under GCC and ASan/UBSan
+        run: |
+          docker build --platform linux/amd64 --file deployment/linux/Dockerfile --target build --tag kinetik-validation:ci .
+          docker run --rm --network none --mount "type=bind,src=$PWD/build/phase1-input,dst=/fixtures,readonly" kinetik-validation:ci sh -ec '
+            for preset in linux-server-release linux-server-sanitize; do
+              "/src/build/$preset/tests/collision/kinetik-collision-check" /fixtures/collision/barrier.kcol
+              "/src/build/$preset/tests/vehicle/kinetik-vehicle-range" /fixtures/vehicle/range.kcol
+            done
+          '
       - name: Run the release binary in its target image
-        run: docker run --rm --network none kinetik-server:ci
+        run: |
+          docker run --rm --network none kinetik-server:ci
+          docker run --rm --network none --mount "type=bind,src=$PWD/build/phase1-input,dst=/fixtures,readonly" kinetik-server:ci --collision /fixtures/collision/barrier.kcol
