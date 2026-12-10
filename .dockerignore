@@ -6,6 +6,8 @@
 !engine/core/**
 !engine/serialization/
 !engine/serialization/**
+!engine/world/
+!engine/world/**
 !cmake/
 !cmake/**
 !tests/
@@ -15,6 +17,8 @@
 !tests/collision/**
 !tests/vehicle/
 !tests/vehicle/**
+!tests/world/
+!tests/world/**
 !apps/
 !apps/server/
 !apps/server/**

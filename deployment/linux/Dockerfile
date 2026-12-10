@@ -11,10 +11,12 @@ WORKDIR /src
 COPY CMakeLists.txt CMakePresets.json ./
 COPY engine/core engine/core
 COPY engine/serialization engine/serialization
+COPY engine/world engine/world
 COPY cmake cmake
 COPY tests/physics tests/physics
 COPY tests/collision tests/collision
 COPY tests/vehicle tests/vehicle
+COPY tests/world tests/world
 COPY apps/server apps/server
 RUN cmake --preset linux-server-release \
     && cmake --build --preset linux-server-release \
