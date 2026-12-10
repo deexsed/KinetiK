@@ -1,3 +1,4 @@
+#include <kinetik/rendering/color_texture.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
 
@@ -13,6 +14,7 @@
 #include <tracy/Tracy.hpp>
 #endif
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -21,7 +23,8 @@
 namespace {
 
 using kinetik::rendering::TriangleRenderer;
-constexpr auto colorFormat = vk::Format::eR8G8B8A8Unorm;
+constexpr auto colorFormat = vk::Format::eR8G8B8A8Srgb;
+constexpr auto qtTextureFormat = vk::Format::eR8G8B8A8Unorm;
 constexpr auto sampleLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
 
 struct OffscreenTarget {
@@ -40,6 +43,16 @@ Handle sceneGraphHandle(QQuickWindow& window, QSGRendererInterface::Resource key
         throw std::runtime_error{"Qt Quick Vulkan resource is unavailable"};
     }
     return *value;
+}
+
+std::uint32_t graphicsQueueFamily(QQuickWindow& window)
+{
+    const auto* family = static_cast<const std::uint32_t*>(window.rendererInterface()->getResource(
+        &window, QSGRendererInterface::GraphicsQueueFamilyIndexResource));
+    if (!family) {
+        throw std::runtime_error{"Qt Quick Vulkan graphics queue family is unavailable"};
+    }
+    return *family;
 }
 
 void reportFailure(const std::exception& error)
@@ -62,12 +75,14 @@ private:
 
 class TextureNode final : public QSGNode {
 public:
-    explicit TextureNode(QQuickWindow& window)
+    TextureNode(QQuickWindow& window, const std::filesystem::path& resourceDirectory)
         : window_{window},
           adapter_{sceneGraphHandle<VkPhysicalDevice>(window, QSGRendererInterface::PhysicalDeviceResource)},
           device_{sceneGraphHandle<VkDevice>(window, QSGRendererInterface::DeviceResource)},
-          renderer_{adapter_, device_, colorFormat, sampleLayout,
-                    kinetik::rendering::defaultTriangleResourceDirectory()},
+          queueFamily_{graphicsQueueFamily(window)},
+          albedo_{adapter_, device_, sceneGraphHandle<VkQueue>(window, QSGRendererInterface::CommandQueueResource),
+                  queueFamily_, resourceDirectory / "triangle-albedo.ktx2"},
+          renderer_{adapter_, device_, colorFormat, sampleLayout, resourceDirectory, albedo_},
           imageNode_{window.createImageNode()}
     {
         if (adapter_.getProperties().apiVersion < VK_API_VERSION_1_3) {
@@ -105,10 +120,15 @@ public:
         const vk::Extent2D extent{static_cast<std::uint32_t>(pixels.width()),
                                  static_cast<std::uint32_t>(pixels.height())};
         auto next = std::make_unique<OffscreenTarget>();
-        next->image = device_.createImageUnique(
-            {{}, vk::ImageType::e2D, colorFormat, {extent.width, extent.height, 1}, 1, 1,
-             vk::SampleCountFlagBits::e1, vk::ImageTiling::eOptimal,
-             vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled});
+        // The render pass encodes linear RGB into sRGB. Qt Quick imports the same bytes through an UNORM view.
+        const std::array viewFormats{qtTextureFormat, colorFormat};
+        const vk::ImageFormatListCreateInfo formats{viewFormats};
+        vk::ImageCreateInfo imageInfo{vk::ImageCreateFlagBits::eMutableFormat, vk::ImageType::e2D,
+                                     qtTextureFormat, {extent.width, extent.height, 1}, 1, 1,
+                                     vk::SampleCountFlagBits::e1, vk::ImageTiling::eOptimal,
+                                     vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled};
+        imageInfo.pNext = &formats;
+        next->image = device_.createImageUnique(imageInfo);
         next->memory = kinetik::rendering::allocateImageMemory(adapter_, device_, *next->image);
         device_.bindImageMemory(*next->image, *next->memory, 0);
         next->view = device_.createImageViewUnique(
@@ -134,20 +154,17 @@ public:
 private:
     void createQueries(int frameSlots)
     {
-        const auto* family = static_cast<std::uint32_t*>(window_.rendererInterface()->getResource(
-            &window_, QSGRendererInterface::GraphicsQueueFamilyIndexResource));
         const auto properties = adapter_.getQueueFamilyProperties();
-        if (!family || *family >= properties.size() || frameSlots < 1 ||
-            properties[*family].timestampValidBits == 0) {
+        if (queueFamily_ >= properties.size() || frameSlots < 1 || properties[queueFamily_].timestampValidBits == 0) {
             throw std::runtime_error{"Qt Quick graphics queue does not expose GPU timestamps"};
         }
-        const auto validBits = properties[*family].timestampValidBits;
+        const auto validBits = properties[queueFamily_].timestampValidBits;
         timestampMask_ = UINT64_MAX >> (64 - validBits);
         timestampPeriod_ = adapter_.getProperties().limits.timestampPeriod;
         queries_ = device_.createQueryPoolUnique(
             {{}, vk::QueryType::eTimestamp, static_cast<std::uint32_t>(frameSlots) * 3});
         sampledSlots_.resize(static_cast<std::size_t>(frameSlots));
-        qInfo("offscreen graphics_queue_family=%u timestamp_bits=%u", *family, validBits);
+        qInfo("offscreen graphics_queue_family=%u timestamp_bits=%u", queueFamily_, validBits);
     }
 
     void collectTimestamps(std::uint32_t query)
@@ -213,6 +230,8 @@ private:
     QQuickWindow& window_;
     vk::PhysicalDevice adapter_;
     vk::Device device_;
+    std::uint32_t queueFamily_;
+    kinetik::rendering::ColorTexture albedo_;
     TriangleRenderer renderer_;
     std::unique_ptr<OffscreenTarget> target_;
     std::unique_ptr<QSGImageNode> imageNode_;
@@ -245,7 +264,7 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         std::unique_ptr<TextureNode> created;
         auto* node = static_cast<TextureNode*>(previous);
         if (!node) {
-            created = std::make_unique<TextureNode>(*window());
+            created = std::make_unique<TextureNode>(*window(), kinetik::rendering::defaultTriangleResourceDirectory());
             node = created.get();
         }
         const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize();

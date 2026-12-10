@@ -1,8 +1,10 @@
 #include <kinetik/rendering/camera.hpp>
+#include <kinetik/rendering/color_texture.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/serialization/triangle_mesh.hpp>
 
-#include <algorithm>
+#include "host_buffer.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -18,16 +20,21 @@ namespace kinetik::rendering {
 namespace {
 
 using Float4 = std::array<float, 4>;
-using Positions = std::array<Float4, 3>;
+
+struct Vertex {
+    std::array<float, 3> position;
+    std::array<float, 2> uv;
+};
+static_assert(offsetof(Vertex, uv) == 12 && sizeof(Vertex) == 20);
 
 struct TrianglePushConstants {
     std::array<float, 16> projection;
-    Positions positions;
+    Float4 translation;
     Float4 tint;
 };
-static_assert(offsetof(TrianglePushConstants, positions) == 64);
-static_assert(offsetof(TrianglePushConstants, tint) == 112);
-static_assert(sizeof(TrianglePushConstants) == 128);
+static_assert(offsetof(TrianglePushConstants, translation) == 64);
+static_assert(offsetof(TrianglePushConstants, tint) == 80);
+static_assert(sizeof(TrianglePushConstants) == 96);
 
 constexpr auto depthFormat = vk::Format::eD32Sfloat;
 constexpr auto colorUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
@@ -49,19 +56,18 @@ void requireMultisampling(vk::PhysicalDevice adapter, vk::Format format, vk::Ima
     }
 }
 
-Positions loadPositions(const std::filesystem::path& resourceDirectory)
+std::array<Vertex, 3> loadVertices(const std::filesystem::path& resourceDirectory)
 {
     std::ifstream file{resourceDirectory / "triangle.kmesh", std::ios::binary};
     if (!file) {
         throw std::runtime_error{"Cannot open triangle.kmesh in the resource directory"};
     }
     const auto mesh = serialization::readTriangleMesh(file);
-    Positions positions{};
+    std::array<Vertex, 3> vertices{};
     for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
-        std::ranges::copy(mesh.positions[i], positions[i].begin());
-        positions[i][3] = 1.0f;
+        vertices[i] = {mesh.positions[i], mesh.texcoords[i]};
     }
-    return positions;
+    return vertices;
 }
 
 vk::UniqueShaderModule loadShader(vk::Device device, const std::filesystem::path& resourceDirectory,
@@ -132,15 +138,8 @@ std::filesystem::path defaultTriangleResourceDirectory()
 
 vk::UniqueDeviceMemory allocateImageMemory(vk::PhysicalDevice adapter, vk::Device device, vk::Image image)
 {
-    const auto requirements = device.getImageMemoryRequirements(image);
-    const auto properties = adapter.getMemoryProperties();
-    for (std::uint32_t index = 0; index < properties.memoryTypeCount; ++index) {
-        if ((requirements.memoryTypeBits & (1u << index)) &&
-            (properties.memoryTypes[index].propertyFlags & vk::MemoryPropertyFlagBits::eDeviceLocal)) {
-            return device.allocateMemoryUnique({requirements.size, index});
-        }
-    }
-    throw std::runtime_error{"No device-local memory for the Vulkan image"};
+    return detail::allocateMemory(adapter, device, device.getImageMemoryRequirements(image),
+                                  vk::MemoryPropertyFlagBits::eDeviceLocal);
 }
 
 TriangleFramebuffer& TriangleFramebuffer::operator=(TriangleFramebuffer&& other) noexcept
@@ -157,21 +156,45 @@ TriangleFramebuffer& TriangleFramebuffer::operator=(TriangleFramebuffer&& other)
 
 TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device,
                                    vk::Format colorFormat, vk::ImageLayout finalLayout,
-                                   const std::filesystem::path& resourceDirectory)
-    : adapter_{adapter}, device_{device}, colorFormat_{colorFormat},
-      positions_{loadPositions(resourceDirectory)}
+                                   const std::filesystem::path& resourceDirectory, const ColorTexture& albedo)
+    : adapter_{adapter}, device_{device}, colorFormat_{colorFormat}
 {
     requireMultisampling(adapter, colorFormat, colorUsage, samples_, "color");
     requireMultisampling(adapter, depthFormat, depthUsage, samples_, "depth");
+    const auto vertices = loadVertices(resourceDirectory);
+    detail::HostBuffer geometry{adapter, device, vk::BufferUsageFlagBits::eVertexBuffer,
+                                vertices.data(), sizeof(vertices)};
+    vertexMemory_ = std::move(geometry.memory);
+    vertexBuffer_ = std::move(geometry.buffer);
     renderPass_ = createRenderPass(device, colorFormat, samples_, finalLayout);
+
+    constexpr auto imageType = vk::DescriptorType::eSampledImage;
+    constexpr auto samplerType = vk::DescriptorType::eSampler;
+    constexpr auto fragmentStage = vk::ShaderStageFlagBits::eFragment;
+    const std::array materialBindings{vk::DescriptorSetLayoutBinding{0, imageType, 1, fragmentStage},
+                                      vk::DescriptorSetLayoutBinding{1, samplerType, 1, fragmentStage}};
+    materialLayout_ = device.createDescriptorSetLayoutUnique({{}, materialBindings});
+    const std::array materialSizes{vk::DescriptorPoolSize{imageType, 1}, vk::DescriptorPoolSize{samplerType, 1}};
+    materialPool_ = device.createDescriptorPoolUnique({{}, 1, materialSizes});
+    material_ = device.allocateDescriptorSets({*materialPool_, *materialLayout_}).front();
+    const vk::DescriptorImageInfo image{{}, albedo.view(), vk::ImageLayout::eShaderReadOnlyOptimal};
+    const vk::DescriptorImageInfo sampler{albedo.sampler()};
+    const std::array writes{vk::WriteDescriptorSet{material_, 0, 0, 1, imageType, &image},
+                            vk::WriteDescriptorSet{material_, 1, 0, 1, samplerType, &sampler}};
+    device.updateDescriptorSets(writes, {});
+
     const vk::PushConstantRange constants{vk::ShaderStageFlagBits::eVertex, 0, sizeof(TrianglePushConstants)};
-    pipelineLayout_ = device.createPipelineLayoutUnique({{}, {}, constants});
-    const auto vertex = loadShader(device, resourceDirectory, "triangle-depth.vs.spv");
-    const auto fragment = loadShader(device, resourceDirectory, "triangle-depth.ps.spv");
+    pipelineLayout_ = device.createPipelineLayoutUnique({{}, *materialLayout_, constants});
+    const auto vertex = loadShader(device, resourceDirectory, "triangle-albedo.vs.spv");
+    const auto fragment = loadShader(device, resourceDirectory, "triangle-albedo.ps.spv");
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eVertex, *vertex, "VSMain"},
         vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eFragment, *fragment, "PSMain"}};
-    const vk::PipelineVertexInputStateCreateInfo vertexInput{};
+    const vk::VertexInputBindingDescription binding{0, sizeof(Vertex), vk::VertexInputRate::eVertex};
+    const std::array attributes{
+        vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
+        vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, uv)}};
+    const vk::PipelineVertexInputStateCreateInfo vertexInput{{}, binding, attributes};
     const vk::PipelineInputAssemblyStateCreateInfo assembly{{}, vk::PrimitiveTopology::eTriangleList};
     const vk::PipelineViewportStateCreateInfo viewport{{}, 1, nullptr, 1, nullptr};
     const vk::PipelineRasterizationStateCreateInfo rasterization{
@@ -227,19 +250,17 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
     commands.setViewport(0, viewport);
     commands.setScissor(0, area);
     commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline_);
+    commands.bindVertexBuffers(0, *vertexBuffer_, vk::DeviceSize{0});
+    commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *pipelineLayout_, 0, material_, {});
     const auto draw = [&](float cameraX, float cameraZ, const Float4& tint) {
-        TrianglePushConstants constants{projection, positions_, tint};
-        for (auto& vertex : constants.positions) {
-            vertex[0] += cameraX;
-            vertex[2] += cameraZ;
-        }
+        const TrianglePushConstants constants{projection, {cameraX, 0.0f, cameraZ, 0.0f}, tint};
         commands.pushConstants(*pipelineLayout_, vk::ShaderStageFlagBits::eVertex, 0,
                                static_cast<std::uint32_t>(sizeof(constants)), &constants);
         commands.draw(3, 1, 0, 0);
     };
     // Draw the near triangle first so its overlap with the far triangle exercises depth testing.
-    draw(-0.22f, -1.65f, {0.12f, 0.76f, 0.94f, 1.0f});
-    draw(0.24f, -2.40f, {0.96f, 0.46f, 0.14f, 1.0f});
+    draw(-0.22f, -1.65f, {1.0f, 1.0f, 1.0f, 1.0f});
+    draw(0.24f, -2.40f, {0.35f, 0.35f, 0.35f, 1.0f});
     commands.endRenderPass();
 }
 
