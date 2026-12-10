@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>rotate</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g id="rotate">
+      <path id="rotate_stroke_1" data-name="rotate stroke 1" d="M19 9 C17.046 5.602 12.918 4.12 9.249 5.499 C5.58 6.878 3.451 10.712 4.22 14.556 C4.988 18.4 8.429 21.12 12.346 20.982 C16.263 20.844 19.504 17.888 20 14" fill="none" stroke="#687d95" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline id="rotate_stroke_2" data-name="rotate stroke 2" points="15,9 20,9 20,4" fill="none" stroke="#687d95" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

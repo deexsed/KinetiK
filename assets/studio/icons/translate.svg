@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>translate</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g id="translate">
+      <path id="translate_stroke_1" data-name="translate stroke 1" d="M12 3 L12 21 M3 12 L21 12" fill="none" stroke="#687d95" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path id="translate_stroke_2" data-name="translate stroke 2" d="M9 6 L12 3 L15 6 M9 18 L12 21 L15 18 M6 9 L3 12 L6 15 M18 9 L21 12 L18 15" fill="none" stroke="#687d95" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

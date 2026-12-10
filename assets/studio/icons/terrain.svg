@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>terrain</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g id="terrain">
+      <path id="terrain_stroke_1" data-name="terrain stroke 1" d="M3 18 L9 8 L13 14 L16 10 L21 18 Z M8 11 L10 11" fill="none" stroke="#687d95" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

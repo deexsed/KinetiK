@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>snap</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g id="snap">
+      <path id="snap_stroke_1" data-name="snap stroke 1" d="M5 4 L5 12 C5 15.866 8.134 19 12 19 C15.866 19 19 15.866 19 12 L19 4 M5 8 L9 8 L9 4 L5 4 M19 8 L15 8 L15 4 L19 4" fill="none" stroke="#687d95" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>Standalone sign on light</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g id="KinetiK_sign" data-name="KinetiK sign">
+      <polygon id="Origin_rail" data-name="Origin rail" points="15,14 25,14 22,50 12,50" fill="#101c2b"/>
+      <polygon id="Movement_joint" data-name="Movement joint" points="41,14 54,14 35,32 52,50 39,50 26,32" fill="#08786f"/>
+    </g>
+  </g>
+</svg>

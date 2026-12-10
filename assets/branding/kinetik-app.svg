@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>Engine application icon</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path id="Engine_tile" data-name="Engine tile" d="M16 3 L48 3 C55.18 3 61 8.82 61 16 L61 48 C61 55.18 55.18 61 48 61 L16 61 C8.82 61 3 55.18 3 48 L3 16 C3 8.82 8.82 3 16 3 Z" fill="#101c2b" stroke="#2e4a63" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g id="KinetiK_sign" data-name="KinetiK sign">
+      <polygon id="Origin_rail" data-name="Origin rail" points="15,14 25,14 22,50 12,50" fill="#ebf1f8"/>
+      <polygon id="Movement_joint" data-name="Movement joint" points="41,14 54,14 35,32 52,50 39,50 26,32" fill="#55e3d5"/>
+    </g>
+  </g>
+</svg>

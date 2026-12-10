@@ -1,0 +1,2888 @@
+{
+  "format": "vectorcraft",
+  "version": 4,
+  "generator": "VectorCraft 0.25.1",
+  "pdfCompatible": true,
+  "pdf": {
+    "mime": "application/pdf",
+    "data": "JVBERi0xLjcKJYCAgIAKCjEgMCBvYmoKPDwvVHlwZS9QYWdlcy9Db3VudCAxMi9LaWRzWzE0IDAgUiAxNSAwIFIgMTYgMCBSIDE3IDAgUiAxOCAwIFIgMTkgMCBSIDIwIDAgUiAyMSAwIFIgMjIgMCBSIDIzIDAgUiAyNCAwIFIgMjUgMCBSXT4+CmVuZG9iagoyIDAgb2JqCjw8L1Byb2NTZXRbL1BERi9UZXh0L0ltYWdlQy9JbWFnZUJdPj4KZW5kb2JqCjMgMCBvYmoKPDwvUHJvY1NldFsvUERGL1RleHQvSW1hZ2VDL0ltYWdlQl0+PgplbmRvYmoKNCAwIG9iago8PC9Qcm9jU2V0Wy9QREYvVGV4dC9JbWFnZUMvSW1hZ2VCXT4+CmVuZG9iago1IDAgb2JqCjw8L1Byb2NTZXRbL1BERi9UZXh0L0ltYWdlQy9JbWFnZUJdPj4KZW5kb2JqCjYgMCBvYmoKPDwvUHJvY1NldFsvUERGL1RleHQvSW1hZ2VDL0ltYWdlQl0+PgplbmRvYmoKNyAwIG9iago8PC9Qcm9jU2V0Wy9QREYvVGV4dC9JbWFnZUMvSW1hZ2VCXT4+CmVuZG9iago4IDAgb2JqCjw8L1Byb2NTZXRbL1BERi9UZXh0L0ltYWdlQy9JbWFnZUJdPj4KZW5kb2JqCjkgMCBvYmoKPDwvUHJvY1NldFsvUERGL1RleHQvSW1hZ2VDL0ltYWdlQl0+PgplbmRvYmoKMTAgMCBvYmoKPDwvUHJvY1NldFsvUERGL1RleHQvSW1hZ2VDL0ltYWdlQl0+PgplbmRvYmoKMTEgMCBvYmoKPDwvUHJvY1NldFsvUERGL1RleHQvSW1hZ2VDL0ltYWdlQl0+PgplbmRvYmoKMTIgMCBvYmoKPDwvUHJvY1NldFsvUERGL1RleHQvSW1hZ2VDL0ltYWdlQl0+PgplbmRvYmoKMTMgMCBvYmoKPDwvUHJvY1NldFsvUERGL1RleHQvSW1hZ2VDL0ltYWdlQl0+PgplbmRvYmoKMTQgMCBvYmoKPDwvVHlwZS9QYWdlL1Jlc291cmNlcyAyIDAgUi9NZWRpYUJveFswIDAgMjQgMjRdL0JsZWVkQm94WzAgMCAyNCAyNF0vVHJpbUJveFswIDAgMjQgMjRdL1BhcmVudCAxIDAgUi9Db250ZW50cyAyNiAwIFI+PgplbmRvYmoKMTUgMCBvYmoKPDwvVHlwZS9QYWdlL1Jlc291cmNlcyAzIDAgUi9NZWRpYUJveFswIDAgMjQgMjRdL0JsZWVkQm94WzAgMCAyNCAyNF0vVHJpbUJveFswIDAgMjQgMjRdL1BhcmVudCAxIDAgUi9Db250ZW50cyAyNyAwIFI+PgplbmRvYmoKMTYgMCBvYmoKPDwvVHlwZS9QYWdlL1Jlc291cmNlcyA0IDAgUi9NZWRpYUJveFswIDAgMjQgMjRdL0JsZWVkQm94WzAgMCAyNCAyNF0vVHJpbUJveFswIDAgMjQgMjRdL1BhcmVudCAxIDAgUi9Db250ZW50cyAyOCAwIFI+PgplbmRvYmoKMTcgMCBvYmoKPDwvVHlwZS9QYWdlL1Jlc291cmNlcyA1IDAgUi9NZWRpYUJveFswIDAgMjQgMjRdL0JsZWVkQm94WzAgMCAyNCAyNF0vVHJpbUJveFswIDAgMjQgMjRdL1BhcmVudCAxIDAgUi9Db250ZW50cyAyOSAwIFI+PgplbmRvYmoKMTggMCBvYmoKPDwvVHlwZS9QYWdlL1Jlc291cmNlcyA2IDAgUi9NZWRpYUJveFswIDAgMjQgMjRdL0JsZWVkQm94WzAgMCAyNCAyNF0vVHJpbUJveFswIDAgMjQgMjRdL1BhcmVudCAxIDAgUi9Db250ZW50cyAzMCAwIFI+PgplbmRvYmoKMTkgMCBvYmoKPDwvVHlwZS9QYWdlL1Jlc291cmNlcyA3IDAgUi9NZWRpYUJveFswIDAgMjQgMjRdL0JsZWVkQm94WzAgMCAyNCAyNF0vVHJpbUJveFswIDAgMjQgMjRdL1BhcmVudCAxIDAgUi9Db250ZW50cyAzMSAwIFI+PgplbmRvYmoKMjAgMCBvYmoKPDwvVHlwZS9QYWdlL1Jlc291cmNlcyA4IDAgUi9NZWRpYUJveFswIDAgMjQgMjRdL0JsZWVkQm94WzAgMCAyNCAyNF0vVHJpbUJveFswIDAgMjQgMjRdL1BhcmVudCAxIDAgUi9Db250ZW50cyAzMiAwIFI+PgplbmRvYmoKMjEgMCBvYmoKPDwvVHlwZS9QYWdlL1Jlc291cmNlcyA5IDAgUi9NZWRpYUJveFswIDAgMjQgMjRdL0JsZWVkQm94WzAgMCAyNCAyNF0vVHJpbUJveFswIDAgMjQgMjRdL1BhcmVudCAxIDAgUi9Db250ZW50cyAzMyAwIFI+PgplbmRvYmoKMjIgMCBvYmoKPDwvVHlwZS9QYWdlL1Jlc291cmNlcyAxMCAwIFIvTWVkaWFCb3hbMCAwIDI0IDI0XS9CbGVlZEJveFswIDAgMjQgMjRdL1RyaW1Cb3hbMCAwIDI0IDI0XS9QYXJlbnQgMSAwIFIvQ29udGVudHMgMzQgMCBSPj4KZW5kb2JqCjIzIDAgb2JqCjw8L1R5cGUvUGFnZS9SZXNvdXJjZXMgMTEgMCBSL01lZGlhQm94WzAgMCAyNCAyNF0vQmxlZWRCb3hbMCAwIDI0IDI0XS9UcmltQm94WzAgMCAyNCAyNF0vUGFyZW50IDEgMCBSL0NvbnRlbnRzIDM1IDAgUj4+CmVuZG9iagoyNCAwIG9iago8PC9UeXBlL1BhZ2UvUmVzb3VyY2VzIDEyIDAgUi9NZWRpYUJveFswIDAgMjQgMjRdL0JsZWVkQm94WzAgMCAyNCAyNF0vVHJpbUJveFswIDAgMjQgMjRdL1BhcmVudCAxIDAgUi9Db250ZW50cyAzNiAwIFI+PgplbmRvYmoKMjUgMCBvYmoKPDwvVHlwZS9QYWdlL1Jlc291cmNlcyAxMyAwIFIvTWVkaWFCb3hbMCAwIDI0IDI0XS9CbGVlZEJveFswIDAgMjQgMjRdL1RyaW1Cb3hbMCAwIDI0IDI0XS9QYXJlbnQgMSAwIFIvQ29udGVudHMgMzcgMCBSPj4KZW5kb2JqCjI2IDAgb2JqCjw8L0xlbmd0aCA5MS9GaWx0ZXIvRmxhdGVEZWNvZGU+PgpzdHJlYW0KeJwdibENwzAQxHpNwQVi/EmvSJoggDsnI7gxArlIlfWNd0MSdz+EYTxC2dlPbHFr3Ys8cpjG0zq21NhKq7xfZP6IFfGlUjjRQIUZkIeNLOb9znSkT9oukE0VkwplbmRzdHJlYW0KZW5kb2JqCjI3IDAgb2JqCjw8L0xlbmd0aCAxMzAvRmlsdGVyL0ZsYXRlRGVjb2RlPj4Kc3RyZWFtCnicrY6xEcIwEARzVbEN2PMv/UtWBcyQASWQMVLgiPaZNw4ogOhuL9nbUQRhURYzsvGcyGrSNitqUbtor7Ihq8dWmnO/kHmjXFFeeKUwI7IysIZmJtUjR3qkW9r/4inUr6cw8E6NKOj2Y/cePHChM88zB6ozqPmYz2+BMcfHD86NNV0KZW5kc3RyZWFtCmVuZG9iagoyOCAwIG9iago8PC9MZW5ndGggMjA2L0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQp4nK1Qu2kDUBDrPYUW8HG6/00QSJdkBHfBLlxl/fBMRkglIRD6PEEoFFfiOgML3B5QCe0JZxy6yi0dqOTRvBOfbzD8gHgH8Q1qY/EANUWjIpFSyl4NUFWWE5UIITeVhW2x2DCkxE574IZ1yVFvlEz3VgWWEkklqNK0yMCaGPc4GJJZmn68JjsTBY74bqVhS8JmDEahKbdfVTyKMJUdYxluoIZYue9RJ4I2Z4+kehvYMjPss2PAwO3ydfm4PP/nNf97bbC4vzBwPwG/jSVP7gplbmRzdHJlYW0KZW5kb2JqCjI5IDAgb2JqCjw8L0xlbmd0aCAxMjcvRmlsdGVyL0ZsYXRlRGVjb2RlPj4Kc3RyZWFtCnicrc67DYNAEEXRfKu4DYDm7c6yUIElZ5gSnCALAiK3bw22RAOO5mh+egfCMDrRqWSy89yx3q2NXuTByTQNNmJ9jV5plceNzBtxR7xQGXB25AVnO6sUKMMFZ0sr8oZqLNcc2E5kO8/ahRilNS1pTsd/Qn5DRcrf9yXNH4XPMuwKZW5kc3RyZWFtCmVuZG9iagozMCAwIG9iago8PC9MZW5ndGggMTAyL0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQp4nDWLsQ3DMAwEe01xC0QgJYqSJwjgzskIboxALlJl/YAwXN3j/v+LIgiPgA/2E8kmfVhVi7iILi4DyS1c7Y3Xk8IPZUX5YNjgpEhwBt2Y2I2w6UDLtdNyF82vW3NmeqftD7TJHCIKZW5kc3RyZWFtCmVuZG9iagozMSAwIG9iago8PC9MZW5ndGggMTMyL0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQp4nFWMTQrCQAxG9z3Fu0CHpJOkMycQ3KlH6E7ahSuvLxksKARevh++F4ogzMpsRjS2Aykma7Oqlm8X7SENKZ5eXZ37hYU3yhXliXWscSQ92Ad7aeG9V3wpWk1kJWrGUdl+4hj3pz3Ykta+WwsHnkvsydMfzP7IR29Pnn5yeky3D1ExLZ0KZW5kc3RyZWFtCmVuZG9iagozMiAwIG9iago8PC9MZW5ndGggMTE4L0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQp4nE2MOw7CMBAF+5xiLhDrrWOv7RMgpQOOQINQUlBxfeTIfLrR7Nt5YggxG3OteOW2o5BUalosdWyy5qoo5O6WkrmciLwwVowHJpEKO6ZKtpDZDnQNFN6hxY9q8bc7frfp/pW9I7KPyt8w+zj23HSdzm9IFSYdCmVuZHN0cmVhbQplbmRvYmoKMzMgMCBvYmoKPDwvTGVuZ3RoIDEwOS9GaWx0ZXIvRmxhdGVEZWNvZGU+PgpzdHJlYW0KeJw1yzEOwjAQRNHep/gXSLTj3XWcEyDRAUegQcgpqLg+ciS6p9GfD8IwFrHIK63zPLA1bOvhisndtDfr2Jpz8y25X6h8EVfEG3nSKgcKkZWBIsl+opMxkT6b8Y9HeaEwMs9fnRjlUW4/eBgddQplbmRzdHJlYW0KZW5kb2JqCjM0IDAgb2JqCjw8L0xlbmd0aCAxOTIvRmlsdGVyL0ZsYXRlRGVjb2RlPj4Kc3RyZWFtCnicrY/LjQIxEETvE0UlgNXlf0eAxA02BF9Wq5kDJ9JHZaOFADh1dem55XcHYTCcNMiIccBCttZzYlZ0o1frsFDUpVZwOyPiAeIC4g+soBmOFWKI5sxgniE5aBmMcwx4aG69cq79g1c2DHR4W8yb9aoDXjE+zqqsb/j1i7H9bj/bdbt/QyzCKa8IT9iXRFsFzbEjvczLnDsoWxVRgmpKKPAUCg40eBHTQNPOHvSuBrXiVhYoYJL+D84ju9yepUdVnAplbmRzdHJlYW0KZW5kb2JqCjM1IDAgb2JqCjw8L0xlbmd0aCAxMDgvRmlsdGVyL0ZsYXRlRGVjb2RlPj4Kc3RyZWFtCnicRYsxDoMwEAR7v2I+ALozZ3N+QaR0SZ5AgyJcpOL76AAp1Y52Z38ogjAogxmqmaUjo8nsNqkFNtFWxZGxRDfNhfeDzI7yRPliTit0SovcIlUCzP8QS1pPx+lUu9xqt3KeMlv6pNcB+TAeegplbmRzdHJlYW0KZW5kb2JqCjM2IDAgb2JqCjw8L0xlbmd0aCAxNDEvRmlsdGVyL0ZsYXRlRGVjb2RlPj4Kc3RyZWFtCnicrY7BDcIwDEXvneIt0MpO09aeAIkbMAIXhNJDT6yP7IBYgIPj7/ct5x8ogjAqoxmqhfuOTFU2q7PWkC7qqxgyLcHmbeF6ovBCOaM8ccMLezxeaNmNhkqCHZXcCGJfy9LuXlRf78o7yosfEqLQhttwGY6/pFYRfM0ENYdIIDm1MH7IV9rwiK/fLdg8sAplbmRzdHJlYW0KZW5kb2JqCjM3IDAgb2JqCjw8L0xlbmd0aCA5My9GaWx0ZXIvRmxhdGVEZWNvZGU+PgpzdHJlYW0KeJwtyLENgzAURdHeU9wFQO9928GeAImOZAQaFEGRKutHRHRH54MRYjCDc2AH24nGoqmV7HKxy/2hhsZ6XZ4qz5ngi1kwb1xED05cjSWOf1ntVg+OtKdXWn8PRhazCmVuZHN0cmVhbQplbmRvYmoKMzggMCBvYmoKPDwvVGl0bGUoS2luZXRpSyBTdHVkaW8gdG9vbGJhcikvQ3JlYXRvcihWZWN0b3JDcmFmdCkvUHJvZHVjZXIoVmVjdG9yQ3JhZnQpL01vZERhdGUoRDoyMDI2MTIxMDE3MTAyNVopL0NyZWF0aW9uRGF0ZShEOjIwMjYxMjEwMTcxMDI1Wik+PgplbmRvYmoKMzkgMCBvYmoKPDwvTGVuZ3RoIDExNDEvVHlwZS9NZXRhZGF0YS9TdWJ0eXBlL1hNTD4+CnN0cmVhbQo8P3hwYWNrZXQgYmVnaW49Iu+7vyIgaWQ9Ilc1TTBNcENlaGlIenJlU3pOVGN6a2M5ZCI/Pjx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9InhtcC13cml0ZXIiPjxyZGY6UkRGIHhtbG5zOnJkZj0iaHR0cDovL3d3dy53My5vcmcvMTk5OS8wMi8yMi1yZGYtc3ludGF4LW5zIyI+PHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIiAgeG1sbnM6eG1wPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvIiAgeG1sbnM6eG1wTU09Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9tbS8iICB4bWxuczp4bXBUUGc9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC90L3BnLyIgIHhtbG5zOnBkZj0iaHR0cDovL25zLmFkb2JlLmNvbS9wZGYvMS4zLyIgPjxkYzp0aXRsZT48cmRmOkFsdD48cmRmOmxpIHhtbDpsYW5nPSJ4LWRlZmF1bHQiPktpbmV0aUsgU3R1ZGlvIHRvb2xiYXI8L3JkZjpsaT48L3JkZjpBbHQ+PC9kYzp0aXRsZT48eG1wOkNyZWF0b3JUb29sPlZlY3RvckNyYWZ0PC94bXA6Q3JlYXRvclRvb2w+PHBkZjpQcm9kdWNlcj5WZWN0b3JDcmFmdDwvcGRmOlByb2R1Y2VyPjxkYzpsYW5ndWFnZT48cmRmOkJhZz48cmRmOmxpPmVuLVVTPC9yZGY6bGk+PC9yZGY6QmFnPjwvZGM6bGFuZ3VhZ2U+PHhtcDpNb2RpZnlEYXRlPjIwMjYtMTItMTBUMTc6MTA6MjUrMDA6MDA8L3htcDpNb2RpZnlEYXRlPjx4bXA6Q3JlYXRlRGF0ZT4yMDI2LTEyLTEwVDE3OjEwOjI1KzAwOjAwPC94bXA6Q3JlYXRlRGF0ZT48eG1wVFBnOk5QYWdlcz4xMjwveG1wVFBnOk5QYWdlcz48ZGM6Zm9ybWF0PmFwcGxpY2F0aW9uL3BkZjwvZGM6Zm9ybWF0Pjx4bXBNTTpJbnN0YW5jZUlEPk5YeHJkYkFYd1hjSXNnNzBTeGFSdFE9PTwveG1wTU06SW5zdGFuY2VJRD48eG1wTU06RG9jdW1lbnRJRD5OWHhyZGJBWHdYY0lzZzcwU3hhUnRRPT08L3htcE1NOkRvY3VtZW50SUQ+PHhtcE1NOlJlbmRpdGlvbkNsYXNzPmRlZmF1bHQ8L3htcE1NOlJlbmRpdGlvbkNsYXNzPjxwZGY6UERGVmVyc2lvbj4xLjc8L3BkZjpQREZWZXJzaW9uPjwvcmRmOkRlc2NyaXB0aW9uPjwvcmRmOlJERj48L3g6eG1wbWV0YT48P3hwYWNrZXQgZW5kPSJyIj8+CmVuZHN0cmVhbQplbmRvYmoKNDAgMCBvYmoKPDwvVmlld2VyUHJlZmVyZW5jZXM8PC9EaXNwbGF5RG9jVGl0bGUgdHJ1ZT4+L1R5cGUvQ2F0YWxvZy9QYWdlcyAxIDAgUi9NZXRhZGF0YSAzOSAwIFIvTGFuZyhlbi1VUyk+PgplbmRvYmoKeHJlZgowIDQxCjAwMDAwMDAwMDAgNjU1MzUgZg0KMDAwMDAwMDAxNiAwMDAwMCBuDQowMDAwMDAwMTQ2IDAwMDAwIG4NCjAwMDAwMDAxOTkgMDAwMDAgbg0KMDAwMDAwMDI1MiAwMDAwMCBuDQowMDAwMDAwMzA1IDAwMDAwIG4NCjAwMDAwMDAzNTggMDAwMDAgbg0KMDAwMDAwMDQxMSAwMDAwMCBuDQowMDAwMDAwNDY0IDAwMDAwIG4NCjAwMDAwMDA1MTcgMDAwMDAgbg0KMDAwMDAwMDU3MCAwMDAwMCBuDQowMDAwMDAwNjI0IDAwMDAwIG4NCjAwMDAwMDA2NzggMDAwMDAgbg0KMDAwMDAwMDczMiAwMDAwMCBuDQowMDAwMDAwNzg2IDAwMDAwIG4NCjAwMDAwMDA5MjEgMDAwMDAgbg0KMDAwMDAwMTA1NiAwMDAwMCBuDQowMDAwMDAxMTkxIDAwMDAwIG4NCjAwMDAwMDEzMjYgMDAwMDAgbg0KMDAwMDAwMTQ2MSAwMDAwMCBuDQowMDAwMDAxNTk2IDAwMDAwIG4NCjAwMDAwMDE3MzEgMDAwMDAgbg0KMDAwMDAwMTg2NiAwMDAwMCBuDQowMDAwMDAyMDAyIDAwMDAwIG4NCjAwMDAwMDIxMzggMDAwMDAgbg0KMDAwMDAwMjI3NCAwMDAwMCBuDQowMDAwMDAyNDEwIDAwMDAwIG4NCjAwMDAwMDI1NjkgMDAwMDAgbg0KMDAwMDAwMjc2OCAwMDAwMCBuDQowMDAwMDAzMDQzIDAwMDAwIG4NCjAwMDAwMDMyMzkgMDAwMDAgbg0KMDAwMDAwMzQxMCAwMDAwMCBuDQowMDAwMDAzNjExIDAwMDAwIG4NCjAwMDAwMDM3OTggMDAwMDAgbg0KMDAwMDAwMzk3NiAwMDAwMCBuDQowMDAwMDA0MjM3IDAwMDAwIG4NCjAwMDAwMDQ0MTQgMDAwMDAgbg0KMDAwMDAwNDYyNCAwMDAwMCBuDQowMDAwMDA0Nzg1IDAwMDAwIG4NCjAwMDAwMDQ5MzggMDAwMDAgbg0KMDAwMDAwNjE1NiAwMDAwMCBuDQp0cmFpbGVyCjw8L1NpemUgNDEvUm9vdCA0MCAwIFIvSW5mbyAzOCAwIFIvSURbKE5YeHJkYkFYd1hjSXNnNzBTeGFSdFE9PSkoTlh4cmRiQVh3WGNJc2c3MFN4YVJ0UT09KV0+PgpzdGFydHhyZWYKNjI3MwolJUVPRg=="
+  },
+  "document": {
+    "version": 3,
+    "title": "KinetiK Studio toolbar",
+    "units": "Pixels",
+    "rulers": "artboard",
+    "color_mode": "Rgb",
+    "artboards": [
+      {
+        "id": 1,
+        "name": "select",
+        "rect": {
+          "x0": 0.0,
+          "y0": 0.0,
+          "x1": 24.0,
+          "y1": 24.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      },
+      {
+        "id": 2,
+        "name": "translate",
+        "rect": {
+          "x0": 44.0,
+          "y0": 0.0,
+          "x1": 68.0,
+          "y1": 24.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      },
+      {
+        "id": 3,
+        "name": "rotate",
+        "rect": {
+          "x0": 88.0,
+          "y0": 0.0,
+          "x1": 112.0,
+          "y1": 24.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      },
+      {
+        "id": 4,
+        "name": "scale",
+        "rect": {
+          "x0": 132.0,
+          "y0": 0.0,
+          "x1": 156.0,
+          "y1": 24.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      },
+      {
+        "id": 5,
+        "name": "grid",
+        "rect": {
+          "x0": 0.0,
+          "y0": 44.0,
+          "x1": 24.0,
+          "y1": 68.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      },
+      {
+        "id": 6,
+        "name": "snap",
+        "rect": {
+          "x0": 44.0,
+          "y0": 44.0,
+          "x1": 68.0,
+          "y1": 68.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      },
+      {
+        "id": 7,
+        "name": "entity",
+        "rect": {
+          "x0": 88.0,
+          "y0": 44.0,
+          "x1": 112.0,
+          "y1": 68.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      },
+      {
+        "id": 8,
+        "name": "terrain",
+        "rect": {
+          "x0": 132.0,
+          "y0": 44.0,
+          "x1": 156.0,
+          "y1": 68.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      },
+      {
+        "id": 9,
+        "name": "light",
+        "rect": {
+          "x0": 0.0,
+          "y0": 88.0,
+          "x1": 24.0,
+          "y1": 112.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      },
+      {
+        "id": 10,
+        "name": "camera",
+        "rect": {
+          "x0": 44.0,
+          "y0": 88.0,
+          "x1": 68.0,
+          "y1": 112.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      },
+      {
+        "id": 11,
+        "name": "collision",
+        "rect": {
+          "x0": 88.0,
+          "y0": 88.0,
+          "x1": 112.0,
+          "y1": 112.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      },
+      {
+        "id": 12,
+        "name": "playtest",
+        "rect": {
+          "x0": 132.0,
+          "y0": 88.0,
+          "x1": 156.0,
+          "y1": 112.0
+        },
+        "show_center_mark": false,
+        "show_cross_hairs": false
+      }
+    ],
+    "layers": [
+      {
+        "id": 1,
+        "name": "Layer 1",
+        "kind": {
+          "type": "layer",
+          "color": {
+            "Preset": 0
+          },
+          "template": false,
+          "printable": true,
+          "children": [
+            {
+              "id": 3,
+              "name": "select",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 2,
+                    "name": "select stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  5.0,
+                                  3.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  19.0,
+                                  13.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  13.0,
+                                  14.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  10.0,
+                                  21.0
+                                ]
+                              }
+                            ],
+                            "closed": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            },
+            {
+              "id": 6,
+              "name": "translate",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 4,
+                    "name": "translate stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  56.0,
+                                  3.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  56.0,
+                                  21.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  47.0,
+                                  12.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  65.0,
+                                  12.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "id": 5,
+                    "name": "translate stroke 2",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  53.0,
+                                  6.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  56.0,
+                                  3.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  59.0,
+                                  6.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  53.0,
+                                  18.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  56.0,
+                                  21.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  59.0,
+                                  18.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  50.0,
+                                  9.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  47.0,
+                                  12.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  50.0,
+                                  15.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  62.0,
+                                  9.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  65.0,
+                                  12.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  62.0,
+                                  15.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            },
+            {
+              "id": 9,
+              "name": "rotate",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 7,
+                    "name": "rotate stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  107.0,
+                                  9.0
+                                ],
+                                "out": [
+                                  105.04644976868593,
+                                  5.601790290319045
+                                ]
+                              },
+                              {
+                                "p": [
+                                  97.24941646318437,
+                                  5.498734102663827
+                                ],
+                                "in": [
+                                  100.91846348293407,
+                                  4.119501814721353
+                                ],
+                                "out": [
+                                  93.58036944343468,
+                                  6.8779663906063
+                                ],
+                                "kind": "Smooth"
+                              },
+                              {
+                                "p": [
+                                  92.21973346786449,
+                                  14.556053306427103
+                                ],
+                                "in": [
+                                  91.45101355945437,
+                                  10.712453764376562
+                                ],
+                                "out": [
+                                  92.98845337627459,
+                                  18.399652848477647
+                                ],
+                                "kind": "Smooth"
+                              },
+                              {
+                                "p": [
+                                  100.34610208037643,
+                                  20.982162188624017
+                                ],
+                                "in": [
+                                  96.42881548986036,
+                                  21.120196622734696
+                                ],
+                                "out": [
+                                  104.26338867089248,
+                                  20.844127754513334
+                                ],
+                                "kind": "Smooth"
+                              },
+                              {
+                                "p": [
+                                  108.0,
+                                  13.999999999999996
+                                ],
+                                "in": [
+                                  107.50372659789508,
+                                  17.88817443636475
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "id": 8,
+                    "name": "rotate stroke 2",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  103.0,
+                                  9.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  108.0,
+                                  9.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  108.0,
+                                  4.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            },
+            {
+              "id": 12,
+              "name": "scale",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 10,
+                    "name": "scale stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  136.0,
+                                  4.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  143.0,
+                                  4.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  143.0,
+                                  11.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  136.0,
+                                  11.0
+                                ]
+                              }
+                            ],
+                            "closed": true
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  147.0,
+                                  15.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  152.0,
+                                  15.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  152.0,
+                                  20.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  147.0,
+                                  20.0
+                                ]
+                              }
+                            ],
+                            "closed": true
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "id": 11,
+                    "name": "scale stroke 2",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  143.0,
+                                  11.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  147.0,
+                                  15.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            },
+            {
+              "id": 14,
+              "name": "grid",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 13,
+                    "name": "grid stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  4.0,
+                                  48.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  20.0,
+                                  48.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  20.0,
+                                  64.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  4.0,
+                                  64.0
+                                ]
+                              }
+                            ],
+                            "closed": true
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  12.0,
+                                  48.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  12.0,
+                                  64.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  4.0,
+                                  56.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  20.0,
+                                  56.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            },
+            {
+              "id": 16,
+              "name": "snap",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 15,
+                    "name": "snap stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  49.0,
+                                  48.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  49.0,
+                                  56.0
+                                ],
+                                "out": [
+                                  49.0,
+                                  59.865993248815556
+                                ]
+                              },
+                              {
+                                "p": [
+                                  56.0,
+                                  63.0
+                                ],
+                                "in": [
+                                  52.134006751184444,
+                                  63.0
+                                ],
+                                "out": [
+                                  59.865993248815556,
+                                  63.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  63.0,
+                                  56.0
+                                ],
+                                "in": [
+                                  63.0,
+                                  59.865993248815556
+                                ]
+                              },
+                              {
+                                "p": [
+                                  63.0,
+                                  48.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  49.0,
+                                  52.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  53.0,
+                                  52.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  53.0,
+                                  48.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  49.0,
+                                  48.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  63.0,
+                                  52.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  59.0,
+                                  52.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  59.0,
+                                  48.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  63.0,
+                                  48.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            },
+            {
+              "id": 18,
+              "name": "entity",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 17,
+                    "name": "entity stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  100.0,
+                                  47.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  108.0,
+                                  51.5
+                                ]
+                              },
+                              {
+                                "p": [
+                                  108.0,
+                                  60.5
+                                ]
+                              },
+                              {
+                                "p": [
+                                  100.0,
+                                  65.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  92.0,
+                                  60.5
+                                ]
+                              },
+                              {
+                                "p": [
+                                  92.0,
+                                  51.5
+                                ]
+                              }
+                            ],
+                            "closed": true
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  92.0,
+                                  51.5
+                                ]
+                              },
+                              {
+                                "p": [
+                                  100.0,
+                                  56.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  108.0,
+                                  51.5
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  100.0,
+                                  56.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  100.0,
+                                  65.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            },
+            {
+              "id": 20,
+              "name": "terrain",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 19,
+                    "name": "terrain stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  135.0,
+                                  62.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  141.0,
+                                  52.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  145.0,
+                                  58.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  148.0,
+                                  54.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  153.0,
+                                  62.0
+                                ]
+                              }
+                            ],
+                            "closed": true
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  140.0,
+                                  55.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  142.0,
+                                  55.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            },
+            {
+              "id": 23,
+              "name": "light",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 21,
+                    "name": "light stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  16.0,
+                                  100.0
+                                ],
+                                "in": [
+                                  16.0,
+                                  97.79086100067683
+                                ],
+                                "out": [
+                                  16.0,
+                                  102.20913899932317
+                                ],
+                                "kind": "Smooth"
+                              },
+                              {
+                                "p": [
+                                  12.0,
+                                  104.0
+                                ],
+                                "in": [
+                                  14.209138999323173,
+                                  104.0
+                                ],
+                                "out": [
+                                  9.790861000676827,
+                                  104.0
+                                ],
+                                "kind": "Smooth"
+                              },
+                              {
+                                "p": [
+                                  8.0,
+                                  100.0
+                                ],
+                                "in": [
+                                  8.0,
+                                  102.20913899932317
+                                ],
+                                "out": [
+                                  8.0,
+                                  97.79086100067683
+                                ],
+                                "kind": "Smooth"
+                              },
+                              {
+                                "p": [
+                                  12.0,
+                                  96.0
+                                ],
+                                "in": [
+                                  9.790861000676825,
+                                  96.0
+                                ],
+                                "out": [
+                                  14.209138999323173,
+                                  96.0
+                                ],
+                                "kind": "Smooth"
+                              }
+                            ],
+                            "closed": true
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "id": 22,
+                    "name": "light stroke 2",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  12.0,
+                                  91.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  12.0,
+                                  93.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  12.0,
+                                  107.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  12.0,
+                                  109.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  3.0,
+                                  100.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  5.0,
+                                  100.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  19.0,
+                                  100.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  21.0,
+                                  100.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  5.5,
+                                  93.5
+                                ]
+                              },
+                              {
+                                "p": [
+                                  7.0,
+                                  95.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  17.0,
+                                  105.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  18.5,
+                                  106.5
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  5.5,
+                                  106.5
+                                ]
+                              },
+                              {
+                                "p": [
+                                  7.0,
+                                  105.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  17.0,
+                                  95.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  18.5,
+                                  93.5
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            },
+            {
+              "id": 25,
+              "name": "camera",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 24,
+                    "name": "camera stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  48.0,
+                                  95.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  59.0,
+                                  95.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  59.0,
+                                  105.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  48.0,
+                                  105.0
+                                ]
+                              }
+                            ],
+                            "closed": true
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  59.0,
+                                  98.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  64.0,
+                                  95.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  64.0,
+                                  105.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  59.0,
+                                  102.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            },
+            {
+              "id": 28,
+              "name": "collision",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 26,
+                    "name": "collision stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  98.0,
+                                  92.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  92.0,
+                                  92.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  92.0,
+                                  98.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  102.0,
+                                  92.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  108.0,
+                                  92.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  108.0,
+                                  98.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  108.0,
+                                  102.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  108.0,
+                                  108.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  102.0,
+                                  108.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          },
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  98.0,
+                                  108.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  92.0,
+                                  108.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  92.0,
+                                  102.0
+                                ]
+                              }
+                            ],
+                            "closed": false
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "id": 27,
+                    "name": "collision stroke 2",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  100.0,
+                                  96.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  104.0,
+                                  100.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  100.0,
+                                  104.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  96.0,
+                                  100.0
+                                ]
+                              }
+                            ],
+                            "closed": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            },
+            {
+              "id": 30,
+              "name": "playtest",
+              "kind": {
+                "type": "group",
+                "children": [
+                  {
+                    "id": 29,
+                    "name": "playtest stroke 1",
+                    "appearance": {
+                      "items": [
+                        {
+                          "kind": "fill",
+                          "paint": {
+                            "type": "none"
+                          }
+                        },
+                        {
+                          "kind": "stroke",
+                          "paint": {
+                            "type": "solid",
+                            "color": {
+                              "model": "rgb",
+                              "r": 0.40784314,
+                              "g": 0.49019608,
+                              "b": 0.58431375
+                            }
+                          },
+                          "width": 2.0,
+                          "cap": "Round",
+                          "join": "Round"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "path",
+                      "path": {
+                        "subpaths": [
+                          {
+                            "anchors": [
+                              {
+                                "p": [
+                                  140.0,
+                                  92.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  151.0,
+                                  100.0
+                                ]
+                              },
+                              {
+                                "p": [
+                                  140.0,
+                                  108.0
+                                ]
+                              }
+                            ],
+                            "closed": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "clip": false
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "swatches": [
+      {
+        "name": "[None]",
+        "paint": {
+          "type": "none"
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "White",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Black",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.0,
+            "g": 0.0,
+            "b": 0.0
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Red",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.92941177,
+            "g": 0.10980392,
+            "b": 0.14117648
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Orange Red",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.94509804,
+            "g": 0.3529412,
+            "b": 0.14117648
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Orange",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.96862745,
+            "g": 0.5764706,
+            "b": 0.11764706
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Amber",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.9843137,
+            "g": 0.6901961,
+            "b": 0.23137255
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Yellow",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.9882353,
+            "g": 0.93333334,
+            "b": 0.12941177
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Yellow Green",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.8509804,
+            "g": 0.8784314,
+            "b": 0.12941177
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Lime",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.54901963,
+            "g": 0.7764706,
+            "b": 0.24705882
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Green",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.22352941,
+            "g": 0.70980394,
+            "b": 0.2901961
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Emerald",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.0,
+            "g": 0.57254905,
+            "b": 0.27058825
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Teal",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.0,
+            "g": 0.40784314,
+            "b": 0.21568628
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Aqua",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.13333334,
+            "g": 0.70980394,
+            "b": 0.4509804
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Cyan Green",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.0,
+            "g": 0.6627451,
+            "b": 0.6156863
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Cyan",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.16078432,
+            "g": 0.67058825,
+            "b": 0.8862745
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Azure",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.0,
+            "g": 0.44313726,
+            "b": 0.7372549
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Blue",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.18039216,
+            "g": 0.19215687,
+            "b": 0.57254905
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Indigo",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.105882354,
+            "g": 0.078431375,
+            "b": 0.39215687
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Violet",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.4,
+            "g": 0.1764706,
+            "b": 0.5686275
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Purple",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.5764706,
+            "g": 0.15294118,
+            "b": 0.56078434
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Magenta",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.61960787,
+            "g": 0.0,
+            "b": 0.3647059
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Rose",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.83137256,
+            "g": 0.078431375,
+            "b": 0.3529412
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Pink",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.92941177,
+            "g": 0.11764706,
+            "b": 0.4745098
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Brown",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.78039217,
+            "g": 0.69803923,
+            "b": 0.6
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Tan",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.6,
+            "g": 0.5254902,
+            "b": 0.45882353
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Coffee",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.4509804,
+            "g": 0.3882353,
+            "b": 0.34117648
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Chocolate",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.3254902,
+            "g": 0.2784314,
+            "b": 0.25490198
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Sand",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.7764706,
+            "g": 0.6117647,
+            "b": 0.42745098
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Copper",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.6509804,
+            "g": 0.4862745,
+            "b": 0.32156864
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Rust",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.54901963,
+            "g": 0.38431373,
+            "b": 0.22352941
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Walnut",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.45882353,
+            "g": 0.29803923,
+            "b": 0.14117648
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Espresso",
+        "paint": {
+          "type": "solid",
+          "color": {
+            "model": "rgb",
+            "r": 0.3764706,
+            "g": 0.21960784,
+            "b": 0.07450981
+          }
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "White, Black",
+        "paint": {
+          "type": "gradient",
+          "gradient": {
+            "kind": "Linear",
+            "stops": [
+              {
+                "offset": 0.0,
+                "color": {
+                  "model": "rgb",
+                  "r": 1.0,
+                  "g": 1.0,
+                  "b": 1.0
+                },
+                "opacity": 1.0,
+                "midpoint": 0.5
+              },
+              {
+                "offset": 1.0,
+                "color": {
+                  "model": "rgb",
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0
+                },
+                "opacity": 1.0,
+                "midpoint": 0.5
+              }
+            ]
+          },
+          "angle": 0.0
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Radial White, Black",
+        "paint": {
+          "type": "gradient",
+          "gradient": {
+            "kind": "Radial",
+            "stops": [
+              {
+                "offset": 0.0,
+                "color": {
+                  "model": "rgb",
+                  "r": 1.0,
+                  "g": 1.0,
+                  "b": 1.0
+                },
+                "opacity": 1.0,
+                "midpoint": 0.5
+              },
+              {
+                "offset": 1.0,
+                "color": {
+                  "model": "rgb",
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0
+                },
+                "opacity": 1.0,
+                "midpoint": 0.5
+              }
+            ]
+          },
+          "angle": 0.0
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Sunset",
+        "paint": {
+          "type": "gradient",
+          "gradient": {
+            "kind": "Linear",
+            "stops": [
+              {
+                "offset": 0.0,
+                "color": {
+                  "model": "rgb",
+                  "r": 0.9843137,
+                  "g": 0.6901961,
+                  "b": 0.23137255
+                },
+                "opacity": 1.0,
+                "midpoint": 0.5
+              },
+              {
+                "offset": 1.0,
+                "color": {
+                  "model": "rgb",
+                  "r": 0.83137256,
+                  "g": 0.078431375,
+                  "b": 0.3529412
+                },
+                "opacity": 1.0,
+                "midpoint": 0.5
+              }
+            ]
+          },
+          "angle": 0.0
+        },
+        "global": false,
+        "spot": false
+      },
+      {
+        "name": "Ocean",
+        "paint": {
+          "type": "gradient",
+          "gradient": {
+            "kind": "Linear",
+            "stops": [
+              {
+                "offset": 0.0,
+                "color": {
+                  "model": "rgb",
+                  "r": 0.16078432,
+                  "g": 0.67058825,
+                  "b": 0.8862745
+                },
+                "opacity": 1.0,
+                "midpoint": 0.5
+              },
+              {
+                "offset": 1.0,
+                "color": {
+                  "model": "rgb",
+                  "r": 0.18039216,
+                  "g": 0.19215687,
+                  "b": 0.57254905
+                },
+                "opacity": 1.0,
+                "midpoint": 0.5
+              }
+            ]
+          },
+          "angle": 0.0
+        },
+        "global": false,
+        "spot": false
+      }
+    ],
+    "swatch_groups": [
+      {
+        "name": "Grays",
+        "swatches": [
+          {
+            "name": "K=90",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "gray",
+                "k": 0.9
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "K=80",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "gray",
+                "k": 0.8
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "K=70",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "gray",
+                "k": 0.7
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "K=60",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "gray",
+                "k": 0.6
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "K=50",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "gray",
+                "k": 0.5
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "K=40",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "gray",
+                "k": 0.4
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "K=30",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "gray",
+                "k": 0.3
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "K=20",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "gray",
+                "k": 0.2
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "K=10",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "gray",
+                "k": 0.1
+              }
+            },
+            "global": false,
+            "spot": false
+          }
+        ]
+      },
+      {
+        "name": "Brights",
+        "swatches": [
+          {
+            "name": "Bright Red",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "rgb",
+                "r": 1.0,
+                "g": 0.11372549,
+                "b": 0.14509805
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "Bright Yellow",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "rgb",
+                "r": 1.0,
+                "g": 0.9019608,
+                "b": 0.0
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "Bright Green",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "rgb",
+                "r": 0.0,
+                "g": 0.9019608,
+                "b": 0.4627451
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "Bright Blue",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "rgb",
+                "r": 0.16078432,
+                "g": 0.4745098,
+                "b": 1.0
+              }
+            },
+            "global": false,
+            "spot": false
+          },
+          {
+            "name": "Bright Violet",
+            "paint": {
+              "type": "solid",
+              "color": {
+                "model": "rgb",
+                "r": 0.8352941,
+                "g": 0.0,
+                "b": 0.9764706
+              }
+            },
+            "global": false,
+            "spot": false
+          }
+        ]
+      }
+    ],
+    "graphic_styles": [
+      {
+        "name": "Default Graphic Style",
+        "appearance": {
+          "items": [
+            {
+              "kind": "fill",
+              "paint": {
+                "type": "solid",
+                "color": {
+                  "model": "rgb",
+                  "r": 1.0,
+                  "g": 1.0,
+                  "b": 1.0
+                }
+              }
+            },
+            {
+              "kind": "stroke",
+              "paint": {
+                "type": "solid",
+                "color": {
+                  "model": "rgb",
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0
+                }
+              },
+              "width": 1.0
+            }
+          ]
+        },
+        "id": 1,
+        "unit_box": true
+      },
+      {
+        "name": "Black Outline",
+        "appearance": {
+          "items": [
+            {
+              "kind": "fill",
+              "paint": {
+                "type": "none"
+              }
+            },
+            {
+              "kind": "stroke",
+              "paint": {
+                "type": "solid",
+                "color": {
+                  "model": "rgb",
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0
+                }
+              },
+              "width": 1.0
+            }
+          ]
+        },
+        "id": 2,
+        "unit_box": true
+      },
+      {
+        "name": "Heavy Ink",
+        "appearance": {
+          "items": [
+            {
+              "kind": "fill",
+              "paint": {
+                "type": "solid",
+                "color": {
+                  "model": "rgb",
+                  "r": 0.105882354,
+                  "g": 0.078431375,
+                  "b": 0.39215687
+                }
+              }
+            },
+            {
+              "kind": "stroke",
+              "paint": {
+                "type": "solid",
+                "color": {
+                  "model": "rgb",
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0
+                }
+              },
+              "width": 4.0
+            }
+          ]
+        },
+        "id": 3,
+        "unit_box": true
+      },
+      {
+        "name": "Sunshine",
+        "appearance": {
+          "items": [
+            {
+              "kind": "fill",
+              "paint": {
+                "type": "solid",
+                "color": {
+                  "model": "rgb",
+                  "r": 0.9843137,
+                  "g": 0.6901961,
+                  "b": 0.23137255
+                }
+              }
+            },
+            {
+              "kind": "stroke",
+              "paint": {
+                "type": "solid",
+                "color": {
+                  "model": "rgb",
+                  "r": 0.94509804,
+                  "g": 0.3529412,
+                  "b": 0.14117648
+                }
+              },
+              "width": 2.0
+            }
+          ]
+        },
+        "id": 4,
+        "unit_box": true
+      }
+    ],
+    "symbols": [],
+    "guides": [],
+    "grid": {
+      "spacing": 72.0,
+      "subdivisions": 8
+    },
+    "raster_effects_ppi": 72.0,
+    "images": {},
+    "next_id": 31,
+    "metadata": {
+      "author": "",
+      "authorTitle": "",
+      "description": "",
+      "keywords": [],
+      "rating": 0,
+      "copyrightStatus": "unknown",
+      "copyrightNotice": "",
+      "copyrightUrl": "",
+      "created": 1796922625,
+      "modified": null
+    }
+  },
+  "images": {}
+}
