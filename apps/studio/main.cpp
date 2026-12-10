@@ -1,13 +1,18 @@
 #include <kinetik/rendering/vulkan_validation.hpp>
 
+#include "studio_document.hpp"
 #include "viewport.hpp"
 
 #include <QDebug>
+#include <QCommandLineParser>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QScreen>
 #include <QTest>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QVariant>
 #include <QVulkanInstance>
@@ -20,6 +25,12 @@
 #include <system_error>
 
 namespace {
+
+void clickItem(QQuickWindow& window, const QQuickItem& item)
+{
+    const auto center = item.mapToScene({item.width() / 2, item.height() / 2});
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+}
 
 void writeQtMessage(QtMsgType level, const QMessageLogContext& context, const QString& message)
 {
@@ -35,31 +46,70 @@ void writeQtMessage(QtMsgType level, const QMessageLogContext& context, const QS
 
 bool exerciseInput(QQuickWindow& window)
 {
-    auto* button = window.findChild<QQuickItem*>(QStringLiteral("dimControl"));
+    auto* button = window.findChild<QQuickItem*>(QStringLiteral("guideControl"));
     auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
     if (!button || !viewport || !window.isExposed()) {
         return false;
     }
-    const auto buttonCenter = button->mapToScene({button->width() / 2, button->height() / 2});
-    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, buttonCenter.toPoint());
-    const bool buttonAcceptedInput = window.property("dimmed").toBool() && button->hasActiveFocus();
-    const auto viewportCenter = viewport->mapToScene({viewport->width() / 2, viewport->height() / 2});
-    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, viewportCenter.toPoint());
-    const bool viewportAcceptedFocus = viewport->hasActiveFocus();
-    QTest::keyClick(&window, Qt::Key_D);
-    const bool viewportAcceptedKey = !window.property("dimmed").toBool();
     const bool initialDebugDraw = viewport->debugDraw();
+    clickItem(window, *button);
+    const bool buttonAcceptedInput = viewport->debugDraw() != initialDebugDraw;
+    clickItem(window, *viewport);
+    const bool viewportAcceptedFocus = viewport->hasActiveFocus();
     QTest::keyClick(&window, Qt::Key_F3);
-    const bool debugDrawChanged = viewport->debugDraw() != initialDebugDraw;
-    QTest::keyClick(&window, Qt::Key_F3);
-    const bool debugDrawRestored = viewport->debugDraw() == initialDebugDraw;
+    const bool viewportAcceptedKey = viewport->debugDraw() == initialDebugDraw;
     qInfo("input_button=%d input_viewport_focus=%d input_viewport_key=%d",
           buttonAcceptedInput, viewportAcceptedFocus, viewportAcceptedKey);
-    qInfo("input_debug_draw=%d", debugDrawChanged && debugDrawRestored);
-    return buttonAcceptedInput && viewportAcceptedFocus && viewportAcceptedKey && debugDrawChanged && debugDrawRestored;
+    return buttonAcceptedInput && viewportAcceptedFocus && viewportAcceptedKey;
 }
 
-bool exerciseWindow(QQuickWindow& window)
+bool exerciseDocument(QQuickWindow& window, StudioDocument& document)
+{
+    const auto mouse = [&](const char* objectName) {
+        auto* item = window.findChild<QQuickItem*>(QString::fromLatin1(objectName));
+        if (!item || !item->isEnabled() || !item->isVisible()) {
+            qCritical("Studio document control unavailable: %s", objectName);
+            return false;
+        }
+        clickItem(window, *item);
+        return true;
+    };
+    if (!document.newScene() || !mouse("createEntityControl") || document.rowCount() != 1) {
+        return false;
+    }
+    const auto parent = document.selectedId();
+    if (parent.isEmpty() || !mouse("createChildControl") || document.rowCount() != 2 ||
+        document.selectedParentId() != parent) {
+        return false;
+    }
+    const auto child = document.selectedId();
+    if (!mouse("positionX")) {
+        return false;
+    }
+    QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
+    for (const auto key : {Qt::Key_1, Qt::Key_Period, Qt::Key_2, Qt::Key_5}) {
+        QTest::keyClick(&window, key);
+    }
+    if (!mouse("applyPositionControl") || document.selectedPosition().x() != 1.25f || !document.dirty()) {
+        return false;
+    }
+    if (!mouse("undoControl") || document.selectedPosition().x() != 0.0f || !mouse("redoControl") ||
+        document.selectedPosition().x() != 1.25f) {
+        return false;
+    }
+    const QTemporaryDir directory;
+    const auto file = QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка сцены.json")));
+    if (!directory.isValid() || !document.saveScene(file) || document.dirty() || !document.openScene(file)) {
+        return false;
+    }
+    document.setSelectedId(child);
+    const bool passed = document.rowCount() == 2 && document.selectedParentId() == parent &&
+                        document.selectedPosition().x() == 1.25f && document.selectedWorldPosition().has_value();
+    qInfo("document_create_edit_undo_save_open=%d", passed);
+    return passed;
+}
+
+bool exerciseWindow(QQuickWindow& window, StudioDocument& document)
 {
     unsigned frames = 0;
     unsigned invalidations = 0;
@@ -86,7 +136,8 @@ bool exerciseWindow(QQuickWindow& window)
         return QTest::qWaitFor([&] { return invalidations > previous && !window.isExposed(); }, deadline);
     };
 
-    if (!waitForFrames("startup") || !exerciseInput(window)) {
+    if (!waitForFrames("startup") || !exerciseInput(window) || !exerciseDocument(window, document) ||
+        !waitForFrames("document edits")) {
         qCritical("Studio input exercise failed");
         return false;
     }
@@ -117,6 +168,14 @@ int main(int argc, char** argv) try
 {
     qInstallMessageHandler(writeQtMessage);
     const QGuiApplication app{argc, argv};
+    QGuiApplication::setWindowIcon(QIcon{QStringLiteral(":/studio/branding/studio-app.png")});
+    QCommandLineParser parser;
+    parser.addHelpOption();
+    const QCommandLineOption exerciseOption{QStringLiteral("exercise"), QStringLiteral("Run the Studio input and lifecycle checks")};
+    const QCommandLineOption debugOption{QStringLiteral("debug-draw"), QStringLiteral("Show viewport guides")};
+    const QCommandLineOption sceneOption{QStringLiteral("scene"), QStringLiteral("Open an existing scene"), QStringLiteral("file")};
+    parser.addOptions({exerciseOption, debugOption, sceneOption});
+    parser.process(app);
     QVulkanInstance instance;
     instance.setApiVersion({1, 3});
     instance.setFlags(QVulkanInstance::NoDebugOutputRedirect);
@@ -129,11 +188,18 @@ int main(int argc, char** argv) try
     const kinetik::rendering::VulkanValidation validation{instance.vkInstance()};
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
     qmlRegisterType<Viewport>("KinetiK", 1, 0, "VulkanViewport");
+    qmlRegisterUncreatableType<StudioDocument>("KinetiK", 1, 0, "StudioDocument", QStringLiteral("Owned by Studio"));
+    StudioDocument document;
+    if (parser.isSet(sceneOption) && !document.openScene(QUrl::fromLocalFile(QFileInfo{parser.value(sceneOption)}.absoluteFilePath()))) {
+        qCritical().noquote() << document.errorMessage();
+        return EXIT_FAILURE;
+    }
 
     int result;
     {
         QQmlApplicationEngine engine;
-        engine.setInitialProperties({{QStringLiteral("debugDraw"), app.arguments().contains("--debug-draw")}});
+        engine.setInitialProperties({{QStringLiteral("debugDraw"), parser.isSet(debugOption) || !parser.isSet(exerciseOption)},
+                                     {QStringLiteral("document"), QVariant::fromValue(&document)}});
         engine.load(QUrl{"qrc:/Main.qml"});
         auto* window = engine.rootObjects().isEmpty() ? nullptr
             : qobject_cast<QQuickWindow*>(engine.rootObjects().front());
@@ -155,9 +221,9 @@ int main(int argc, char** argv) try
         qInfo().noquote() << "screen=" << window->screen()->name()
                           << "primary_screen=" << QGuiApplication::primaryScreen()->name()
                           << "device_pixel_ratio=" << window->effectiveDevicePixelRatio();
-        if (app.arguments().contains("--exercise")) {
-            QTimer::singleShot(0, window, [window] {
-                const bool passed = exerciseWindow(*window);
+        if (parser.isSet(exerciseOption)) {
+            QTimer::singleShot(0, window, [window, &document] {
+                const bool passed = exerciseWindow(*window, document);
                 window->close();
                 QCoreApplication::exit(passed ? EXIT_SUCCESS : EXIT_FAILURE);
             });

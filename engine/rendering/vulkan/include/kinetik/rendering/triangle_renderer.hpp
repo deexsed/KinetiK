@@ -62,14 +62,14 @@ public:
 };
 
 // All methods are render-thread only. The caller owns the device, targets and
-// submission and materials, and keeps them and the renderer alive until GPU completion.
-// Recordings are submitted in order on one graphics queue. The renderer reads the mesh
-// and shaders from resourceDirectory during construction.
+// submission and any supplied materials, and keeps them and the renderer alive until GPU completion.
+// Recordings are submitted in order on one graphics queue. Shaders are loaded during
+// construction. The demonstration mesh is loaded when materials are supplied.
 class TriangleRenderer final {
 public:
     TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device,
                      vk::Format colorFormat, vk::ImageLayout finalLayout,
-                     const std::filesystem::path& resourceDirectory, const TriangleMaterials& materials);
+                     const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials = nullptr);
     ~TriangleRenderer();
     TriangleRenderer(const TriangleRenderer&) = delete;
     TriangleRenderer& operator=(const TriangleRenderer&) = delete;
@@ -83,7 +83,7 @@ private:
     vk::PhysicalDevice adapter_;
     vk::Device device_;
     vk::Format colorFormat_;
-    const TriangleMaterials& materials_;
+    const TriangleMaterials* materials_;
     vk::UniqueDeviceMemory vertexMemory_;
     vk::UniqueBuffer vertexBuffer_;
     vk::UniqueRenderPass renderPass_;

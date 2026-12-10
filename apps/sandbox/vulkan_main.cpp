@@ -210,7 +210,7 @@ Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::Surface
          vk::ImageUsageFlagBits::eColorAttachment, vk::SharingMode::eExclusive, {},
          capabilities.currentTransform, *alpha, vk::PresentModeKHR::eFifo, true, previous});
     result.renderer = std::make_unique<TriangleRenderer>(adapter.device, device, format.format,
-                                                         vk::ImageLayout::ePresentSrcKHR, resourceDirectory, materials);
+                                                         vk::ImageLayout::ePresentSrcKHR, resourceDirectory, &materials);
     for (const auto image : device.getSwapchainImagesKHR(*result.handle)) {
         auto view = device.createImageViewUnique(
             {{}, image, vk::ImageViewType::e2D, format.format, {},

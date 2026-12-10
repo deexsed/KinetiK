@@ -27,9 +27,9 @@ $env:VK_LAYER_VALIDATE_SYNC = '1'
 ./build/phase1-graphics/apps/sandbox/kinetik-sandbox-vulkan.exe 240 --exercise
 ```
 
-Sandbox и Studio рисуют два экземпляра импортированной Forge модели glTF через общий Vulkan-рендерер с перспективой, буфером глубины, 4× MSAA и направленным освещением. Forge импортирует нормали, генерирует KTX2 с mip-уровнями из PNG и компилирует визуальные материалы из JSON в FlatBuffers. Команда Sandbox `--exercise` меняет размер, сворачивает и восстанавливает окно, проверяет клик и Escape через очередь SDL, затем создаёт новое окно и рисует в нём 60 кадров. При наличии двух мониторов окна открываются на втором. Архивы `windows-client.zip` и `linux-server.zip` лежат в `build/phase1-graphics/phase1-bundles` и содержат общую ревизию коллизии.
+Sandbox рисует два экземпляра импортированной Forge модели glTF через общий Vulkan-рендерер с перспективой, буфером глубины, 4× MSAA и направленным освещением. Forge импортирует нормали, генерирует KTX2 с mip-уровнями из PNG и компилирует визуальные материалы из JSON в FlatBuffers. Команда Sandbox `--exercise` меняет размер, сворачивает и восстанавливает окно, проверяет клик и Escape через очередь SDL, затем создаёт новое окно и рисует в нём 60 кадров. При наличии двух мониторов окна открываются на втором. Архивы `windows-client.zip` и `linux-server.zip` лежат в `build/phase1-graphics/phase1-bundles` и содержат общую ревизию коллизии.
 
-По умолчанию Sandbox и Studio используют ресурсы из каталога сборки. Для запуска Sandbox с упакованными ресурсами пересоберите и распакуйте клиентский архив. Аргумент `--resources` принимает каталог, в котором лежат `triangle.kmesh`, `triangle-*.kmat`, `triangle-albedo.ktx2` и `triangle-lit.*.spv`.
+По умолчанию Sandbox и Studio используют ресурсы из каталога сборки. Для запуска Sandbox с упакованными ресурсами пересоберите и распакуйте клиентский архив. Аргумент `--resources` принимает каталог, в котором лежат `triangle.kmesh`, `triangle-*.kmat`, `triangle-albedo.ktx2` и шейдеры `triangle-lit.*.spv` и `debug-line.*.spv`.
 
 ```powershell
 $clientResources = 'build/phase1-graphics/unpacked-windows-client'
@@ -37,9 +37,11 @@ Expand-Archive -LiteralPath build/phase1-graphics/phase1-bundles/windows-client.
 ./build/phase1-graphics/apps/sandbox/kinetik-sandbox-vulkan.exe 300 --resources $clientResources
 ```
 
-Для сборки viewport добавьте `-DKINETIK_STUDIO_SPIKE=ON -DCMAKE_PREFIX_PATH=C:/Qt/6.12.1/msvc2022_64` к конфигурации и соберите `kinetik-studio-spike`. При запуске добавьте `bin` этого Qt SDK в PATH. Аргумент `--exercise` проверяет клик по оверлею, передачу фокуса во viewport, клавишу D, изменение размера, скрытие, показ и пересоздание нативного окна. Для проверки масштабирования повторите прогон с `QT_SCALE_FACTOR=1.5`. Ошибки Khronos Validation приводят к ненулевому коду выхода. Результат и открытые дефекты Qt приведены в [проверках Phase 1](docs/roadmap/phase-1.md).
+Для сборки Studio добавьте `-DKINETIK_STUDIO_SPIKE=ON -DCMAKE_PREFIX_PATH=C:/Qt/6.12.1/msvc2022_64` к конфигурации и соберите `kinetik-studio-spike`. При запуске добавьте `bin` этого Qt SDK в PATH. Studio открывает и сохраняет исходные JSON-сцены, позволяет создавать и удалять сущности, менять позицию и родителя, выполнять Undo и Redo. Выделенная сущность показана маркером во viewport. Аргумент `--scene <файл>` открывает сцену сразу при запуске. [Состояние Phase 4](docs/roadmap/phase-4.md)
 
-В Sandbox и Studio клавиша F3 переключает отладочные оси и метровую сетку, когда viewport принимает клавиатурный ввод. Передайте `--debug-draw`, чтобы включить их сразу при запуске. Линии учитывают буфер глубины сцены. Для запуска из архива нужны также `debug-line.vs.spv` и `debug-line.ps.spv`.
+Команда Studio `--exercise` проверяет создание и редактирование через UI, Undo/Redo, сохранение и открытие, фокус viewport и F3. Затем она меняет размер, скрывает, показывает и пересоздаёт нативное окно. Для проверки масштабирования повторите прогон с `QT_SCALE_FACTOR=1.5`. Ошибки Khronos Validation приводят к ненулевому коду выхода. Результаты и версия Qt приведены в [проверках Phase 1](docs/roadmap/phase-1.md).
+
+В Sandbox и Studio клавиша F3 переключает отладочные оси и метровую сетку, когда viewport принимает клавиатурный ввод. В Studio сетка включена при обычном запуске. Для Sandbox её можно включить сразу флагом `--debug-draw`. Линии учитывают буфер глубины сцены.
 
 Для CPU-трассы сконфигурируйте нужную сборку с `-DKINETIK_TRACY=ON` и используйте Tracy 0.15.0 на `127.0.0.1`. Инструменты и команды локального анализа перечислены в [AGENTS.md](AGENTS.md).
 

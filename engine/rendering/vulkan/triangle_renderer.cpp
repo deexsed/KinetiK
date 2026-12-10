@@ -189,17 +189,21 @@ TriangleFramebuffer& TriangleFramebuffer::operator=(TriangleFramebuffer&& other)
 
 TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device,
                                    vk::Format colorFormat, vk::ImageLayout finalLayout,
-                                   const std::filesystem::path& resourceDirectory, const TriangleMaterials& materials)
+                                   const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials)
     : adapter_{adapter}, device_{device}, colorFormat_{colorFormat}, materials_{materials}
 {
     requireMultisampling(adapter, colorFormat, colorUsage, samples_, "color");
     requireMultisampling(adapter, depthFormat, depthUsage, samples_, "depth");
+    renderPass_ = createRenderPass(device, colorFormat, samples_, finalLayout);
+    debugLines_ = std::make_unique<detail::DebugLinePass>(adapter, device, *renderPass_, samples_, resourceDirectory);
+    if (!materials_) {
+        return;
+    }
     const auto vertices = loadVertices(resourceDirectory);
     detail::HostBuffer geometry{adapter, device, vk::BufferUsageFlagBits::eVertexBuffer,
                                 vertices.data(), sizeof(vertices)};
     vertexMemory_ = std::move(geometry.memory);
     vertexBuffer_ = std::move(geometry.buffer);
-    renderPass_ = createRenderPass(device, colorFormat, samples_, finalLayout);
 
     constexpr auto imageType = vk::DescriptorType::eSampledImage;
     constexpr auto samplerType = vk::DescriptorType::eSampler;
@@ -213,8 +217,8 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
                                    vk::DescriptorPoolSize{samplerType, materialCount}};
     materialPool_ = device.createDescriptorPoolUnique({{}, materialCount, materialSizes});
     const auto sets = device.allocateDescriptorSets({*materialPool_, layouts});
-    const std::array albedos{materials_.nearAlbedo_.get(),
-        materials_.farAlbedo_ ? materials_.farAlbedo_.get() : materials_.nearAlbedo_.get()};
+    const std::array albedos{materials_->nearAlbedo_.get(),
+        materials_->farAlbedo_ ? materials_->farAlbedo_.get() : materials_->nearAlbedo_.get()};
     for (std::size_t i = 0; i < materialSets_.size(); ++i) {
         materialSets_[i] = sets[i];
         const vk::DescriptorImageInfo image{{}, albedos[i]->view(), vk::ImageLayout::eShaderReadOnlyOptimal};
@@ -254,7 +258,6 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
     pipeline_ = device.createGraphicsPipelineUnique(
         {}, {{}, stages, &vertexInput, &assembly, nullptr, &viewport, &rasterization,
              &samples, &depth, &blend, &dynamic, *pipelineLayout_, *renderPass_}).value;
-    debugLines_ = std::make_unique<detail::DebugLinePass>(adapter, device, *renderPass_, samples_, resourceDirectory);
 }
 
 TriangleRenderer::~TriangleRenderer() = default;
@@ -296,20 +299,22 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
     commands.beginRenderPass({*renderPass_, target, area, clear}, vk::SubpassContents::eInline);
     commands.setViewport(0, viewport);
     commands.setScissor(0, area);
-    commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline_);
-    commands.bindVertexBuffers(0, *vertexBuffer_, vk::DeviceSize{0});
-    const auto draw = [&](std::size_t material, float cameraX, float cameraZ) {
-        constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
-        const TrianglePushConstants constants{projection, {cameraX, 0.0f, cameraZ, 0.0f},
-                                              materials_.colors_[material], lightDirectionAndAmbient};
-        commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *pipelineLayout_, 0, materialSets_[material], {});
-        commands.pushConstants(*pipelineLayout_, shaderStages, 0,
-                               static_cast<std::uint32_t>(sizeof(constants)), &constants);
-        commands.draw(3, 1, 0, 0);
-    };
-    // Draw the near triangle first so its overlap with the far triangle exercises depth testing.
-    draw(0, -0.22f, -1.65f);
-    draw(1, 0.24f, -2.40f);
+    if (materials_) {
+        commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline_);
+        commands.bindVertexBuffers(0, *vertexBuffer_, vk::DeviceSize{0});
+        const auto draw = [&](std::size_t material, float cameraX, float cameraZ) {
+            constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
+            const TrianglePushConstants constants{projection, {cameraX, 0.0f, cameraZ, 0.0f},
+                                                  materials_->colors_[material], lightDirectionAndAmbient};
+            commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *pipelineLayout_, 0, materialSets_[material], {});
+            commands.pushConstants(*pipelineLayout_, shaderStages, 0,
+                                   static_cast<std::uint32_t>(sizeof(constants)), &constants);
+            commands.draw(3, 1, 0, 0);
+        };
+        // Draw the near triangle first so its overlap with the far triangle exercises depth testing.
+        draw(0, -0.22f, -1.65f);
+        draw(1, 0.24f, -2.40f);
+    }
     debugLines_->draw(commands, projection, static_cast<std::uint32_t>(debugVertices.size()));
     commands.endRenderPass();
 }

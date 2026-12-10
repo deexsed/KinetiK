@@ -2,6 +2,7 @@
 #include <kinetik/rendering/timings.hpp>
 
 #include "viewport.hpp"
+#include "studio_document.hpp"
 
 #include <QCoreApplication>
 #include <QMetaObject>
@@ -16,7 +17,6 @@
 #include <array>
 #include <memory>
 #include <optional>
-#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -80,9 +80,7 @@ public:
           adapter_{sceneGraphHandle<VkPhysicalDevice>(window, QSGRendererInterface::PhysicalDeviceResource)},
           device_{sceneGraphHandle<VkDevice>(window, QSGRendererInterface::DeviceResource)},
           queueFamily_{graphicsQueueFamily(window)},
-          materials_{adapter_, device_, sceneGraphHandle<VkQueue>(window, QSGRendererInterface::CommandQueueResource),
-                     queueFamily_, resourceDirectory},
-          renderer_{adapter_, device_, colorFormat, sampleLayout, resourceDirectory, materials_},
+          renderer_{adapter_, device_, colorFormat, sampleLayout, resourceDirectory},
           imageNode_{window.createImageNode()}
     {
         if (adapter_.getProperties().apiVersion < VK_API_VERSION_1_3) {
@@ -150,7 +148,38 @@ public:
     }
 
     void setRect(const QRectF& bounds) { imageNode_->setRect(bounds); }
-    void setDebugDraw(bool enabled) noexcept { debugDraw_ = enabled; }
+    void setGuides(bool enabled, const std::optional<QVector3D>& selection)
+    {
+        if (debugDraw_ == enabled && selection_ == selection) {
+            return;
+        }
+        debugDraw_ = enabled;
+        selection_ = selection;
+        guides_.clear();
+        const auto add = [&](const auto& start, const auto& end, const auto& color) {
+            if (!guides_.line(start, end, color)) {
+                throw std::logic_error{"Studio guides do not fit the debug draw batch"};
+            }
+        };
+        if (enabled) {
+            const auto grid = kinetik::rendering::triangleSceneDebugVertices();
+            for (std::size_t index = 0; index < grid.size(); index += 2) {
+                add(grid[index].position, grid[index + 1].position, grid[index].colorLinear);
+            }
+        }
+        if (selection) {
+            constexpr float radius = 0.14f;
+            constexpr std::array highlight{0.92f, 0.54f, 0.10f, 1.0f};
+            const std::array origin{selection->x(), selection->y(), selection->z() - 3.0f};
+            for (std::size_t axis = 0; axis < origin.size(); ++axis) {
+                auto low = origin;
+                auto high = origin;
+                low[axis] -= radius;
+                high[axis] += radius;
+                add(low, high, highlight);
+            }
+        }
+    }
 
 private:
     void createQueries(int frameSlots)
@@ -202,9 +231,7 @@ private:
             }
             commandBuffer.resetQueryPool(*queries_, query, 3);
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries_, query);
-            const auto guides = debugDraw_ ? kinetik::rendering::triangleSceneDebugVertices()
-                                           : std::span<const kinetik::rendering::DebugVertex>{};
-            renderer_.record(commandBuffer, *target_->framebuffer.handle, extent_, guides);
+            renderer_.record(commandBuffer, *target_->framebuffer.handle, extent_, guides_.vertices());
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries_, query + 1);
             activeSlot_ = slot;
         } catch (const std::exception& error) {
@@ -234,7 +261,6 @@ private:
     vk::PhysicalDevice adapter_;
     vk::Device device_;
     std::uint32_t queueFamily_;
-    kinetik::rendering::TriangleMaterials materials_;
     TriangleRenderer renderer_;
     std::unique_ptr<OffscreenTarget> target_;
     std::unique_ptr<QSGImageNode> imageNode_;
@@ -247,6 +273,8 @@ private:
     kinetik::rendering::Timings compositionTimings_;
     vk::Extent2D extent_;
     bool debugDraw_{};
+    std::optional<QVector3D> selection_;
+    kinetik::rendering::DebugDraw guides_;
     QMetaObject::Connection connection_;
     QMetaObject::Connection finishConnection_;
 };
@@ -267,6 +295,37 @@ void Viewport::setDebugDraw(bool enabled)
     }
 }
 
+StudioDocument* Viewport::document() const noexcept
+{
+    return document_.data();
+}
+
+void Viewport::setDocument(StudioDocument* document)
+{
+    if (document_.data() == document) {
+        return;
+    }
+    if (document_) {
+        disconnect(document_, nullptr, this, nullptr);
+    }
+    document_ = document;
+    if (document_) {
+        connect(document_, &StudioDocument::selectionChanged, this, &Viewport::refreshSelection);
+        connect(document_, &QObject::destroyed, this, [this] {
+            refreshSelection();
+            emit documentChanged();
+        });
+    }
+    refreshSelection();
+    emit documentChanged();
+}
+
+void Viewport::refreshSelection()
+{
+    selectionOrigin_ = document_ ? document_->selectedWorldPosition() : std::nullopt;
+    update();
+}
+
 QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
 {
     if (width() <= 0 || height() <= 0) {
@@ -283,7 +342,7 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize();
         node->resize(pixels.expandedTo({1, 1}));
         node->setRect(boundingRect());
-        node->setDebugDraw(debugDraw_);
+        node->setGuides(debugDraw_, selectionOrigin_);
         return created ? created.release() : previous;
     } catch (const std::exception& error) {
         reportFailure(error);

@@ -1,11 +1,36 @@
 find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS Quick QuickControls2 Test)
 
-qt_add_executable(kinetik-studio-spike main.cpp viewport.cpp viewport.hpp)
-target_link_libraries(kinetik-studio-spike PRIVATE kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+add_library(kinetik-studio-document STATIC scene_document.cpp)
+target_include_directories(kinetik-studio-document PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(kinetik-studio-document PUBLIC kinetik-scene-format)
+
+qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp viewport.cpp viewport.hpp)
+target_link_libraries(kinetik-studio-spike PRIVATE kinetik-studio-document kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 set_target_properties(kinetik-studio-spike PROPERTIES AUTOMOC ON)
+
+set(studio_logo "${PROJECT_SOURCE_DIR}/assets/branding/studio-dark.svg")
+set(studio_icon "${PROJECT_SOURCE_DIR}/assets/branding/studio-app.png")
+set(entity_icon "${PROJECT_SOURCE_DIR}/assets/studio/icons/entity.svg")
+set(grid_icon "${PROJECT_SOURCE_DIR}/assets/studio/icons/grid.svg")
+set_source_files_properties("${studio_logo}" PROPERTIES QT_RESOURCE_ALIAS "studio/branding/studio-dark.svg")
+set_source_files_properties("${studio_icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/branding/studio-app.png")
+set_source_files_properties("${entity_icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/icons/entity.svg")
+set_source_files_properties("${grid_icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/icons/grid.svg")
 qt_add_resources(kinetik-studio-spike "studio-spike"
     PREFIX "/"
-    FILES Main.qml)
+    FILES Main.qml "${studio_logo}" "${studio_icon}" "${entity_icon}" "${grid_icon}")
+
+if(BUILD_TESTING)
+    add_executable(kinetik-scene-document-check "${PROJECT_SOURCE_DIR}/tests/studio/scene_document.cpp")
+    target_link_libraries(kinetik-scene-document-check PRIVATE kinetik-studio-document)
+    add_test(NAME studio.scene-document COMMAND kinetik-scene-document-check)
+
+    qt_add_executable(kinetik-studio-document-check
+        "${PROJECT_SOURCE_DIR}/tests/studio/studio_document.cpp" studio_document.cpp studio_document.hpp)
+    set_target_properties(kinetik-studio-document-check PROPERTIES AUTOMOC ON)
+    target_link_libraries(kinetik-studio-document-check PRIVATE kinetik-studio-document Qt6::Gui Qt6::Test)
+    add_test(NAME studio.document-model COMMAND kinetik-studio-document-check)
+endif()
 if(KINETIK_TRACY)
     target_link_libraries(kinetik-studio-spike PRIVATE Tracy::TracyClient)
 endif()

@@ -1,50 +1,503 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic as Controls
+import QtQuick.Dialogs as Dialogs
+import QtQuick.Layouts
 import KinetiK
 
-ApplicationWindow {
+Controls.ApplicationWindow {
     id: studio
-    property alias dimmed: dimControl.checked
+
+    required property StudioDocument document
     property alias debugDraw: viewport.debugDraw
+    property string pendingAction: ""
+    property bool allowClose: false
+    readonly property color panelColor: "#162940"
+    readonly property color edgeColor: "#294258"
+    readonly property color mutedText: "#A8BED1"
+    readonly property string sceneTitle: document.fileName.length ? document.fileName : qsTr("Untitled")
+    readonly property bool editingPosition: positionX.activeFocus || positionY.activeFocus || positionZ.activeFocus
+    readonly property bool documentModalOpen: discardDialog.visible || openDialog.visible || saveDialog.visible
+
     width: 960
     height: 540
+    minimumWidth: 720
+    minimumHeight: 420
     visible: false
-    title: "KinetiK Studio · Vulkan viewport"
+    title: qsTr("%1 · KinetiK Studio").arg(sceneTitle)
+    color: "#101C2B"
+    font.family: "Segoe UI"
+    font.pixelSize: 13
+    palette.window: "#101C2B"
+    palette.windowText: "#EBF1F8"
+    palette.text: "#EBF1F8"
+    palette.buttonText: "#EBF1F8"
+    palette.brightText: "#EBF1F8"
+    palette.base: "#0F1F30"
+    palette.alternateBase: "#172C41"
+    palette.button: "#1E3650"
+    palette.dark: "#20463F"
+    palette.mid: "#487083"
+    palette.highlight: "#55E3D5"
+    palette.highlightedText: "#101C2B"
+    palette.placeholderText: mutedText
 
-    VulkanViewport {
-        id: viewport
-        objectName: "vulkanViewport"
-        anchors.fill: parent
-        focus: true
-        Keys.onEscapePressed: studio.close()
-        Keys.onPressed: event => {
-            if (event.key === Qt.Key_D && !event.isAutoRepeat) {
-                studio.dimmed = !studio.dimmed
-                event.accepted = true
-            } else if (event.key === Qt.Key_F3 && !event.isAutoRepeat) {
-                viewport.debugDraw = !viewport.debugDraw
-                event.accepted = true
+    function performAction(action: string) {
+        if (action === "new")
+            document.newScene()
+        else if (action === "open")
+            openDialog.open()
+        else if (action === "close") {
+            allowClose = true
+            close()
+        }
+    }
+
+    function requestAction(action: string) {
+        if (document.dirty) {
+            pendingAction = action
+            discardDialog.open()
+        } else {
+            performAction(action)
+        }
+    }
+
+    function save(file: url, action: string) {
+        if (document.saveScene(file))
+            performAction(action)
+    }
+
+    function requestSave(action: string, chooseFile: bool) {
+        if (chooseFile || document.url.toString().length === 0) {
+            saveDialog.followingAction = action
+            saveDialog.open()
+        } else {
+            save(document.url, action)
+        }
+    }
+
+    function syncPosition() {
+        const position = document.selectedPosition
+        positionX.setValue(position.x)
+        positionY.setValue(position.y)
+        positionZ.setValue(position.z)
+    }
+
+    function applyPosition() {
+        if (!applyPositionControl.enabled)
+            return
+        const position = document.selectedPosition
+        if (document.setSelectedPosition(positionX.editedValue(position.x), positionY.editedValue(position.y),
+                                         positionZ.editedValue(position.z)))
+            syncPosition()
+    }
+
+    onClosing: function(event) {
+        if (document.dirty && !allowClose) {
+            event.accepted = false
+            requestAction("close")
+        }
+    }
+    Component.onCompleted: syncPosition()
+
+    Connections {
+        target: studio.document
+        function onSelectionChanged() {
+            studio.syncPosition()
+            parentChoice.currentIndex = -1
+        }
+    }
+
+    component EditorButton: Controls.Button {
+        id: button
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        padding: 5
+        horizontalPadding: 9
+        icon.width: 15
+        icon.height: 15
+        icon.color: button.enabled ? studio.palette.buttonText : studio.mutedText
+        background: Rectangle {
+            implicitWidth: 0
+            implicitHeight: 29
+            radius: 4
+            color: !button.enabled ? "transparent" : button.down ? "#36516A" : button.checked ? "#254B47"
+                   : button.hovered ? "#28445E" : studio.palette.button
+            border.color: button.visualFocus || button.checked ? studio.palette.highlight : studio.edgeColor
+            border.width: button.enabled ? (button.visualFocus ? 2 : 1) : 0
+        }
+    }
+
+    component PanelTitle: Controls.Label {
+        font.weight: Font.DemiBold
+        font.pixelSize: 14
+    }
+
+    component CoordinateField: Controls.TextField {
+        id: field
+        property bool edited: false
+
+        function setValue(value: real) {
+            text = studio.document.hasSelectedTransform ? Number(value.toPrecision(7)).toString() : ""
+            edited = false
+        }
+        function editedValue(original: real): real {
+            return edited ? Number(text) : original
+        }
+
+        selectByMouse: true
+        inputMethodHints: Qt.ImhFormattedNumbersOnly
+        validator: DoubleValidator { locale: "C" }
+        leftPadding: 8
+        rightPadding: 8
+        onTextEdited: edited = true
+        onAccepted: studio.applyPosition()
+        background: Rectangle {
+            implicitHeight: 29
+            radius: 4
+            color: studio.palette.base
+            border.color: field.activeFocus ? studio.palette.highlight : studio.edgeColor
+        }
+    }
+
+    component HierarchyRow: Controls.ItemDelegate {
+        id: row
+        required property int index
+        required property string entityId
+        required property string displayName
+        required property int depth
+
+        objectName: "sceneEntityRow"
+        width: hierarchy.width
+        implicitHeight: 28
+        leftPadding: 7 + Math.min(6, depth) * 11
+        rightPadding: 7
+        hoverEnabled: true
+        text: displayName
+        highlighted: studio.document.selectedId === entityId
+        onClicked: {
+            hierarchy.currentIndex = index
+            studio.document.selectedId = entityId
+        }
+        contentItem: Controls.Label {
+            text: row.text
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 4
+            color: row.highlighted ? "#25504D" : row.hovered ? "#233F58" : "transparent"
+            border.width: row.visualFocus || (hierarchy.activeFocus && hierarchy.currentIndex === row.index) ? 1 : 0
+            border.color: studio.palette.highlight
+        }
+    }
+
+    header: Controls.ToolBar {
+        padding: 8
+        leftPadding: 12
+        rightPadding: 12
+        background: Rectangle {
+            color: studio.panelColor
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: studio.edgeColor }
+        }
+        RowLayout {
+            anchors.fill: parent
+            spacing: 6
+            Image {
+                source: "qrc:/studio/branding/studio-dark.svg"
+                fillMode: Image.PreserveAspectFit
+                sourceSize.width: 108
+                sourceSize.height: 35
+                Layout.preferredWidth: 108
+                Layout.preferredHeight: 35
+                Layout.rightMargin: 6
+            }
+            EditorButton { objectName: "newSceneControl"; text: qsTr("New"); onClicked: studio.requestAction("new") }
+            EditorButton { objectName: "openSceneControl"; text: qsTr("Open…"); onClicked: studio.requestAction("open") }
+            EditorButton { objectName: "saveSceneControl"; text: qsTr("Save"); onClicked: studio.requestSave("", false) }
+            Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 20; color: studio.edgeColor }
+            EditorButton {
+                objectName: "undoControl"; text: qsTr("Undo")
+                enabled: studio.document.canUndo
+                onClicked: studio.document.undo()
+            }
+            EditorButton {
+                objectName: "redoControl"; text: qsTr("Redo")
+                enabled: studio.document.canRedo
+                onClicked: studio.document.redo()
+            }
+            Item { Layout.fillWidth: true }
+            EditorButton {
+                objectName: "guideControl"
+                text: qsTr("Guides")
+                icon.source: "qrc:/studio/icons/grid.svg"
+                checkable: true
+                checked: viewport.debugDraw
+                onClicked: viewport.debugDraw = checked
+                Controls.ToolTip.visible: hovered
+                Controls.ToolTip.text: qsTr("Toggle viewport guides (F3)")
             }
         }
-        TapHandler {
-            onTapped: viewport.forceActiveFocus()
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 1
+        Rectangle {
+            Layout.preferredWidth: Math.min(220, studio.width * 0.225)
+            Layout.fillHeight: true
+            color: studio.panelColor
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+                PanelTitle { text: qsTr("Hierarchy") }
+                RowLayout {
+                    spacing: 5
+                    EditorButton {
+                        objectName: "createEntityControl"
+                        text: qsTr("Add")
+                        icon.source: "qrc:/studio/icons/entity.svg"
+                        onClicked: studio.document.createEntity(false)
+                    }
+                    EditorButton {
+                        objectName: "createChildControl"
+                        text: qsTr("Child")
+                        enabled: studio.document.hasSelectedTransform
+                        onClicked: studio.document.createEntity(true)
+                    }
+                }
+                ListView {
+                    id: hierarchy
+                    objectName: "sceneHierarchy"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: studio.document
+                    activeFocusOnTab: true
+                    keyNavigationEnabled: true
+                    Keys.onReturnPressed: {
+                        const row = currentItem as HierarchyRow
+                        if (row)
+                            studio.document.selectedId = row.entityId
+                    }
+                    Keys.onDeletePressed: if (studio.document.hasSelection) studio.document.deleteSelected()
+                    Controls.ScrollBar.vertical: Controls.ScrollBar {}
+                    delegate: HierarchyRow {}
+                    Controls.Label {
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        visible: hierarchy.count === 0
+                        text: qsTr("No entities")
+                        color: studio.mutedText
+                    }
+                }
+                EditorButton {
+                    objectName: "deleteEntityControl"
+                    text: qsTr("Delete")
+                    enabled: studio.document.hasSelection
+                    onClicked: studio.document.deleteSelected()
+                }
+            }
+        }
+
+        VulkanViewport {
+            id: viewport
+            objectName: "vulkanViewport"
+            document: studio.document
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            focus: true
+            Keys.onEscapePressed: studio.document.selectedId = ""
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_F3 && !event.isAutoRepeat) {
+                    viewport.debugDraw = !viewport.debugDraw
+                    event.accepted = true
+                }
+            }
+            TapHandler { onTapped: viewport.forceActiveFocus() }
+        }
+
+        Rectangle {
+            Layout.preferredWidth: Math.min(222, studio.width * 0.265)
+            Layout.fillHeight: true
+            color: studio.panelColor
+            Controls.ScrollView {
+                id: inspector
+                anchors.fill: parent
+                anchors.margins: 10
+                contentWidth: availableWidth
+                clip: true
+                ColumnLayout {
+                    width: inspector.availableWidth
+                    spacing: 7
+                    PanelTitle { text: qsTr("Inspector") }
+                    Controls.Label {
+                        visible: !studio.document.hasSelection
+                        text: qsTr("Select an entity")
+                        color: studio.mutedText
+                    }
+                    Controls.Label {
+                        visible: studio.document.hasSelection
+                        Layout.fillWidth: true
+                        elide: Text.ElideMiddle
+                        text: studio.document.selectedId
+                        color: studio.mutedText
+                        font.pixelSize: 11
+                        Controls.ToolTip.visible: uuidHover.hovered
+                        Controls.ToolTip.text: text
+                        HoverHandler { id: uuidHover }
+                    }
+                    Controls.Label {
+                        visible: studio.document.hasSelection && !studio.document.hasSelectedTransform
+                        text: qsTr("No transform")
+                        color: studio.mutedText
+                    }
+                    Controls.Label { visible: studio.document.hasSelectedTransform; text: qsTr("Local position (m)") }
+                    GridLayout {
+                        visible: studio.document.hasSelectedTransform
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: 8
+                        rowSpacing: 4
+                        Controls.Label { text: "X"; color: "#F79391" }
+                        CoordinateField { id: positionX; objectName: "positionX"; Layout.fillWidth: true; Accessible.name: qsTr("Local X in metres") }
+                        Controls.Label { text: "Y"; color: "#86D9AB" }
+                        CoordinateField { id: positionY; objectName: "positionY"; Layout.fillWidth: true; Accessible.name: qsTr("Local Y in metres") }
+                        Controls.Label { text: "Z"; color: "#91BDF2" }
+                        CoordinateField { id: positionZ; objectName: "positionZ"; Layout.fillWidth: true; Accessible.name: qsTr("Local Z in metres") }
+                    }
+                    EditorButton {
+                        id: applyPositionControl
+                        objectName: "applyPositionControl"
+                        visible: studio.document.hasSelectedTransform
+                        enabled: visible && positionX.acceptableInput && positionY.acceptableInput && positionZ.acceptableInput
+                                 && (positionX.edited || positionY.edited || positionZ.edited)
+                        text: qsTr("Apply position")
+                        onClicked: studio.applyPosition()
+                    }
+                    Rectangle { visible: studio.document.hasSelectedTransform; Layout.fillWidth: true; Layout.preferredHeight: 1; color: studio.edgeColor }
+                    Controls.Label {
+                        visible: studio.document.hasSelectedTransform
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        text: studio.document.selectedParentId.length ? qsTr("Parent · %1").arg(studio.document.selectedParentId)
+                                                                     : qsTr("Parent · Scene root")
+                    }
+                    Controls.ComboBox {
+                        id: parentChoice
+                        objectName: "parentEntityControl"
+                        visible: studio.document.hasSelectedTransform
+                        enabled: count > 1
+                        Layout.fillWidth: true
+                        model: studio.document
+                        textRole: "displayName"
+                        valueRole: "entityId"
+                        currentIndex: -1
+                        displayText: currentIndex < 0 ? qsTr("Choose parent…") : currentText
+                        Accessible.name: qsTr("New parent entity")
+                    }
+                    RowLayout {
+                        visible: studio.document.hasSelectedTransform
+                        spacing: 5
+                        EditorButton {
+                            objectName: "applyParentControl"
+                            text: qsTr("Reparent")
+                            enabled: parentChoice.currentIndex >= 0 && parentChoice.currentValue !== studio.document.selectedId
+                                     && parentChoice.currentValue !== studio.document.selectedParentId
+                            onClicked: {
+                                if (studio.document.reparentSelected(parentChoice.currentValue))
+                                    parentChoice.currentIndex = -1
+                            }
+                        }
+                        EditorButton {
+                            objectName: "clearParentControl"
+                            text: qsTr("Make root")
+                            enabled: studio.document.selectedParentId.length > 0
+                            onClicked: studio.document.reparentSelected("")
+                        }
+                    }
+                }
+            }
         }
     }
 
-    Rectangle {
-        anchors.fill: viewport
-        color: "#60000000"
-        visible: dimControl.checked
+    footer: Controls.ToolBar {
+        padding: 6
+        leftPadding: 12
+        rightPadding: 12
+        background: Rectangle { color: studio.panelColor }
+        RowLayout {
+            anchors.fill: parent
+            Controls.Label {
+                text: studio.sceneTitle + (studio.document.dirty ? qsTr(" · Unsaved") : "")
+                color: studio.document.dirty ? studio.palette.highlight : studio.mutedText
+                Layout.maximumWidth: studio.width * 0.3
+                elide: Text.ElideRight
+            }
+            Controls.Label {
+                Layout.fillWidth: true
+                text: studio.document.errorMessage
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideRight
+                color: "#FFB2AD"
+                Controls.ToolTip.visible: errorHover.hovered && text.length > 0
+                Controls.ToolTip.text: text
+                HoverHandler { id: errorHover }
+            }
+        }
     }
 
-    Button {
-        id: dimControl
-        objectName: "dimControl"
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.margins: 16
-        text: checked ? qsTr("Restore brightness") : qsTr("Dim viewport")
-        checkable: true
-        focusPolicy: Qt.StrongFocus
+    Shortcut { sequences: [StandardKey.New]; enabled: !studio.documentModalOpen; onActivated: studio.requestAction("new") }
+    Shortcut { sequences: [StandardKey.Open]; enabled: !studio.documentModalOpen; onActivated: studio.requestAction("open") }
+    Shortcut { sequences: [StandardKey.Save]; enabled: !studio.documentModalOpen; onActivated: studio.requestSave("", false) }
+    Shortcut { sequences: [StandardKey.SaveAs]; enabled: !studio.documentModalOpen; onActivated: studio.requestSave("", true) }
+    Shortcut {
+        sequences: [StandardKey.Undo]
+        enabled: studio.document.canUndo && !studio.editingPosition && !studio.documentModalOpen
+        onActivated: studio.document.undo()
+    }
+    Shortcut {
+        sequences: [StandardKey.Redo]
+        enabled: studio.document.canRedo && !studio.editingPosition && !studio.documentModalOpen
+        onActivated: studio.document.redo()
+    }
+
+    Dialogs.FileDialog {
+        id: openDialog
+        objectName: "openSceneDialog"
+        title: qsTr("Open scene")
+        fileMode: Dialogs.FileDialog.OpenFile
+        nameFilters: [qsTr("Scene files (*.json)")]
+        onAccepted: studio.document.openScene(selectedFile)
+    }
+    Dialogs.FileDialog {
+        id: saveDialog
+        objectName: "saveSceneDialog"
+        property string followingAction: ""
+        title: qsTr("Save scene")
+        fileMode: Dialogs.FileDialog.SaveFile
+        defaultSuffix: "json"
+        nameFilters: [qsTr("Scene files (*.json)")]
+        onAccepted: studio.save(selectedFile, followingAction)
+    }
+    Controls.Dialog {
+        id: discardDialog
+        objectName: "discardSceneDialog"
+        anchors.centerIn: parent
+        implicitWidth: Math.min(420, studio.width - 32)
+        title: qsTr("Unsaved changes")
+        modal: true
+        standardButtons: Controls.Dialog.Save | Controls.Dialog.Discard | Controls.Dialog.Cancel
+        contentItem: Controls.Label {
+            text: qsTr("Save the scene before continuing?")
+            wrapMode: Text.Wrap
+            padding: 8
+        }
+        onAccepted: studio.requestSave(studio.pendingAction, false)
+        onDiscarded: {
+            close()
+            studio.performAction(studio.pendingAction)
+        }
     }
 }
