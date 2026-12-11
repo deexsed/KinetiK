@@ -6,27 +6,33 @@ FetchContent_Declare(cgltf
     SYSTEM)
 FetchContent_MakeAvailable(cgltf)
 
-add_executable(kinetik-forge-mesh import_triangle.cpp)
-target_include_directories(kinetik-forge-mesh SYSTEM PRIVATE "${cgltf_SOURCE_DIR}")
-target_link_libraries(kinetik-forge-mesh PRIVATE kinetik-core kinetik-mesh-format nlohmann_json::nlohmann_json)
+add_library(kinetik-forge-gltf STATIC gltf_mesh.cpp)
+target_include_directories(kinetik-forge-gltf PUBLIC include)
+target_include_directories(kinetik-forge-gltf SYSTEM PRIVATE "${cgltf_SOURCE_DIR}")
+target_link_libraries(kinetik-forge-gltf PUBLIC kinetik-mesh-format PRIVATE kinetik-core nlohmann_json::nlohmann_json)
+
+add_executable(kinetik-forge-mesh main.cpp)
+target_link_libraries(kinetik-forge-mesh PRIVATE kinetik-forge-gltf)
 
 if(BUILD_TESTING)
+    string(SHA256 mesh_test_directory "${CMAKE_CURRENT_BINARY_DIR}")
     add_test(NAME assets.forge-mesh-unicode COMMAND "${CMAKE_COMMAND}"
         "-DFORGE=$<TARGET_FILE:kinetik-forge-mesh>"
         "-DSOURCE=${PROJECT_SOURCE_DIR}/tests/assets/triangle.gltf"
-        "-DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/unicode"
+        "-DTEST_DIRECTORY=${PROJECT_SOURCE_DIR}/temp/forge-mesh/${mesh_test_directory}"
         -P "${PROJECT_SOURCE_DIR}/tests/assets/forge_mesh_unicode.cmake")
 endif()
 
-set(KINETIK_CLIENT_SPIKE_RESOURCES "${PROJECT_BINARY_DIR}/phase1-client" CACHE INTERNAL
-    "Directory holding the Windows client resource spike output")
-set(mesh_output "${KINETIK_CLIENT_SPIKE_RESOURCES}/triangle.kmesh")
-set(mesh_source "${PROJECT_SOURCE_DIR}/tests/assets/triangle.gltf")
-add_custom_command(
-    OUTPUT "${mesh_output}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${KINETIK_CLIENT_SPIKE_RESOURCES}"
-    COMMAND kinetik-forge-mesh "${mesh_source}" "${mesh_output}.tmp"
-    COMMAND "${CMAKE_COMMAND}" -E rename "${mesh_output}.tmp" "${mesh_output}"
-    DEPENDS kinetik-forge-mesh "${mesh_source}"
-    VERBATIM)
-add_custom_target(kinetik-triangle-mesh DEPENDS "${mesh_output}")
+if(KINETIK_VULKAN_SPIKE)
+    set(KINETIK_CLIENT_SPIKE_RESOURCES "${PROJECT_BINARY_DIR}/phase1-client" CACHE INTERNAL
+        "Directory holding the Windows client resource spike output")
+    set(mesh_output "${KINETIK_CLIENT_SPIKE_RESOURCES}/triangle.kmesh")
+    set(mesh_source_root "${PROJECT_SOURCE_DIR}/tests/assets")
+    add_custom_command(
+        OUTPUT "${mesh_output}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${KINETIK_CLIENT_SPIKE_RESOURCES}"
+        COMMAND kinetik-forge-mesh "${mesh_source_root}" triangle.gltf "${mesh_output}"
+        DEPENDS kinetik-forge-mesh "${mesh_source_root}/triangle.gltf"
+        VERBATIM)
+    add_custom_target(kinetik-triangle-mesh DEPENDS "${mesh_output}")
+endif()

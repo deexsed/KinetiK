@@ -28,6 +28,19 @@ $id = & $assetc register 'C:\Maps\Исходные ресурсы' 'Модели
 
 Добавляйте созданный файл `.asset.meta` в Git вместе с ресурсом. При переименовании или переносе перемещайте оба файла для сохранения UUID. [Формат метаданных](docs/adr/0018-forge-asset-registry.md) · [Состояние Phase 5](docs/roadmap/phase-5.md)
 
+### Импорт геометрии glTF
+
+Forge компилирует статическую геометрию из JSON glTF 2.0 в KMSH v5. Укажите корень исходников, относительный путь к модели и выходной файл.
+
+```powershell
+cmake --preset windows-debug -B builds/forge
+rtk err cmake --build builds/forge --target kinetik-forge-mesh
+New-Item -ItemType Directory -Force temp/gltf-import
+./builds/forge/tools/forge/mesh/kinetik-forge-mesh.exe temp/gltf-models Box/Box.gltf temp/gltf-import/Box.kmesh
+```
+
+Команда записывает геометрию, индексы и номера материалов примитивов. [Контракт импорта](docs/adr/0020-static-gltf-geometry.md)
+
 ### Vulkan Sandbox и Studio
 
 Проверка использует Vulkan SDK 1.4.363.1 и инструменты DXC и SPIRV-Tools из его каталога `Bin`. Перед запуском установите `VULKAN_SDK` в путь к SDK, если установщик ещё не обновил окружение текущего терминала. CMake загружает закреплённые исходники KTX-Software для сборки Forge и графического рантайма. Архив занимает около 203 МиБ. Для конфигурации нужен Bash из Git for Windows.
