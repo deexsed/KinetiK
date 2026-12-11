@@ -1,3 +1,5 @@
+#include "../pending_file.hpp"
+
 #include <kinetik/core/file.hpp>
 #include <kinetik/core/uuid.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
@@ -11,7 +13,6 @@
 #include <fstream>
 #include <initializer_list>
 #include <iostream>
-#include <random>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -143,51 +144,6 @@ std::string serialize(const SourceMap& source)
     return Json{{"schemaVersion", 1}, {"mapId", uuidString(source.id)}, {"boxes", std::move(boxes)}}.dump(2) + '\n';
 }
 
-// Publish only after the stream is closed and all validation has succeeded.
-class PendingFile final {
-public:
-    explicit PendingFile(const std::filesystem::path& path) : destination_{path}
-    {
-        std::random_device random;
-        for (unsigned attempt = 0; attempt < 8; ++attempt) {
-            directory_ = path.parent_path() / (".forge-" + std::to_string(random()) + "-" + std::to_string(random()));
-            staging_ = directory_ / "output";
-            if (std::filesystem::create_directory(directory_)) {
-                return;
-            }
-        }
-        throw std::runtime_error{"Cannot allocate a temporary output directory"};
-    }
-
-    ~PendingFile()
-    {
-        std::error_code error;
-        std::filesystem::remove(staging_, error);
-        std::filesystem::remove(directory_, error);
-    }
-    PendingFile(const PendingFile&) = delete;
-    PendingFile& operator=(const PendingFile&) = delete;
-
-    [[nodiscard]] const std::filesystem::path& file() const { return staging_; }
-
-    void write(std::string_view bytes) const
-    {
-        std::ofstream output{file(), std::ios::binary | std::ios::trunc};
-        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        output.close();
-        if (!output) {
-            throw std::runtime_error{"Cannot write complete Forge output"};
-        }
-    }
-
-    void publish() const { std::filesystem::rename(file(), destination_); }
-
-private:
-    std::filesystem::path destination_;
-    std::filesystem::path directory_;
-    std::filesystem::path staging_;
-};
-
 } // namespace
 
 int wmain(int argc, wchar_t* argv[])
@@ -207,7 +163,7 @@ int wmain(int argc, wchar_t* argv[])
             throw std::runtime_error{"Source map and compiled output must be different files"};
         }
         const auto source = readMap(sourcePath);
-        const PendingFile output{outputPath};
+        const kinetik::forge::PendingFile output{outputPath};
         if (operation == L"roundtrip") {
             output.write(serialize(source));
             if (readMap(output.file()) != source) {

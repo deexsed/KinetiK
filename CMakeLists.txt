@@ -50,6 +50,7 @@ add_subdirectory(engine/rendering)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     add_subdirectory(tools/forge/collision)
+    add_subdirectory(tools/forge/registry)
 endif()
 
 if(BUILD_TESTING)

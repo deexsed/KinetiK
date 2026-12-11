@@ -14,6 +14,20 @@ ctest --preset windows-debug
 
 Для RelWithDebInfo используйте `windows-dev` во всех трёх командах. Точка входа находится в `build/windows-debug/apps/sandbox/kinetik-sandbox.exe`, тест выполняет её напрямую.
 
+### Реестр ресурсов Forge
+
+Windows CLI `assetc` регистрирует исходный файл, проверяет каталог ресурсов и находит путь по UUID. Выполните команды из корня репозитория, подставив каталог исходного контента и существующий относительный путь.
+
+```powershell
+cmake --build --preset windows-debug --target assetc
+$assetc = './build/windows-debug/tools/forge/registry/assetc.exe'
+$id = & $assetc register 'C:\Maps\Исходные ресурсы' 'Модели\Мост.glb'
+& $assetc validate 'C:\Maps\Исходные ресурсы'
+& $assetc inspect 'C:\Maps\Исходные ресурсы' $id
+```
+
+Добавляйте созданный файл `.asset.meta` в Git вместе с ресурсом. При переименовании или переносе перемещайте оба файла для сохранения UUID. [Формат метаданных](docs/adr/0018-forge-asset-registry.md) · [Состояние Phase 5](docs/roadmap/phase-5.md)
+
 ### Vulkan Sandbox и Studio
 
 Проверка использует Vulkan SDK 1.4.363.1 и инструменты DXC и SPIRV-Tools из его каталога `Bin`. Перед запуском установите `VULKAN_SDK` в путь к SDK, если установщик ещё не обновил окружение текущего терминала. CMake загружает закреплённые исходники KTX-Software для сборки Forge и графического рантайма. Архив занимает около 203 МиБ. Для конфигурации нужен Bash из Git for Windows.
