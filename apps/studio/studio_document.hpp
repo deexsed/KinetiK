@@ -72,6 +72,8 @@ public:
     Q_INVOKABLE bool createEntity(bool asChild);
     Q_INVOKABLE bool deleteSelected();
     Q_INVOKABLE bool setSelectedPosition(double x, double y, double z);
+    Q_INVOKABLE bool setSelectedRotationDegrees(double x, double y, double z);
+    Q_INVOKABLE bool setSelectedScale(double x, double y, double z);
     Q_INVOKABLE bool reparentSelected(const QString& parentId);
     Q_INVOKABLE bool undo();
     Q_INVOKABLE bool redo();

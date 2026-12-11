@@ -48,12 +48,37 @@ QString localFile(const QUrl& url)
     return file;
 }
 
-float coordinate(double value)
+float representableValue(double value, const char* diagnostic)
 {
     if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max()) {
-        throw std::runtime_error{"Position must contain finite coordinates representable in metres"};
+        throw std::runtime_error{diagnostic};
     }
     return static_cast<float>(value);
+}
+
+float coordinate(double value)
+{
+    return representableValue(value, "Position must contain finite coordinates representable in metres");
+}
+
+constexpr auto scaleDiagnostic = "Local scale is outside the representable range";
+
+float scaleComponent(double value)
+{
+    const auto converted = representableValue(value, scaleDiagnostic);
+    if (value != 0.0 && converted == 0.0f) {
+        throw std::runtime_error{scaleDiagnostic};
+    }
+    return converted;
+}
+
+float wrappedDegrees(double value)
+{
+    if (!std::isfinite(value)) {
+        throw std::runtime_error{"Local rotation requires finite angles in degrees"};
+    }
+    const auto wrapped = std::remainder(value, 360.0);
+    return static_cast<float>(wrapped == -180.0 ? 180.0 : wrapped);
 }
 
 using Vector = std::array<double, 3>;
@@ -215,7 +240,7 @@ std::optional<StudioDocument::LocalTransform> StudioDocument::selectedTransform(
 
 StudioDocument::LocalTransform StudioDocument::transformForEdit(const QString& expectedId) const
 {
-    if (!selected_ || expectedId != selectedId()) {
+    if (expectedId != selectedId()) {
         throw std::runtime_error{"Selection changed during the transform edit"};
     }
     const auto local = selectedTransform();
@@ -398,12 +423,9 @@ bool StudioDocument::scaleSelectedLocal(const QString& expectedId, std::size_t a
         // Multiplication preserves a mirrored axis. An already collapsed axis
         // uses the relative change so the scale handle can recover it.
         const auto next = previous == 0.0f ? factor - 1.0 : previous * factor;
-        if (!std::isfinite(next) || std::abs(next) > std::numeric_limits<float>::max()) {
-            throw std::runtime_error{"Local scale is outside the representable range"};
-        }
-        const auto converted = static_cast<float>(next);
+        const auto converted = scaleComponent(next);
         if (converted == 0.0f && previous != 0.0f) {
-            throw std::runtime_error{"Local scale is outside the representable range"};
+            throw std::runtime_error{scaleDiagnostic};
         }
         local.scale[axis] = converted;
         applySelectedTransform(local);
@@ -486,6 +508,34 @@ bool StudioDocument::setSelectedPosition(double x, double y, double z)
         }
         local->position = {coordinate(x), coordinate(y), coordinate(z)};
         applySelectedTransform(*local);
+    });
+}
+
+bool StudioDocument::setSelectedRotationDegrees(double x, double y, double z)
+{
+    return attempt([&] {
+        auto local = transformForEdit(selectedId());
+        const QVector3D angles{wrappedDegrees(x), wrappedDegrees(y), wrappedDegrees(z)};
+        const auto& [oldX, oldY, oldZ, oldW] = local.rotation;
+        const QQuaternion previous{oldW, oldX, oldY, oldZ};
+        const auto current = previous.toEulerAngles();
+        // Converting the inspector's current Euler angles back to a quaternion can round differently.
+        if (angles == QVector3D{wrappedDegrees(current.x()), wrappedDegrees(current.y()), wrappedDegrees(current.z())}) {
+            return;
+        }
+        const auto rotation = QQuaternion::fromEulerAngles(angles).normalized();
+        const auto sign = QQuaternion::dotProduct(previous, rotation) < 0.0f ? -1.0f : 1.0f;
+        local.rotation = {sign * rotation.x(), sign * rotation.y(), sign * rotation.z(), sign * rotation.scalar()};
+        applySelectedTransform(local);
+    });
+}
+
+bool StudioDocument::setSelectedScale(double x, double y, double z)
+{
+    return attempt([&] {
+        auto local = transformForEdit(selectedId());
+        local.scale = {scaleComponent(x), scaleComponent(y), scaleComponent(z)};
+        applySelectedTransform(local);
     });
 }
 

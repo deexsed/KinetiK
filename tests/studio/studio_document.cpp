@@ -172,6 +172,52 @@ void checkGizmoTransforms(StudioDocument& document, const QTemporaryDir& folder)
             "Singular parent accepted a local gizmo edit");
 }
 
+void checkInspectorTransforms(StudioDocument& document, const QTemporaryDir& folder)
+{
+    const auto file = QUrl::fromLocalFile(folder.filePath(QStringLiteral("Проверка инспектора.json")));
+    const auto id = document.selectedId();
+    const auto parent = document.selectedParentId();
+    require(!id.isEmpty() && document.saveScene(file) && document.openScene(file), "Could not prepare inspector scene");
+    document.setSelectedId(id);
+    const auto position = document.selectedPosition();
+    const auto originalRotation = document.selectedRotation();
+    const auto originalScale = document.selectedScale();
+    const auto currentDegrees = document.selectedRotationDegrees();
+    require(document.setSelectedRotationDegrees(currentDegrees.x(), currentDegrees.y(), currentDegrees.z()) &&
+            document.setSelectedScale(originalScale.x(), originalScale.y(), originalScale.z()) &&
+            document.selectedRotation() == originalRotation && !document.dirty() && !document.canUndo(),
+            "Applying unchanged inspector values created a command");
+
+    constexpr auto invalid = std::numeric_limits<double>::infinity();
+    require(!document.setSelectedRotationDegrees(25, invalid, 60) &&
+            !document.setSelectedScale(-3, std::numeric_limits<double>::max(), 0) &&
+            !document.setSelectedScale(-3, std::numeric_limits<double>::denorm_min(), 0) &&
+            document.selectedRotation() == originalRotation && document.selectedScale() == originalScale &&
+            !document.canUndo(), "Invalid inspector values changed the transform");
+
+    constexpr QVector3D degrees{25, -30, 60};
+    require(document.setSelectedRotationDegrees(degrees.x(), degrees.y(), degrees.z()) && document.dirty() &&
+            (document.selectedRotationDegrees() - degrees).length() < 1e-3f && document.selectedScale() == originalScale &&
+            document.selectedPosition() == position && document.selectedParentId() == parent,
+            "Inspector rotation did not preserve the remaining local transform fields");
+    const auto changedRotation = document.selectedRotation();
+    require(document.setSelectedRotationDegrees(degrees.x() + 360.0, degrees.y(), degrees.z() - 720.0) &&
+            document.selectedRotation() == changedRotation && document.undo() && !document.canUndo() &&
+            document.selectedRotation() == originalRotation && !document.dirty() && document.redo() &&
+            document.selectedRotation() == changedRotation, "Inspector rotation created more than one undo command");
+
+    require(document.setSelectedScale(-2, 0, 3.5) && document.selectedScale() == QVector3D{-2, 0, 3.5f} &&
+            document.selectedRotation() == changedRotation && document.selectedPosition() == position &&
+            document.selectedParentId() == parent && document.undo() && document.selectedScale() == originalScale &&
+            document.redo() && document.selectedScale() == QVector3D{-2, 0, 3.5f},
+            "Inspector scale did not apply and undo an absolute signed scale");
+    require(document.saveScene(file) && document.openScene(file), "Could not save inspector transform edits");
+    document.setSelectedId(id);
+    require(document.selectedPosition() == position && document.selectedParentId() == parent &&
+            document.selectedRotation() == changedRotation && document.selectedScale() == QVector3D{-2, 0, 3.5f},
+            "Saved inspector transform edits did not roundtrip");
+}
+
 } // namespace
 
 int main(int argc, char** argv) try
@@ -216,6 +262,7 @@ int main(int argc, char** argv) try
     require(document.rowCount() == 2 && document.url() == file && document.selectedId() == child,
             "Failed open modified the active document");
     checkGizmoTransforms(document, folder);
+    checkInspectorTransforms(document, folder);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
