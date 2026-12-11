@@ -25,6 +25,10 @@ struct TransformComponent {
     entt::entity parent = entt::null;
 };
 
+struct MeshComponent {
+    core::Uuid asset;
+};
+
 bool allFinite(const auto& values)
 {
     return std::ranges::all_of(values, [](const auto value) { return std::isfinite(value); });
@@ -229,6 +233,42 @@ std::expected<std::optional<LocalTransform>, WorldError> World::localTransform(c
         return std::nullopt;
     }
     return std::unexpected{transform.error()};
+}
+
+std::expected<void, WorldError> World::setMeshAsset(const EntityHandle& handle, std::optional<core::Uuid> asset)
+{
+    if (impl_->readers != 0) {
+        return std::unexpected{WorldError::readInProgress};
+    }
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    const auto entity = static_cast<entt::entity>(handle.key_);
+    auto& registry = impl_->registry;
+    if (asset) {
+        if (*asset == core::Uuid{}) {
+            return std::unexpected{WorldError::invalidUuid};
+        }
+        if (!registry.all_of<TransformComponent>(entity)) {
+            return std::unexpected{WorldError::missingTransform};
+        }
+        registry.emplace_or_replace<MeshComponent>(entity, MeshComponent{*asset});
+    } else if (registry.all_of<MeshComponent>(entity)) {
+        registry.remove<MeshComponent>(entity);
+    }
+    return {};
+}
+
+std::expected<std::optional<core::Uuid>, WorldError> World::meshAsset(const EntityHandle& handle) const
+{
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    const auto& registry = std::as_const(impl_->registry);
+    if (const auto* mesh = registry.try_get<MeshComponent>(static_cast<entt::entity>(handle.key_))) {
+        return mesh->asset;
+    }
+    return std::nullopt;
 }
 
 std::expected<void, WorldError> World::setParent(const EntityHandle& child, std::optional<EntityHandle> parent)

@@ -401,7 +401,8 @@ bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
            document.saveScene(QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка инспектора.json"))));
 }
 
-bool exerciseAssetPanel(QQuickWindow& window, AssetBrowser& assets, QDeadlineTimer deadline)
+bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets,
+                        const QTemporaryDir& directory, QDeadlineTimer deadline)
 {
     const auto find = [&window](const char* name) {
         return window.findChild<QQuickItem*>(QString::fromLatin1(name));
@@ -461,6 +462,41 @@ bool exerciseAssetPanel(QQuickWindow& window, AssetBrowser& assets, QDeadlineTim
                 return false;
             }
             qInfo("asset_preview=1 returned_to_scene=1");
+            auto* assign = find("assignMeshControl");
+            if (!assign || !document.createEntity(false)) {
+                return false;
+            }
+            QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, list->mapToScene({12, 14}).toPoint());
+            if (!assign->isEnabled()) {
+                return false;
+            }
+            clickItem(window, *assign);
+            const auto asset = document.selectedMeshAsset();
+            const auto source = document.selectedId();
+            if (asset.isEmpty() || !QTest::qWaitFor([&assets] { return !assets.sceneMeshes().empty(); }, deadline)) {
+                qCritical().noquote() << assets.sceneAssetError();
+                return false;
+            }
+            const auto prefab = QUrl::fromLocalFile(directory.filePath(QStringLiteral("Меш.prefab.json")));
+            const auto map = QUrl::fromLocalFile(directory.filePath(QStringLiteral("Карта с мешем.json")));
+            if (!document.savePrefab(prefab) || !document.placePrefab(prefab) ||
+                document.selectedMeshAsset() != asset || !document.setSelectedPosition(1.8, 0.0, 0.0)) {
+                qCritical().noquote() << document.errorMessage();
+                return false;
+            }
+            const auto placed = document.selectedId();
+            if (placed == source || !document.saveScene(map) || !document.openScene(map) ||
+                document.meshInstances().size() != 2) {
+                return false;
+            }
+            document.setSelectedId(placed);
+            if (document.selectedMeshAsset() != asset) {
+                return false;
+            }
+            if (auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"))) {
+                viewport->resetCamera();
+            }
+            qInfo("asset_scene_assign_place_reload=1 instances=2");
         }
     }
     clickItem(window, *hierarchy);
@@ -538,7 +574,7 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser
         !exerciseScale(window, document) || !waitForFrames("gizmo scale") ||
         !exerciseInspector(window, document) || !waitForFrames("inspector numeric edit") ||
         !exercisePrefab(window, document, directory) || !waitForFrames("prefab placement") ||
-        !exerciseAssetPanel(window, assets, deadline)) {
+        !exerciseAssetPanel(window, document, assets, directory, deadline)) {
         qCritical("Studio input exercise failed");
         return false;
     }
@@ -645,6 +681,21 @@ int main(int argc, char** argv) try
             QObject::connect(&assets, &AssetBrowser::previewChanged, viewport, [viewport, &assets] {
                 viewport->setPreview(assets.preview());
             });
+            const auto refreshVisuals = [viewport, &document, &assets] {
+                std::vector<kinetik::core::Uuid> ids;
+                std::vector<Viewport::SceneVisual> visuals;
+                for (const auto& instance : document.meshInstances()) {
+                    ids.push_back(instance.asset);
+                    if (const auto mesh = assets.sceneMeshes().find(instance.asset); mesh != assets.sceneMeshes().end()) {
+                        visuals.push_back({mesh->second, instance.worldFromModel});
+                    }
+                }
+                viewport->setSceneVisuals(std::move(visuals));
+                assets.resolveSceneMeshes(std::move(ids));
+            };
+            QObject::connect(&document, &StudioDocument::worldChanged, viewport, refreshVisuals);
+            QObject::connect(&assets, &AssetBrowser::sceneMeshesChanged, viewport, refreshVisuals);
+            refreshVisuals();
         } else {
             qCritical("Studio viewport is unavailable");
             return EXIT_FAILURE;

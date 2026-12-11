@@ -7,7 +7,7 @@ target_link_libraries(kinetik-studio-document PUBLIC kinetik-scene-format)
 add_library(kinetik-studio-assets STATIC asset_browser.cpp asset_browser.hpp)
 set_target_properties(kinetik-studio-assets PROPERTIES AUTOMOC ON)
 target_include_directories(kinetik-studio-assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core
+target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core kinetik-core
     PRIVATE kinetik-forge-registry kinetik-forge-gltf)
 
 qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp

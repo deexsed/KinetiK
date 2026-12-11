@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <variant>
+#include <vector>
 
 class StudioDocument;
 namespace kinetik::forge { struct GltfModel; }
@@ -37,6 +38,11 @@ public:
     [[nodiscard]] StudioDocument* document() const noexcept;
     void setDocument(StudioDocument* document);
     void setPreview(std::shared_ptr<const kinetik::forge::GltfModel> model);
+    struct SceneVisual {
+        std::shared_ptr<const kinetik::forge::GltfModel> model;
+        std::array<double, 16> worldFromModel;
+    };
+    void setSceneVisuals(std::vector<SceneVisual> visuals);
     [[nodiscard]] const kinetik::rendering::EditorCamera& camera() const noexcept { return camera_; }
     Q_INVOKABLE bool frameSelection();
     Q_INVOKABLE void resetCamera();
@@ -94,6 +100,7 @@ private:
     std::optional<TransformDrag> transformDrag_;
     kinetik::rendering::EditorCamera camera_;
     std::shared_ptr<const kinetik::forge::GltfModel> preview_;
+    std::vector<SceneVisual> sceneVisuals_;
     std::optional<kinetik::rendering::EditorCamera> sceneCamera_;
     QPointF lastCameraPointer_;
     Qt::MouseButton cameraButton_{Qt::NoButton};

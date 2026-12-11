@@ -1,5 +1,7 @@
 #pragma once
 
+#include <kinetik/core/uuid.hpp>
+
 #include <QAbstractListModel>
 #include <QFutureWatcher>
 #include <QString>
@@ -7,7 +9,9 @@
 #include <QUrl>
 
 #include <expected>
+#include <map>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace kinetik::forge { struct GltfModel; }
@@ -21,6 +25,7 @@ class AssetBrowser final : public QAbstractListModel {
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(bool previewActive READ previewActive NOTIFY previewChanged)
+    Q_PROPERTY(QString sceneAssetError READ sceneAssetError NOTIFY sceneMeshesChanged)
 
 public:
     explicit AssetBrowser(QObject* parent = nullptr);
@@ -36,6 +41,10 @@ public:
     [[nodiscard]] QString status() const { return status_; }
     [[nodiscard]] bool previewActive() const noexcept { return static_cast<bool>(preview_); }
     [[nodiscard]] const std::shared_ptr<const kinetik::forge::GltfModel>& preview() const { return preview_; }
+    using SceneMeshes = std::map<kinetik::core::Uuid, std::shared_ptr<const kinetik::forge::GltfModel>>;
+    [[nodiscard]] const SceneMeshes& sceneMeshes() const noexcept { return sceneMeshes_; }
+    [[nodiscard]] QString sceneAssetError() const { return sceneAssetError_; }
+    void resolveSceneMeshes(std::vector<kinetik::core::Uuid> assets);
 
     Q_INVOKABLE void openRoot(const QUrl& root);
     Q_INVOKABLE void refresh();
@@ -50,6 +59,7 @@ signals:
     void busyChanged();
     void statusChanged();
     void previewChanged();
+    void sceneMeshesChanged();
 
 private:
     enum Roles { AssetId = Qt::UserRole + 1, AssetPath };
@@ -63,10 +73,18 @@ private:
         std::vector<Row> rows;
         QString status;
         std::shared_ptr<const kinetik::forge::GltfModel> preview;
+        bool catalogRescanned{};
     };
     using Result = std::expected<Snapshot, QString>;
+    struct ResolvedScene {
+        SceneMeshes meshes;
+        QString error;
+    };
 
     static Result load(const QUrl& root, const QUrl& source, const QString& previewId);
+    static ResolvedScene loadSceneMeshes(const QUrl& root, std::span<const kinetik::core::Uuid> ids);
+    void startSceneMeshes();
+    void finishSceneMeshes();
     void start(QUrl root, QUrl source, QString previewId = {});
     void finish();
     void setStatus(QString status);
@@ -75,7 +93,14 @@ private:
     std::vector<Row> rows_;
     QString status_;
     std::shared_ptr<const kinetik::forge::GltfModel> preview_;
+    std::vector<kinetik::core::Uuid> sceneAssetIds_;
+    SceneMeshes sceneMeshes_;
+    QString sceneAssetError_;
+    std::size_t sceneRequest_{};
+    std::size_t startedSceneRequest_{};
+    bool sceneJobRunning_{};
     bool busy_ = false;
     QFutureWatcher<Result> watcher_;
+    QFutureWatcher<ResolvedScene> sceneWatcher_;
     QThreadPool worker_;
 };

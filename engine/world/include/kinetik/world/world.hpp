@@ -77,6 +77,11 @@ public:
     // The quaternion must be unit length within 1e-6 in squared norm.
     [[nodiscard]] std::expected<void, WorldError> setLocalTransform(const EntityHandle& handle, const LocalTransform& local);
     [[nodiscard]] std::expected<std::optional<LocalTransform>, WorldError> localTransform(const EntityHandle& handle) const;
+    // Assigns a persistent mesh asset UUID or clears the component with nullopt.
+    // Assigning requires Transform and a nonzero UUID. Resolution belongs to the
+    // caller. Access uses the same entity lifetime and read-scope rules as TRS.
+    [[nodiscard]] std::expected<void, WorldError> setMeshAsset(const EntityHandle& handle, std::optional<core::Uuid> asset);
+    [[nodiscard]] std::expected<std::optional<core::Uuid>, WorldError> meshAsset(const EntityHandle& handle) const;
     // Both entities need transforms. Clearing or changing the parent preserves local TRS.
     [[nodiscard]] std::expected<void, WorldError> setParent(const EntityHandle& child, std::optional<EntityHandle> parent);
     [[nodiscard]] std::expected<std::optional<EntityHandle>, WorldError> parent(const EntityHandle& child) const;

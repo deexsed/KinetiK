@@ -26,6 +26,7 @@
 #include <numeric>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -179,6 +180,37 @@ public:
         }
         preview_ = preview;
     }
+
+    void setSceneVisuals(std::span<const Viewport::SceneVisual> visuals)
+    {
+        std::unordered_map<const kinetik::forge::GltfModel*, std::size_t> meshIndices;
+        std::vector<std::shared_ptr<const kinetik::forge::GltfModel>> models;
+        std::vector<kinetik::rendering::SolidMeshInstance> instances;
+        instances.reserve(visuals.size());
+        for (const auto& visual : visuals) {
+            const auto [slot, inserted] = meshIndices.try_emplace(visual.model.get(), models.size());
+            if (inserted) {
+                models.push_back(visual.model);
+            }
+            instances.push_back({slot->second, visual.worldFromModel});
+        }
+        if (sceneMeshes_ != models) {
+            std::vector<kinetik::rendering::SolidMeshSource> sources;
+            sources.reserve(models.size());
+            for (const auto& model : models) {
+                sources.push_back({&model->mesh, model->materialColors});
+            }
+            if (!sceneMeshes_.empty()) {
+                device_.waitIdle();
+            }
+            renderer_.setSolidScene(sources);
+            sceneMeshes_ = std::move(models);
+            if (!sceneMeshes_.empty()) {
+                qInfo("scene_meshes_uploaded meshes=%zu instances=%zu", sceneMeshes_.size(), instances.size());
+            }
+        }
+        sceneInstances_ = std::move(instances);
+    }
     void setGuides(bool enabled, const std::optional<QVector3D>& selection, TransformTool tool,
                    const Viewport::TranslateHandles& handles, const Viewport::RotateHandles& rings,
                    std::optional<std::size_t> activeAxis, const std::optional<WorldPoint>& spoke)
@@ -330,7 +362,7 @@ private:
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries_, query);
             const auto aspect = static_cast<float>(extent_.width) / static_cast<float>(extent_.height);
             renderer_.record(commandBuffer, *target_->framebuffer.handle, extent_, camera_.viewProjection(aspect),
-                             guides_.vertices());
+                             guides_.vertices(), sceneInstances_);
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries_, query + 1);
             activeSlot_ = slot;
         } catch (const std::exception& error) {
@@ -374,6 +406,8 @@ private:
     kinetik::rendering::DebugDraw guides_;
     EditorCamera camera_;
     std::shared_ptr<const kinetik::forge::GltfModel> preview_;
+    std::vector<std::shared_ptr<const kinetik::forge::GltfModel>> sceneMeshes_;
+    std::vector<kinetik::rendering::SolidMeshInstance> sceneInstances_;
     QMetaObject::Connection connection_;
     QMetaObject::Connection finishConnection_;
 };
@@ -612,6 +646,12 @@ void Viewport::setPreview(std::shared_ptr<const kinetik::forge::GltfModel> model
     update();
 }
 
+void Viewport::setSceneVisuals(std::vector<SceneVisual> visuals)
+{
+    sceneVisuals_ = std::move(visuals);
+    update();
+}
+
 bool Viewport::framePreview()
 {
     const auto& vertices = preview_->mesh.vertices;
@@ -783,6 +823,7 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize();
         node->resize(pixels.expandedTo({1, 1}));
         node->setPreview(preview_);
+        node->setSceneVisuals(sceneVisuals_);
         node->setRect(boundingRect());
         auto handles = transformDrag_ ? transformDrag_->originalHandles : translationHandles();
         const auto rings = rotationHandles();

@@ -43,6 +43,7 @@ struct TransformRecord {
 struct EntityRecord {
     core::Uuid id;
     std::optional<TransformRecord> transform;
+    std::optional<core::Uuid> meshAsset;
 };
 
 void requireFields(const Json& value, std::initializer_list<std::string_view> fields, std::string_view context)
@@ -123,15 +124,6 @@ std::array<float, Count> readVector(const Json& input)
 TransformRecord readTransform(const Json& component)
 {
     requireFields(component, {"type", "version", "position", "rotation", "scale", "parent"}, "the scene component");
-    const auto& type = component.at("type");
-    const auto* schema = type.is_string() ? world::findComponentSchema(type.get_ref<const std::string&>()) : nullptr;
-    if (!schema || schema->kind != world::ComponentKind::transform) {
-        throw std::runtime_error{"Unknown scene component type"};
-    }
-    const auto& version = component.at("version");
-    if (!version.is_number_unsigned() || version != schema->version) {
-        throw std::runtime_error{"Unsupported scene component version"};
-    }
     world::LocalTransform local{readVector<3>(component.at("position")), readVector<4>(component.at("rotation")),
                                 readVector<3>(component.at("scale"))};
     const auto& parent = component.at("parent");
@@ -148,12 +140,38 @@ std::vector<EntityRecord> readEntities(const Json& entities)
     for (const auto& entity : entities) {
         requireFields(entity, {"id", "components"}, "the scene entity");
         const auto& components = entity.at("components");
-        if (!components.is_array() || components.size() > 1) {
+        if (!components.is_array() || components.size() > world::componentSchemas.size()) {
             throw std::runtime_error{"Invalid or duplicate scene component"};
         }
-        EntityRecord record{readUuid(entity.at("id")), std::nullopt};
-        if (!components.empty()) {
-            record.transform = readTransform(components.front());
+        EntityRecord record{readUuid(entity.at("id")), std::nullopt, std::nullopt};
+        for (const auto& component : components) {
+            const auto type = component.find("type");
+            if (type == component.end()) {
+                throw std::runtime_error{"Invalid or duplicate scene component"};
+            }
+            const auto* schema = type->is_string() ? world::findComponentSchema(type->get_ref<const std::string&>()) : nullptr;
+            if (!schema) {
+                throw std::runtime_error{"Unknown scene component type"};
+            }
+            const auto version = component.find("version");
+            if (version == component.end() || !version->is_number_unsigned() || *version != schema->version) {
+                throw std::runtime_error{"Unsupported scene component version"};
+            }
+            switch (schema->kind) {
+            case world::ComponentKind::transform:
+                if (record.transform) {
+                    throw std::runtime_error{"Invalid or duplicate scene component"};
+                }
+                record.transform = readTransform(component);
+                break;
+            case world::ComponentKind::mesh:
+                if (record.meshAsset) {
+                    throw std::runtime_error{"Invalid or duplicate scene component"};
+                }
+                requireFields(component, {"type", "version", "asset"}, "the mesh component");
+                record.meshAsset = readUuid(component.at("asset"));
+                break;
+            }
         }
         records.push_back(std::move(record));
     }
@@ -178,6 +196,9 @@ std::unique_ptr<world::World> makeWorld(const std::vector<EntityRecord>& records
         if (const auto& transform = records[i].transform;
             transform && !result->setLocalTransform(handles[i], transform->local)) {
             throw std::runtime_error{"Invalid scene local transform"};
+        }
+        if (const auto& asset = records[i].meshAsset; asset && !result->setMeshAsset(handles[i], asset)) {
+            throw std::runtime_error{"Mesh component requires a Transform and a valid asset UUID"};
         }
     }
     for (std::size_t i = 0; i < records.size(); ++i) {
@@ -209,7 +230,11 @@ std::vector<EntityRecord> readWorldEntities(const world::World& source)
         if (!transform) {
             throw std::runtime_error{"Cannot read scene local transform"};
         }
-        EntityRecord record{id, std::nullopt};
+        const auto meshAsset = source.meshAsset(entity);
+        if (!meshAsset) {
+            throw std::runtime_error{"Cannot read scene mesh asset UUID"};
+        }
+        EntityRecord record{id, std::nullopt, *meshAsset};
         if (*transform) {
             record.transform = TransformRecord{**transform, std::nullopt};
             const auto parent = source.parent(entity);
@@ -240,6 +265,10 @@ Json writeEntities(const std::vector<EntityRecord>& records)
                                   {"position", transform->local.position}, {"rotation", transform->local.rotation},
                                   {"scale", transform->local.scale},
                                   {"parent", transform->parent ? Json(core::uuidString(*transform->parent)) : Json(nullptr)}});
+        }
+        if (const auto& asset = record.meshAsset) {
+            components.push_back({{"type", world::meshSchema.id}, {"version", world::meshSchema.version},
+                                  {"asset", core::uuidString(*asset)}});
         }
         entities.push_back({{"id", core::uuidString(record.id)}, {"components", std::move(components)}});
     }

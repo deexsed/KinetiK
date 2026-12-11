@@ -1,9 +1,11 @@
+#include <kinetik/serialization/prefab.hpp>
 #include <kinetik/serialization/scene.hpp>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -21,6 +23,8 @@ constexpr std::string_view sceneId = "01234567-89ab-cdef-1234-567890abcdef";
 constexpr std::string_view parentId = "90000000-0000-0000-0000-000000000001";
 constexpr std::string_view childId = "10000000-0000-0000-0000-000000000001";
 constexpr std::string_view emptyId = "20000000-0000-0000-0000-000000000001";
+constexpr std::string_view assetId = "30000000-0000-0000-0000-000000000001";
+constexpr std::string_view validMesh = R"({"type":"kinetik.mesh","version":1,"asset":"30000000-0000-0000-0000-000000000001"})";
 
 constexpr std::string_view validJson = R"({
  "schemaVersion":1,"sceneId":"01234567-89ab-cdef-1234-567890abcdef","entities":[
@@ -71,6 +75,7 @@ void roundtrip(const std::filesystem::path& path)
     const auto rootUuid = parseUuid(parentId);
     const auto childUuid = parseUuid(childId);
     const auto emptyUuid = parseUuid(emptyId);
+    const auto assetUuid = parseUuid(assetId);
     World source;
     const auto root = source.create(rootUuid).value();
     static_cast<void>(source.create(emptyUuid).value());
@@ -81,6 +86,7 @@ void roundtrip(const std::filesystem::path& path)
     source.setLocalTransform(root, rootTransform).value();
     source.setLocalTransform(child, childTransform).value();
     source.setParent(child, root).value();
+    source.setMeshAsset(child, assetUuid).value();
 
     std::ostringstream output;
     saveScene(output, id, source);
@@ -100,10 +106,51 @@ void roundtrip(const std::filesystem::path& path)
             "Scene load changed the local transforms");
     require(loaded.world->parent(loadedChild).value() == loadedRoot && !loaded.world->parent(loadedRoot).value(),
             "Scene load failed to remap parents by UUID");
+    require(loaded.world->meshAsset(loadedChild).value() == assetUuid &&
+                !loaded.world->meshAsset(loadedEmpty).value(),
+            "Scene load changed the mesh references");
 
     std::ostringstream savedAgain;
     saveScene(savedAgain, loaded.id, *loaded.world);
     require(savedAgain.str() == text, "Scene serialization was not canonical after roundtrip");
+}
+
+void prefabMeshRoundtrip(const std::filesystem::path& path)
+{
+    using kinetik::core::Uuid;
+    using kinetik::world::WorldError;
+
+    const auto id = parseUuid(sceneId);
+    const auto asset = parseUuid(assetId);
+    World source;
+    const auto root = source.create(parseUuid(parentId)).value();
+    const auto noTransform = source.setMeshAsset(root, asset);
+    require(!noTransform && noTransform.error() == WorldError::missingTransform,
+            "World accepted a mesh without a Transform");
+    source.setLocalTransform(root, LocalTransform{}).value();
+    const auto zeroUuid = source.setMeshAsset(root, Uuid{});
+    require(!zeroUuid && zeroUuid.error() == WorldError::invalidUuid,
+            "World accepted a zero mesh UUID");
+    source.setMeshAsset(root, asset).value();
+    source.setMeshAsset(root, std::nullopt).value();
+    require(!source.meshAsset(root).value(), "World did not clear the mesh");
+    source.setMeshAsset(root, asset).value();
+    source.forEach([&](const auto& entity, const auto&) {
+        const auto cleared = source.setMeshAsset(entity, std::nullopt);
+        require(source.meshAsset(entity).value() == asset && !cleared && cleared.error() == WorldError::readInProgress,
+                "Mesh access violated World traversal rules");
+    });
+
+    std::ostringstream output;
+    kinetik::serialization::savePrefab(output, id, source);
+    write(path, output.view());
+    const auto loaded = kinetik::serialization::loadPrefab(path);
+    const auto loadedRoot = loaded.world->find(parseUuid(parentId)).value();
+    require(loaded.id == id && loaded.world->meshAsset(loadedRoot).value() == asset,
+            "Prefab load changed its UUID or mesh reference");
+    std::ostringstream savedAgain;
+    kinetik::serialization::savePrefab(savedAgain, loaded.id, *loaded.world);
+    require(savedAgain.view() == output.view(), "Prefab serialization was not canonical after roundtrip");
 }
 
 void rejectsInvalidInput(const std::filesystem::path& path)
@@ -118,6 +165,17 @@ void rejectsInvalidInput(const std::filesystem::path& path)
     expectRejected(path, replace(validJson, "\"type\":\"kinetik.transform\"", "\"type\":\"unknown\""), "Unknown scene component");
     expectRejected(path, replace(validJson, "\"version\":1", "\"version\":2"), "component version");
     expectRejected(path, replace(validJson, "\"parent\":null}]", "\"parent\":null},{}]"), "duplicate scene component");
+    const auto withMesh = replace(validJson, "\"parent\":null}]", "\"parent\":null}," + std::string{validMesh} + "]");
+    expectRejected(path, replace(withMesh, assetId, "00000000-0000-0000-0000-000000000000"), "UUID must be nonzero");
+    expectRejected(path, replace(withMesh, validMesh, replace(validMesh, "\"version\":1", "\"version\":2")),
+                   "component version");
+    expectRejected(path, replace(withMesh, validMesh, std::string{validMesh} + "," + std::string{validMesh}),
+                   "duplicate scene component");
+    expectRejected(path,
+                   replace(R"({"schemaVersion":1,"sceneId":"01234567-89ab-cdef-1234-567890abcdef",
+                            "entities":[{"id":"90000000-0000-0000-0000-000000000001","components":[null]}]})",
+                           "null", validMesh),
+                   "Mesh component requires a Transform");
     expectRejected(path, replace(validJson, "\"position\":[0,0,0]", "\"position\":[0,0]"), "vector length");
     expectRejected(path, replace(validJson, "\"position\":[0,0,0]", "\"position\":[1e40,0,0]"), "float range");
     expectRejected(path, replace(validJson, "\"rotation\":[0,0,0,1]", "\"rotation\":[0,0,0,2]"), "Invalid scene local transform");
@@ -150,6 +208,7 @@ int main(int argc, char** argv) try
     const auto directory = std::filesystem::path{argv[1]} / std::filesystem::path{u8"Сцена 地図 🧪"};
     std::filesystem::create_directories(directory);
     roundtrip(directory / std::filesystem::path{u8"Проверка мира.json"});
+    prefabMeshRoundtrip(directory / std::filesystem::path{u8"Шаблон с мешем.prefab.json"});
     rejectsInvalidInput(directory / "invalid.json");
     std::cout << "Scene roundtrip, Unicode paths and input validation passed\n";
     return EXIT_SUCCESS;

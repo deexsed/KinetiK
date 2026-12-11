@@ -35,6 +35,7 @@ AssetBrowser::AssetBrowser(QObject* parent) : QAbstractListModel{parent}
 {
     worker_.setMaxThreadCount(1);
     connect(&watcher_, &QFutureWatcher<Result>::finished, this, &AssetBrowser::finish);
+    connect(&sceneWatcher_, &QFutureWatcher<ResolvedScene>::finished, this, &AssetBrowser::finishSceneMeshes);
 }
 
 AssetBrowser::~AssetBrowser()
@@ -147,7 +148,7 @@ AssetBrowser::Result AssetBrowser::load(const QUrl& root, const QUrl& source, co
     if (registry.assets().size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         return std::unexpected{tr("The asset folder contains too many assets.")};
     }
-    Snapshot snapshot{root, {}, std::move(status), {}};
+    Snapshot snapshot{root, {}, std::move(status), {}, previewId.isEmpty()};
     if (!previewId.isEmpty()) {
         const kinetik::forge::AssetUuid id{kinetik::core::parseUuid(previewId.toStdString())};
         const auto* asset = registry.find(id);
@@ -170,6 +171,82 @@ AssetBrowser::Result AssetBrowser::load(const QUrl& root, const QUrl& source, co
     return snapshot;
 } catch (const std::exception& error) {
     return std::unexpected{QString::fromUtf8(error.what())};
+}
+
+void AssetBrowser::resolveSceneMeshes(std::vector<kinetik::core::Uuid> assets)
+{
+    std::ranges::sort(assets);
+    const auto duplicates = std::ranges::unique(assets);
+    assets.erase(duplicates.begin(), duplicates.end());
+    if (sceneAssetIds_ != assets) {
+        sceneAssetIds_ = std::move(assets);
+        ++sceneRequest_;
+        startSceneMeshes();
+    }
+}
+
+AssetBrowser::ResolvedScene AssetBrowser::loadSceneMeshes(
+    const QUrl& root, std::span<const kinetik::core::Uuid> ids)
+{
+    ResolvedScene result;
+    try {
+        const auto nativeRoot = localPath(root);
+        const auto registry = kinetik::forge::AssetRegistry::scan(nativeRoot);
+        for (const auto& id : ids) {
+            try {
+                const auto* asset = registry.find(kinetik::forge::AssetUuid{id});
+                if (!asset) {
+                    throw std::runtime_error{"The asset is missing from the catalog"};
+                }
+                auto model = std::make_shared<const kinetik::forge::GltfModel>(
+                    kinetik::forge::importSolidGltfModel(nativeRoot, asset->source));
+                result.meshes.emplace(id, std::move(model));
+            } catch (const std::exception& error) {
+                if (result.error.isEmpty()) {
+                    result.error = tr("Mesh %1: %2").arg(
+                        QString::fromStdString(kinetik::core::uuidString(id)), QString::fromUtf8(error.what()));
+                }
+            }
+        }
+    } catch (const std::exception& error) {
+        result.error = QString::fromUtf8(error.what());
+    }
+    return result;
+}
+
+void AssetBrowser::startSceneMeshes()
+{
+    if (sceneJobRunning_ || busy_ || startedSceneRequest_ == sceneRequest_) {
+        return;
+    }
+    startedSceneRequest_ = sceneRequest_;
+    if (sceneAssetIds_.empty() || root_.isEmpty()) {
+        sceneMeshes_.clear();
+        sceneAssetError_ = sceneAssetIds_.empty() ? QString{} : tr("Choose the asset folder for this scene.");
+        emit sceneMeshesChanged();
+        return;
+    }
+    sceneJobRunning_ = true;
+    QPromise<ResolvedScene> promise;
+    sceneWatcher_.setFuture(promise.future());
+    worker_.start([promise = std::move(promise), root = root_, ids = sceneAssetIds_]() mutable {
+        promise.start();
+        promise.addResult(loadSceneMeshes(root, ids));
+        promise.finish();
+    });
+}
+
+void AssetBrowser::finishSceneMeshes()
+{
+    sceneJobRunning_ = false;
+    if (startedSceneRequest_ == sceneRequest_) {
+        auto future = sceneWatcher_.future();
+        auto result = future.takeResult();
+        sceneMeshes_ = std::move(result.meshes);
+        sceneAssetError_ = std::move(result.error);
+        emit sceneMeshesChanged();
+    }
+    startSceneMeshes();
 }
 
 void AssetBrowser::start(QUrl root, QUrl source, QString previewId)
@@ -205,7 +282,13 @@ void AssetBrowser::finish()
             endResetModel();
             if (rootChangedValue) {
                 clearPreview();
+                sceneMeshes_.clear();
+                sceneAssetError_.clear();
+                emit sceneMeshesChanged();
                 emit rootChanged();
+            }
+            if (result->catalogRescanned) {
+                ++sceneRequest_;
             }
             setStatus(std::move(result->status));
             if (result->preview) {
@@ -218,6 +301,7 @@ void AssetBrowser::finish()
     }
     busy_ = false;
     emit busyChanged();
+    startSceneMeshes();
 }
 
 void AssetBrowser::setStatus(QString status)

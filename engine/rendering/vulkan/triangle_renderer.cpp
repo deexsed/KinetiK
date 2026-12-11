@@ -10,10 +10,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -40,13 +42,96 @@ static_assert(offsetof(TrianglePushConstants, baseColor) == 80);
 static_assert(offsetof(TrianglePushConstants, lightDirectionAndAmbient) == 96);
 static_assert(sizeof(TrianglePushConstants) == 112);
 
+struct SolidPushConstants {
+    std::array<float, 16> clipFromModel;
+    std::array<Float4, 3> normalFromModel;
+    Float4 baseColor;
+};
+static_assert(offsetof(SolidPushConstants, normalFromModel) == 64);
+static_assert(offsetof(SolidPushConstants, baseColor) == 112);
+static_assert(sizeof(SolidPushConstants) == 128);
+
+constexpr std::array<double, 16> identity{
+    1.0, 0.0, 0.0, 0.0,
+    0.0, 1.0, 0.0, 0.0,
+    0.0, 0.0, 1.0, 0.0,
+    0.0, 0.0, 0.0, 1.0,
+};
 constexpr auto depthFormat = vk::Format::eD32Sfloat;
 constexpr auto shaderStages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
 constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
 constexpr Float4 defaultMaterialColor{1.0f, 1.0f, 1.0f, 1.0f};
 constexpr vk::PushConstantRange pushConstants{shaderStages, 0, sizeof(TrianglePushConstants)};
+constexpr vk::PushConstantRange solidPushConstants{shaderStages, 0, sizeof(SolidPushConstants)};
 constexpr auto colorUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
 constexpr auto depthUsage = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
+
+SolidPushConstants solidTransform(const std::array<float, 16>& clipFromWorld,
+                                  const std::array<double, 16>& worldFromModel)
+{
+    if (!std::ranges::all_of(worldFromModel, [](double value) { return std::isfinite(value); }) ||
+        worldFromModel[3] != 0.0 || worldFromModel[7] != 0.0 || worldFromModel[11] != 0.0 ||
+        worldFromModel[15] != 1.0) {
+        throw std::invalid_argument{"Solid mesh instance requires a finite affine transform"};
+    }
+
+    SolidPushConstants result{};
+    for (std::size_t column = 0; column < 4; ++column) {
+        for (std::size_t row = 0; row < 4; ++row) {
+            double value = 0.0;
+            for (std::size_t k = 0; k < 4; ++k) {
+                value += clipFromWorld[k * 4 + row] * worldFromModel[column * 4 + k];
+            }
+            if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max()) {
+                throw std::invalid_argument{"Solid mesh instance clip transform is outside the float range"};
+            }
+            result.clipFromModel[column * 4 + row] = static_cast<float>(value);
+        }
+    }
+
+    using Vector = std::array<double, 3>;
+    std::array<Vector, 3> axes{};
+    double maxAxis = 0.0;
+    for (std::size_t column = 0; column < axes.size(); ++column) {
+        for (std::size_t row = 0; row < axes[column].size(); ++row) {
+            const auto value = worldFromModel[column * 4 + row];
+            axes[column][row] = value;
+            maxAxis = std::max(maxAxis, std::abs(value));
+        }
+    }
+    if (maxAxis == 0.0) {
+        return result;
+    }
+    for (auto& axis : axes) {
+        for (auto& value : axis) {
+            value /= maxAxis;
+        }
+    }
+    const auto cross = [](const Vector& a, const Vector& b) {
+        return Vector{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    };
+    // Inverse-transpose = cofactor / determinant. Normalizing in the shader
+    // cancels all uniform scales except the determinant sign. For rank two,
+    // keep the cofactor so surviving faces still have meaningful normals.
+    const std::array cofactors{cross(axes[1], axes[2]), cross(axes[2], axes[0]), cross(axes[0], axes[1])};
+    const auto& [x, y, z] = axes[0];
+    const auto& [nx, ny, nz] = cofactors[0];
+    const auto sign = x * nx + y * ny + z * nz < 0.0 ? -1.0 : 1.0;
+    double maxCofactor = 0.0;
+    for (const auto& column : cofactors) {
+        for (const auto value : column) {
+            maxCofactor = std::max(maxCofactor, std::abs(value));
+        }
+    }
+    if (maxCofactor > 0.0) {
+        for (std::size_t column = 0; column < cofactors.size(); ++column) {
+            for (std::size_t row = 0; row < cofactors[column].size(); ++row) {
+                result.normalFromModel[column][row] = static_cast<float>(sign * (cofactors[column][row] / maxCofactor));
+            }
+        }
+    }
+    return result;
+}
 
 void requireMultisampling(vk::PhysicalDevice adapter, vk::Format format, vk::ImageUsageFlags usage,
                           vk::SampleCountFlagBits samples, const char* attachment)
@@ -304,36 +389,76 @@ void TriangleRenderer::setSolidMesh(const serialization::Mesh* mesh, std::span<c
         solidMesh_.reset();
         return;
     }
-    if (mesh->vertices.empty() || mesh->indices.empty() || mesh->primitives.empty()) {
-        throw std::runtime_error{"A solid mesh must contain indexed geometry"};
+
+    auto next = uploadSolidMesh({mesh, materialColors});
+    ensureSolidPipeline();
+    solidMesh_ = std::move(next);
+}
+
+void TriangleRenderer::setSolidScene(std::span<const SolidMeshSource> sources)
+{
+    std::vector<std::unique_ptr<detail::SolidMesh>> next;
+    next.reserve(sources.size());
+    for (const auto& source : sources) {
+        next.push_back(uploadSolidMesh(source));
+    }
+    if (!next.empty()) {
+        ensureSolidPipeline();
+    }
+    solidScene_ = std::move(next);
+}
+
+std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const SolidMeshSource& source) const
+{
+    if (!source.mesh) {
+        throw std::invalid_argument{"A solid mesh source is empty"};
+    }
+    const auto& mesh = *source.mesh;
+    if (mesh.vertices.empty() || mesh.vertices.size() > serialization::maxMeshVertices ||
+        mesh.indices.empty() || mesh.indices.size() > serialization::maxMeshIndices ||
+        mesh.primitives.empty() || mesh.primitives.size() > serialization::maxMeshPrimitives ||
+        !std::ranges::all_of(mesh.indices, [&](std::uint32_t index) { return index < mesh.vertices.size(); })) {
+        throw std::invalid_argument{"A solid mesh must contain valid indexed geometry"};
     }
 
     std::vector<Float4> primitiveColors;
-    primitiveColors.reserve(mesh->primitives.size());
-    for (const auto& primitive : mesh->primitives) {
+    primitiveColors.reserve(mesh.primitives.size());
+    std::size_t nextIndex = 0;
+    for (const auto& primitive : mesh.primitives) {
+        if (primitive.firstIndex != nextIndex || primitive.indexCount == 0 || primitive.indexCount % 3 != 0 ||
+            primitive.indexCount > mesh.indices.size() - nextIndex) {
+            throw std::invalid_argument{"A solid mesh has an invalid triangle range"};
+        }
+        nextIndex += primitive.indexCount;
         if (primitive.materialSlot == serialization::noMeshMaterial) {
             primitiveColors.push_back(defaultMaterialColor);
             continue;
         }
-        if (primitive.materialSlot >= materialColors.size()) {
+        if (primitive.materialSlot >= source.materialColors.size()) {
             throw std::runtime_error{"A solid mesh primitive references a missing material"};
         }
-        const auto& color = materialColors[primitive.materialSlot];
+        const auto& color = source.materialColors[primitive.materialSlot];
         if (!std::ranges::all_of(color, [](float channel) { return channel >= 0.0f && channel <= 1.0f; })) {
             throw std::runtime_error{"Solid mesh material channels must be finite and within [0, 1]"};
         }
         primitiveColors.push_back(color);
     }
+    if (nextIndex != mesh.indices.size()) {
+        throw std::invalid_argument{"Solid mesh primitives must cover the index list"};
+    }
 
-    auto nextMesh = std::make_unique<detail::SolidMesh>(adapter_, device_, *mesh, std::move(primitiveColors));
+    return std::make_unique<detail::SolidMesh>(adapter_, device_, mesh, std::move(primitiveColors));
+}
+
+void TriangleRenderer::ensureSolidPipeline()
+{
     if (!solidPipeline_) {
-        const vk::PipelineLayoutCreateInfo layoutInfo{{}, {}, pushConstants};
+        const vk::PipelineLayoutCreateInfo layoutInfo{{}, {}, solidPushConstants};
         auto layout = device_.createPipelineLayoutUnique(layoutInfo);
         auto pipeline = createMeshPipeline(device_, *renderPass_, *layout, samples_, resourceDirectory_, false);
         solidPipelineLayout_ = std::move(layout);
         solidPipeline_ = std::move(pipeline);
     }
-    solidMesh_ = std::move(nextMesh);
 }
 
 TriangleFramebuffer TriangleRenderer::framebuffer(vk::ImageView view, vk::Extent2D extent) const
@@ -367,8 +492,26 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
 
 void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
                               const std::array<float, 16>& clipFromWorld,
-                              std::span<const DebugVertex> debugVertices) const
+                              std::span<const DebugVertex> debugVertices,
+                              std::span<const SolidMeshInstance> instances) const
 {
+    struct SolidDraw {
+        const detail::SolidMesh& mesh;
+        SolidPushConstants transform;
+    };
+    std::vector<SolidDraw> solidDraws;
+    if (solidMesh_) {
+        solidDraws.push_back({*solidMesh_, solidTransform(clipFromWorld, identity)});
+    } else {
+        solidDraws.reserve(instances.size());
+        for (const auto& instance : instances) {
+            if (instance.meshIndex >= solidScene_.size()) {
+                throw std::invalid_argument{"Solid mesh instance references an unknown mesh"};
+            }
+            solidDraws.push_back({*solidScene_[instance.meshIndex], solidTransform(clipFromWorld, instance.worldFromModel)});
+        }
+    }
+
     const vk::Rect2D area{{0, 0}, extent};
     const std::array clear{
         vk::ClearValue{vk::ClearColorValue{std::array{0.019f, 0.025f, 0.04f, 1.0f}}},
@@ -398,17 +541,18 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
         draw(0, -0.22f, -1.65f);
         draw(1, 0.24f, -2.40f);
     }
-    if (solidMesh_) {
+    if (!solidDraws.empty()) {
         commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *solidPipeline_);
-        const auto& geometry = solidMesh_->geometry;
-        geometry.bind(commands);
-        for (std::size_t i = 0; i < geometry.primitives.size(); ++i) {
-            const auto& primitive = geometry.primitives[i];
-            const TrianglePushConstants constants{clipFromWorld, {}, solidMesh_->primitiveColors[i],
-                                                  lightDirectionAndAmbient};
-            commands.pushConstants(*solidPipelineLayout_, shaderStages, 0,
-                                   static_cast<std::uint32_t>(sizeof(constants)), &constants);
-            commands.drawIndexed(primitive.indexCount, 1, primitive.firstIndex, 0, 0);
+        for (auto& draw : solidDraws) {
+            const auto& geometry = draw.mesh.geometry;
+            geometry.bind(commands);
+            for (std::size_t i = 0; i < geometry.primitives.size(); ++i) {
+                const auto& primitive = geometry.primitives[i];
+                draw.transform.baseColor = draw.mesh.primitiveColors[i];
+                commands.pushConstants(*solidPipelineLayout_, shaderStages, 0,
+                                       static_cast<std::uint32_t>(sizeof(draw.transform)), &draw.transform);
+                commands.drawIndexed(primitive.indexCount, 1, primitive.firstIndex, 0, 0);
+            }
         }
     }
     debugLines_->draw(commands, clipFromWorld, static_cast<std::uint32_t>(debugVertices.size()));

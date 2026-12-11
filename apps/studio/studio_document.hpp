@@ -28,6 +28,7 @@ class StudioDocument final : public QAbstractListModel {
     Q_PROPERTY(QVector3D selectedPosition READ selectedPosition NOTIFY selectionChanged)
     Q_PROPERTY(QVector3D selectedRotationDegrees READ selectedRotationDegrees NOTIFY selectionChanged)
     Q_PROPERTY(QVector3D selectedScale READ selectedScale NOTIFY selectionChanged)
+    Q_PROPERTY(QString selectedMeshAsset READ selectedMeshAsset NOTIFY selectionChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
 
 public:
@@ -51,6 +52,12 @@ public:
     [[nodiscard]] QQuaternion selectedRotation() const;
     [[nodiscard]] QVector3D selectedRotationDegrees() const;
     [[nodiscard]] QVector3D selectedScale() const;
+    [[nodiscard]] QString selectedMeshAsset() const;
+    struct MeshInstance {
+        kinetik::core::Uuid asset;
+        kinetik::world::AffineMatrix worldFromModel;
+    };
+    [[nodiscard]] std::vector<MeshInstance> meshInstances() const;
     [[nodiscard]] std::optional<QVector3D> selectedWorldPosition() const;
     [[nodiscard]] QString errorMessage() const { return error_; }
 
@@ -71,6 +78,7 @@ public:
     Q_INVOKABLE bool saveScene(const QUrl& file);
     Q_INVOKABLE bool savePrefab(const QUrl& file);
     Q_INVOKABLE bool placePrefab(const QUrl& file);
+    Q_INVOKABLE bool setSelectedMeshAsset(const QString& assetId);
     Q_INVOKABLE bool createEntity(bool asChild);
     Q_INVOKABLE bool deleteSelected();
     Q_INVOKABLE bool setSelectedPosition(double x, double y, double z);
@@ -82,6 +90,7 @@ public:
 
 signals:
     void documentStateChanged();
+    void worldChanged();
     void selectionChanged();
     void errorMessageChanged();
 

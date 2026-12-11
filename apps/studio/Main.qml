@@ -461,6 +461,16 @@ Controls.ApplicationWindow {
                                  (assetList.currentItem?.assetPath.toLowerCase().endsWith(".gltf") ?? false)
                         onClicked: studio.assets.previewGltf(assetList.currentItem.assetId)
                     }
+                    EditorButton {
+                        objectName: "assignMeshControl"
+                        text: qsTr("Assign mesh")
+                        enabled: studio.document.hasSelectedTransform && !studio.assets.busy &&
+                                 (assetList.currentItem?.assetPath.toLowerCase().endsWith(".gltf") ?? false)
+                        onClicked: {
+                            if (studio.document.setSelectedMeshAsset(assetList.currentItem.assetId))
+                                studio.assets.clearPreview()
+                        }
+                    }
                     Controls.TextField {
                         readonly property string selectedAssetId: assetList.currentItem?.assetId ?? ""
                         Layout.fillWidth: true
@@ -606,6 +616,20 @@ Controls.ApplicationWindow {
                         color: studio.mutedText
                     }
                     Controls.Label {
+                        visible: studio.document.selectedMeshAsset.length > 0
+                        Layout.fillWidth: true
+                        text: qsTr("Mesh · %1").arg(studio.document.selectedMeshAsset)
+                        elide: Text.ElideMiddle
+                        Controls.ToolTip.visible: meshHover.hovered
+                        Controls.ToolTip.text: studio.document.selectedMeshAsset
+                        HoverHandler { id: meshHover }
+                    }
+                    EditorButton {
+                        visible: studio.document.selectedMeshAsset.length > 0
+                        text: qsTr("Remove mesh")
+                        onClicked: studio.document.setSelectedMeshAsset("")
+                    }
+                    Controls.Label {
                         visible: studio.document.hasSelection
                         Layout.fillWidth: true
                         elide: Text.ElideMiddle
@@ -707,7 +731,7 @@ Controls.ApplicationWindow {
             }
             Controls.Label {
                 Layout.fillWidth: true
-                text: studio.document.errorMessage
+                text: studio.document.errorMessage || studio.assets.sceneAssetError
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideRight
                 color: "#FFB2AD"

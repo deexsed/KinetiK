@@ -94,13 +94,14 @@ std::optional<core::Uuid> SceneDocument::parentOf(const world::EntityHandle& chi
 
 bool SceneDocument::create(const core::Uuid& id, std::optional<core::Uuid> parent)
 {
-    return record(Create{{id, world::LocalTransform{}, parent}});
+    return record(Create{{id, world::LocalTransform{}, parent, {}}});
 }
 
 bool SceneDocument::erase(const core::Uuid& id)
 {
     const auto selected = entity(id);
-    Erase command{{id, checked(world_->localTransform(selected), "Read scene transform"), {}}, {}};
+    Erase command{{id, checked(world_->localTransform(selected), "Read scene transform"), {},
+                   checked(world_->meshAsset(selected), "Read scene mesh asset")}, {}};
     if (command.entity.local) {
         command.entity.parent = parentOf(selected);
         world_->forEach([&](const world::EntityHandle& candidate, const core::Uuid& candidateId) {
@@ -134,6 +135,15 @@ bool SceneDocument::reparent(const core::Uuid& id, std::optional<core::Uuid> par
     return record(Reparent{id, previous, parent});
 }
 
+bool SceneDocument::setMeshAsset(const core::Uuid& id, std::optional<core::Uuid> asset)
+{
+    const auto previous = checked(world_->meshAsset(entity(id)), "Read scene mesh asset");
+    if (previous == asset) {
+        return false;
+    }
+    return record(SetMeshAsset{id, previous, asset});
+}
+
 std::vector<SceneDocument::EntityState> SceneDocument::prefabSubtree(const world::World& source,
                                                                    std::optional<core::Uuid> root)
 {
@@ -151,11 +161,12 @@ std::vector<SceneDocument::EntityState> SceneDocument::prefabSubtree(const world
             }
             return;
         }
+        const auto meshAsset = checked(source.meshAsset(handle), "Read prefab mesh asset");
         if (root && id == *root) {
-            result.push_back({id, local, {}});
+            result.push_back({id, local, {}, meshAsset});
         } else {
             const auto parent = readParent(source, handle);
-            children[parent].push_back({id, local, parent});
+            children[parent].push_back({id, local, parent, meshAsset});
         }
     });
 
@@ -245,6 +256,9 @@ void SceneDocument::createEntity(world::World& target, const EntityState& state)
         if (parent) {
             checked(target.setParent(created, parent), "Set scene entity parent");
         }
+        if (state.meshAsset) {
+            checked(target.setMeshAsset(created, state.meshAsset), "Set scene mesh asset");
+        }
     } catch (...) {
         checked(target.requestDestroy(created), "Roll back scene entity creation");
         checked(target.flush(), "Roll back scene entity creation");
@@ -324,6 +338,9 @@ void SceneDocument::apply(const Command& command, bool forward)
             const auto& parent = forward ? edit.next : edit.previous;
             checked(world_->setParent(entity(edit.id), parent ? std::optional{entity(*parent)} : std::nullopt),
                     "Reparent scene entity");
+        } else if constexpr (std::is_same_v<Edit, SetMeshAsset>) {
+            checked(world_->setMeshAsset(entity(edit.id), forward ? edit.next : edit.previous),
+                    "Set scene mesh asset");
         }
     }, command);
 }

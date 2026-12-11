@@ -229,9 +229,14 @@ void checkPrefabFiles(const QTemporaryDir& folder)
     const auto prefabFile = std::filesystem::path{prefabPath.toStdWString()};
     const auto scenePath = folder.filePath(QStringLiteral("Карта с экземплярами.json"));
     const auto sceneUrl = QUrl::fromLocalFile(scenePath);
+    const auto meshUuid = QStringLiteral("6a05ad18-3098-4811-a3cb-1480923b969c");
 
     require(document.createEntity(false), "Could not create the prefab root");
     const auto sourceRoot = document.selectedId();
+    require(document.setSelectedMeshAsset(meshUuid) && document.selectedMeshAsset() == meshUuid &&
+                document.undo() && document.selectedMeshAsset().isEmpty() &&
+                document.redo() && document.selectedMeshAsset() == meshUuid,
+            "Assigning a mesh did not form one undoable command");
     require(document.setSelectedPosition(2, 0, 0) && document.createEntity(true), "Could not create the prefab child");
     const auto sourceChild = document.selectedId();
     require(document.setSelectedPosition(1, 0, 0), "Could not set prefab child position");
@@ -245,6 +250,9 @@ void checkPrefabFiles(const QTemporaryDir& folder)
     require(prefab.world->parent(prefab.world->find(sourceChildId).value()).value() ==
                 prefab.world->find(sourceRootId),
             "Prefab JSON did not retain the original local entity IDs and parent");
+    require(prefab.world->meshAsset(prefab.world->find(sourceRootId).value()).value() ==
+                kinetik::core::parseUuid(meshUuid.toStdString()),
+            "Prefab JSON lost its mesh asset UUID");
     require(document.savePrefab(prefabUrl) && kinetik::serialization::loadPrefab(prefabFile).id == prefab.id,
             "Overwriting the prefab changed its stable UUID");
 
@@ -268,8 +276,8 @@ void checkPrefabFiles(const QTemporaryDir& folder)
     for (const auto& instance : {firstInstance, secondInstance}) {
         document.setSelectedId(instance);
         require(document.selectedId() == instance && document.selectedParentId().isEmpty() &&
-                    document.selectedPosition() == QVector3D{2, 0, 0},
-                "Reopened scene did not preserve a placed root's identity and Transform");
+                    document.selectedPosition() == QVector3D{2, 0, 0} && document.selectedMeshAsset() == meshUuid,
+                "Reopened scene did not preserve a placed root, Transform, and mesh");
     }
 }
 

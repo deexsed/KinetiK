@@ -30,9 +30,12 @@ public:
     [[nodiscard]] bool erase(const core::Uuid& id);
     [[nodiscard]] bool setLocalTransform(const core::Uuid& id, const world::LocalTransform& local);
     [[nodiscard]] bool reparent(const core::Uuid& id, std::optional<core::Uuid> parent);
+    // Assigns an external mesh UUID to an entity with a Transform. An empty
+    // value removes the reference. Resource loading belongs to the caller.
+    [[nodiscard]] bool setMeshAsset(const core::Uuid& id, std::optional<core::Uuid> asset);
 
-    // Returns an independent snapshot with template IDs and local TRS preserved
-    // and the selected root detached from its scene parent.
+    // Returns an independent snapshot with template IDs, local TRS and mesh
+    // references preserved. The selected root is detached from its scene parent.
     [[nodiscard]] serialization::LoadedPrefab copyPrefab(const core::Uuid& root, const core::Uuid& prefabId) const;
     // Supply one new entity ID per template entity. IDs are assigned breadth-first
     // starting at the root, sorting siblings by template UUID. Placement is one
@@ -53,6 +56,7 @@ private:
         core::Uuid id;
         std::optional<world::LocalTransform> local;
         std::optional<core::Uuid> parent;
+        std::optional<core::Uuid> meshAsset;
     };
     struct Create { EntityState entity; };
     struct PlacePrefab { std::vector<EntityState> entities; };
@@ -70,7 +74,12 @@ private:
         std::optional<core::Uuid> previous;
         std::optional<core::Uuid> next;
     };
-    using Command = std::variant<Create, Erase, SetTransform, Reparent, PlacePrefab>;
+    struct SetMeshAsset {
+        core::Uuid id;
+        std::optional<core::Uuid> previous;
+        std::optional<core::Uuid> next;
+    };
+    using Command = std::variant<Create, Erase, SetTransform, Reparent, PlacePrefab, SetMeshAsset>;
 
     [[nodiscard]] world::EntityHandle entity(const core::Uuid& id) const;
     [[nodiscard]] std::optional<core::Uuid> parentOf(const world::EntityHandle& child) const;

@@ -5,10 +5,12 @@
 #include <vulkan/vulkan.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace kinetik::serialization {
 struct Mesh;
@@ -69,6 +71,17 @@ public:
     vk::UniqueFramebuffer handle;
 };
 
+struct SolidMeshSource {
+    const serialization::Mesh* mesh;
+    std::span<const std::array<float, 4>> materialColors;
+};
+
+struct SolidMeshInstance {
+    std::size_t meshIndex;
+    // Column-major affine matrix, acting on column vectors. Translation is in metres.
+    std::array<double, 16> worldFromModel;
+};
+
 // All methods are render-thread only. The caller owns the device, targets and
 // submission and any supplied materials, and keeps them and the renderer alive until GPU completion.
 // Recordings are submitted in order on one graphics queue. The indexed demonstration
@@ -89,13 +102,22 @@ public:
     // Invalid material data and GPU resource failures throw and leave the old mesh in place.
     void setSolidMesh(const serialization::Mesh* mesh, std::span<const std::array<float, 4>> materialColors);
 
+    // Replaces the scene's GPU mesh table in source order. Inputs are borrowed only
+    // during upload. Finish all recordings using the old table before calling.
+    // An empty list clears the table. Failures leave the old table in place.
+    void setSolidScene(std::span<const SolidMeshSource> sources);
+
     [[nodiscard]] TriangleFramebuffer framebuffer(vk::ImageView view, vk::Extent2D extent) const;
     void record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
                 std::span<const DebugVertex> debugVertices = {}) const;
     void record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
-                const std::array<float, 16>& clipFromWorld, std::span<const DebugVertex> debugVertices) const;
+                const std::array<float, 16>& clipFromWorld, std::span<const DebugVertex> debugVertices,
+                std::span<const SolidMeshInstance> instances = {}) const;
 
 private:
+    [[nodiscard]] std::unique_ptr<detail::SolidMesh> uploadSolidMesh(const SolidMeshSource& source) const;
+    void ensureSolidPipeline();
+
     static constexpr auto samples_ = vk::SampleCountFlagBits::e4;
     vk::PhysicalDevice adapter_;
     vk::Device device_;
@@ -112,6 +134,7 @@ private:
     vk::UniquePipelineLayout solidPipelineLayout_;
     vk::UniquePipeline solidPipeline_;
     std::unique_ptr<detail::SolidMesh> solidMesh_;
+    std::vector<std::unique_ptr<detail::SolidMesh>> solidScene_;
     std::unique_ptr<detail::DebugLinePass> debugLines_;
 };
 

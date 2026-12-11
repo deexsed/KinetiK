@@ -512,6 +512,46 @@ bool StudioDocument::placePrefab(const QUrl& file)
     });
 }
 
+QString StudioDocument::selectedMeshAsset() const
+{
+    if (selected_) {
+        const auto& world = document_->world();
+        if (const auto entity = world.find(*selected_)) {
+            if (const auto asset = world.meshAsset(*entity); asset && *asset) {
+                return uuidText(**asset);
+            }
+        }
+    }
+    return {};
+}
+
+std::vector<StudioDocument::MeshInstance> StudioDocument::meshInstances() const
+{
+    const auto& world = document_->world();
+    std::vector<MeshInstance> instances;
+    world.forEach([&](const auto& entity, const auto&) {
+        if (const auto asset = world.meshAsset(entity); asset && *asset) {
+            if (const auto matrix = world.worldMatrix(entity)) {
+                instances.push_back({**asset, *matrix});
+            }
+        }
+    });
+    return instances;
+}
+
+bool StudioDocument::setSelectedMeshAsset(const QString& assetId)
+{
+    return attempt([&] {
+        if (!selected_) {
+            throw std::runtime_error{"Select an entity for the mesh"};
+        }
+        const auto asset = assetId.isEmpty() ? std::nullopt : std::optional{parseId(assetId)};
+        if (document_->setMeshAsset(*selected_, asset)) {
+            publishEdit(false);
+        }
+    });
+}
+
 bool StudioDocument::createEntity(bool asChild)
 {
     return attempt([&] {
@@ -644,6 +684,7 @@ void StudioDocument::publishEdit(bool hierarchyChanged)
     }
     emit documentStateChanged();
     emit selectionChanged();
+    emit worldChanged();
 }
 
 void StudioDocument::replaceDocument(std::unique_ptr<SceneDocument> document, const QUrl& url)

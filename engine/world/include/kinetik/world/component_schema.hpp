@@ -10,6 +10,7 @@ namespace kinetik::world {
 // Kind is an in-process discriminator. Scene files use the stable text ID.
 enum class ComponentKind {
     transform,
+    mesh,
 };
 
 struct ComponentSchema {
@@ -19,7 +20,8 @@ struct ComponentSchema {
 };
 
 inline constexpr ComponentSchema transformSchema{ComponentKind::transform, "kinetik.transform", 1};
-inline constexpr std::array componentSchemas{transformSchema};
+inline constexpr ComponentSchema meshSchema{ComponentKind::mesh, "kinetik.mesh", 1};
+inline constexpr std::array componentSchemas{transformSchema, meshSchema};
 
 [[nodiscard]] constexpr const ComponentSchema* findComponentSchema(std::string_view id) noexcept
 {

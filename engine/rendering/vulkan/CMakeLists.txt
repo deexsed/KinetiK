@@ -21,7 +21,7 @@ function(kinetik_compile_scene_shader name filename stage entry)
         OUTPUT "${bytecode}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${shader_directory}"
         COMMAND "${shader_dxc}" -spirv -fspv-target-env=vulkan1.3 -T "${stage}_6_0"
-                -E "${entry}" -Fo "${temporary_bytecode}" "${shader_source}"
+                ${ARGN} -E "${entry}" -Fo "${temporary_bytecode}" "${shader_source}"
         COMMAND "${shader_spirv_val}" --target-env vulkan1.3 "${temporary_bytecode}"
         COMMAND "${CMAKE_COMMAND}" -E rename "${temporary_bytecode}" "${bytecode}"
         DEPENDS "${shader_source}" "${shader_dxc}" "${shader_spirv_val}"
@@ -32,8 +32,8 @@ endfunction()
 
 kinetik_compile_scene_shader(triangle-lit triangle.hlsl vs VSMain)
 kinetik_compile_scene_shader(triangle-lit triangle.hlsl ps PSMain)
-kinetik_compile_scene_shader(triangle-solid triangle.hlsl vs VSSolid)
-kinetik_compile_scene_shader(triangle-solid triangle.hlsl ps PSSolid)
+kinetik_compile_scene_shader(triangle-solid triangle.hlsl vs VSSolid -DKINETIK_SOLID_MESH=1)
+kinetik_compile_scene_shader(triangle-solid triangle.hlsl ps PSSolid -DKINETIK_SOLID_MESH=1)
 kinetik_compile_scene_shader(debug-line debug_line.hlsl vs VSMain)
 kinetik_compile_scene_shader(debug-line debug_line.hlsl ps PSMain)
 
