@@ -9,6 +9,7 @@ Controls.ApplicationWindow {
     id: studio
 
     required property StudioDocument document
+    required property AssetBrowser assets
     property alias debugDraw: viewport.debugDraw
     property alias gridSnap: viewport.gridSnap
     property string pendingAction: ""
@@ -19,6 +20,7 @@ Controls.ApplicationWindow {
     readonly property string sceneTitle: document.fileName.length ? document.fileName : qsTr("Untitled")
     readonly property bool editingTransform: axisX.activeFocus || axisY.activeFocus || axisZ.activeFocus
     readonly property bool documentModalOpen: discardDialog.visible || openDialog.visible || saveDialog.visible
+                                               || assetFolderDialog.visible || importAssetDialog.visible
     readonly property string transformFieldPrefix: viewport.transformTool === VulkanViewport.Rotate ? "rotation"
                                                  : viewport.transformTool === VulkanViewport.Scale ? "scale" : "position"
     readonly property string transformFieldLabel: viewport.transformTool === VulkanViewport.Rotate ? qsTr("Local rotation (°)")
@@ -283,8 +285,14 @@ Controls.ApplicationWindow {
                 anchors.fill: parent
                 anchors.margins: 10
                 spacing: 8
-                PanelTitle { text: qsTr("Hierarchy") }
+                Controls.TabBar {
+                    id: navigationTabs
+                    Layout.fillWidth: true
+                    Controls.TabButton { objectName: "hierarchyTab"; text: qsTr("Hierarchy") }
+                    Controls.TabButton { objectName: "assetsTab"; text: qsTr("Assets") }
+                }
                 RowLayout {
+                    visible: navigationTabs.currentIndex === 0
                     spacing: 5
                     EditorButton {
                         objectName: "createEntityControl"
@@ -302,6 +310,7 @@ Controls.ApplicationWindow {
                 ListView {
                     id: hierarchy
                     objectName: "sceneHierarchy"
+                    visible: navigationTabs.currentIndex === 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
@@ -326,9 +335,99 @@ Controls.ApplicationWindow {
                 }
                 EditorButton {
                     objectName: "deleteEntityControl"
+                    visible: navigationTabs.currentIndex === 0
                     text: qsTr("Delete")
                     enabled: studio.document.hasSelection
                     onClicked: studio.document.deleteSelected()
+                }
+                ColumnLayout {
+                    objectName: "assetPanel"
+                    visible: navigationTabs.currentIndex === 1
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 6
+
+                    RowLayout {
+                        EditorButton {
+                            objectName: "assetFolderControl"
+                            text: qsTr("Folder…")
+                            enabled: !studio.assets.busy
+                            onClicked: assetFolderDialog.open()
+                        }
+                        EditorButton {
+                            objectName: "refreshAssetsControl"
+                            text: qsTr("Refresh")
+                            enabled: studio.assets.rootPath.length > 0 && !studio.assets.busy
+                            onClicked: studio.assets.refresh()
+                        }
+                    }
+                    Controls.Label {
+                        Layout.fillWidth: true
+                        text: studio.assets.rootPath
+                        visible: text.length > 0
+                        elide: Text.ElideMiddle
+                        color: studio.mutedText
+                        Controls.ToolTip.visible: folderHover.hovered && truncated
+                        Controls.ToolTip.text: text
+                        HoverHandler { id: folderHover }
+                    }
+                    EditorButton {
+                        objectName: "importGltfControl"
+                        text: qsTr("Import glTF…")
+                        enabled: studio.assets.rootPath.length > 0 && !studio.assets.busy
+                        onClicked: importAssetDialog.open()
+                    }
+                    ListView {
+                        id: assetList
+                        objectName: "assetList"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        model: studio.assets
+                        currentIndex: -1
+                        activeFocusOnTab: true
+                        keyNavigationEnabled: true
+                        Accessible.name: qsTr("Registered assets")
+                        Controls.ScrollBar.vertical: Controls.ScrollBar {}
+                        delegate: Controls.ItemDelegate {
+                            id: assetRow
+                            required property int index
+                            required property string assetPath
+                            required property string assetId
+                            width: assetList.width
+                            implicitHeight: 28
+                            text: assetPath
+                            highlighted: ListView.isCurrentItem
+                            onClicked: assetList.currentIndex = index
+                            contentItem: Controls.Label {
+                                text: assetRow.text
+                                elide: Text.ElideMiddle
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            Controls.ToolTip.visible: hovered
+                            Controls.ToolTip.text: assetPath
+                        }
+                    }
+                    Controls.TextField {
+                        readonly property string selectedAssetId: assetList.currentItem?.assetId ?? ""
+                        Layout.fillWidth: true
+                        visible: text.length > 0
+                        readOnly: true
+                        selectByMouse: true
+                        text: selectedAssetId
+                        Accessible.name: qsTr("Selected asset UUID")
+                    }
+                    Controls.Label {
+                        Layout.fillWidth: true
+                        text: studio.assets.status || qsTr("Choose the folder that contains your assets.")
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
+                        color: studio.mutedText
+                        Controls.ToolTip.visible: assetStatusHover.hovered && truncated
+                        Controls.ToolTip.text: text
+                        HoverHandler { id: assetStatusHover }
+                    }
                 }
             }
         }
@@ -568,6 +667,20 @@ Controls.ApplicationWindow {
         onActivated: studio.document.redo()
     }
 
+    Dialogs.FileDialog {
+        id: importAssetDialog
+        title: qsTr("Import glTF from the asset folder")
+        currentFolder: studio.assets.root
+        fileMode: Dialogs.FileDialog.OpenFile
+        nameFilters: [qsTr("glTF models (*.gltf)")]
+        onAccepted: studio.assets.importGltf(selectedFile)
+    }
+    Dialogs.FolderDialog {
+        id: assetFolderDialog
+        title: qsTr("Choose the source asset folder")
+        currentFolder: studio.assets.root
+        onAccepted: studio.assets.openRoot(selectedFolder)
+    }
     Dialogs.FileDialog {
         id: openDialog
         objectName: "openSceneDialog"

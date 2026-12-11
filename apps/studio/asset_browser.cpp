@@ -1,0 +1,196 @@
+#include "asset_browser.hpp"
+
+#include <kinetik/core/uuid.hpp>
+#include <kinetik/forge/asset_registry.hpp>
+#include <kinetik/forge/gltf_mesh.hpp>
+
+#include <QDir>
+#include <QPromise>
+
+#include <algorithm>
+#include <filesystem>
+#include <limits>
+#include <stdexcept>
+#include <system_error>
+#include <utility>
+
+namespace {
+
+std::filesystem::path localPath(const QUrl& url)
+{
+    const auto local = url.toLocalFile();
+    const std::filesystem::path path{local.toStdWString()};
+    if (!url.isLocalFile() || url.hasQuery() || url.hasFragment() || local.contains(QChar::Null) ||
+        !path.is_absolute()) {
+        throw std::runtime_error{"Choose an absolute local asset path"};
+    }
+    auto normalized = path.lexically_normal();
+    normalized.make_preferred();
+    return normalized;
+}
+
+} // namespace
+
+AssetBrowser::AssetBrowser(QObject* parent) : QAbstractListModel{parent}
+{
+    worker_.setMaxThreadCount(1);
+    connect(&watcher_, &QFutureWatcher<Result>::finished, this, &AssetBrowser::finish);
+}
+
+AssetBrowser::~AssetBrowser()
+{
+    // Forge jobs cannot be interrupted during publication. Let the owned worker
+    // finish before the watcher and model state are destroyed.
+    worker_.waitForDone();
+}
+
+int AssetBrowser::rowCount(const QModelIndex& parent) const
+{
+    return parent.isValid() ? 0 : static_cast<int>(rows_.size());
+}
+
+QVariant AssetBrowser::data(const QModelIndex& index, int role) const
+{
+    if (!index.isValid() || !checkIndex(index, CheckIndexOption::IndexIsValid | CheckIndexOption::ParentIsInvalid)) {
+        return {};
+    }
+    const auto& row = rows_[static_cast<std::size_t>(index.row())];
+    switch (role) {
+    case AssetId: return row.id;
+    case AssetPath:
+    case Qt::DisplayRole: return row.path;
+    default: return {};
+    }
+}
+
+QHash<int, QByteArray> AssetBrowser::roleNames() const
+{
+    return {{AssetId, "assetId"}, {AssetPath, "assetPath"}};
+}
+
+void AssetBrowser::openRoot(const QUrl& root)
+{
+    if (!busy_) {
+        start(root, {});
+    }
+}
+
+void AssetBrowser::refresh()
+{
+    if (!root_.isEmpty()) {
+        openRoot(root_);
+    }
+}
+
+void AssetBrowser::importGltf(const QUrl& source)
+{
+    if (busy_) {
+        return;
+    }
+    if (root_.isEmpty()) {
+        setStatus(tr("Open an asset folder first."));
+        return;
+    }
+    if (!source.toLocalFile().endsWith(QStringLiteral(".gltf"), Qt::CaseInsensitive)) {
+        setStatus(tr("Choose a .gltf file inside the asset folder."));
+        return;
+    }
+    start(root_, source);
+}
+
+AssetBrowser::Result AssetBrowser::load(const QUrl& root, const QUrl& source) try
+{
+    const auto nativeRoot = localPath(root);
+    auto registry = kinetik::forge::AssetRegistry::scan(nativeRoot);
+    QString status;
+    if (!source.isEmpty()) {
+        const auto nativeSource = localPath(source);
+        const QDir folder{QString::fromStdWString(nativeRoot.generic_wstring())};
+        const auto sourceName = QString::fromStdWString(nativeSource.generic_wstring());
+        auto relative = std::filesystem::path{folder.relativeFilePath(sourceName).toStdWString()};
+        relative.make_preferred();
+        const auto outside = tr("Choose a .gltf file inside the asset folder.");
+        if (relative.empty() || relative.has_root_path() || relative == L"." || *relative.begin() == L"..") {
+            return std::unexpected{outside};
+        }
+        const auto candidate = nativeRoot / relative;
+        // Qt compares Windows path components case-insensitively. Confirm
+        // alternate spellings identify the same file on case-sensitive NTFS too.
+        std::error_code error;
+        if (candidate != nativeSource && !std::filesystem::equivalent(candidate, nativeSource, error)) {
+            return std::unexpected{outside};
+        }
+        const auto mesh = kinetik::forge::importGltfMesh(nativeRoot, relative);
+        static_cast<void>(kinetik::forge::registerAsset(nativeRoot, relative));
+        registry = kinetik::forge::AssetRegistry::scan(nativeRoot);
+        status = tr("Imported %1 (%2 vertices, %3 triangles).")
+                     .arg(QString::fromStdWString(relative.generic_wstring()))
+                     .arg(mesh.vertices.size())
+                     .arg(mesh.indices.size() / 3);
+    }
+    if (registry.assets().size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return std::unexpected{tr("The asset folder contains too many assets.")};
+    }
+    Snapshot snapshot{root, {}, std::move(status)};
+    snapshot.rows.reserve(registry.assets().size());
+    for (const auto& asset : registry.assets()) {
+        snapshot.rows.push_back({QString::fromStdString(kinetik::core::uuidString(asset.id.value)),
+                                 QString::fromStdWString(asset.source.generic_wstring())});
+    }
+    std::ranges::sort(snapshot.rows, {}, &Row::path);
+    if (snapshot.status.isEmpty()) {
+        snapshot.status = tr("Assets: %1").arg(snapshot.rows.size());
+    }
+    return snapshot;
+} catch (const std::exception& error) {
+    return std::unexpected{QString::fromUtf8(error.what())};
+}
+
+void AssetBrowser::start(QUrl root, QUrl source)
+{
+    busy_ = true;
+    emit busyChanged();
+    setStatus(source.isEmpty() ? tr("Scanning assets…") : tr("Importing glTF…"));
+
+    QPromise<Result> promise;
+    watcher_.setFuture(promise.future());
+    // The pool task owns its inputs and never accesses the model or its watcher.
+    worker_.start([promise = std::move(promise), root = std::move(root), source = std::move(source)]() mutable {
+        promise.start();
+        promise.addResult(load(root, source));
+        promise.finish();
+    });
+}
+
+void AssetBrowser::finish()
+{
+    auto future = watcher_.future();
+    if (future.resultCount() == 0) {
+        setStatus(tr("The asset operation ended without a result."));
+    } else {
+        auto result = future.takeResult();
+        if (result) {
+            const bool rootChangedValue = result->root != root_;
+            beginResetModel();
+            root_ = std::move(result->root);
+            rows_ = std::move(result->rows);
+            endResetModel();
+            if (rootChangedValue) {
+                emit rootChanged();
+            }
+            setStatus(std::move(result->status));
+        } else {
+            setStatus(std::move(result.error()));
+        }
+    }
+    busy_ = false;
+    emit busyChanged();
+}
+
+void AssetBrowser::setStatus(QString status)
+{
+    if (status_ != status) {
+        status_ = std::move(status);
+        emit statusChanged();
+    }
+}

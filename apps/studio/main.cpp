@@ -1,5 +1,6 @@
 #include <kinetik/rendering/vulkan_validation.hpp>
 
+#include "asset_browser.hpp"
 #include "studio_document.hpp"
 #include "viewport.hpp"
 #include "workspace_settings.hpp"
@@ -13,6 +14,7 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTest>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -90,6 +92,14 @@ bool exerciseDocument(QQuickWindow& window, StudioDocument& document)
         return false;
     }
     const auto child = document.selectedId();
+    // Selection changes the inspector layout. Click the field after Qt has
+    // presented that layout so the test uses the same hit target as the user.
+    QSignalSpy settled{&window, &QQuickWindow::frameSwapped};
+    window.update();
+    if (settled.isEmpty() && !settled.wait(2'000)) {
+        qCritical("Studio did not present the selected entity inspector");
+        return false;
+    }
     if (!mouse("positionX")) {
         return false;
     }
@@ -391,7 +401,43 @@ bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
            document.saveScene(QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка инспектора.json"))));
 }
 
-bool exerciseWindow(QQuickWindow& window, StudioDocument& document)
+bool exerciseAssetPanel(QQuickWindow& window, AssetBrowser& assets, QDeadlineTimer deadline)
+{
+    const auto find = [&window](const char* name) {
+        return window.findChild<QQuickItem*>(QString::fromLatin1(name));
+    };
+    const auto* tab = find("assetsTab");
+    const auto* hierarchy = find("hierarchyTab");
+    const auto* list = find("assetList");
+    const auto* folder = find("assetFolderControl");
+    const auto* importButton = find("importGltfControl");
+    const auto* refresh = find("refreshAssetsControl");
+    if (!tab || !hierarchy || !list || !folder || !importButton || !refresh ||
+        !QTest::qWaitFor([&assets] { return !assets.busy(); }, deadline)) {
+        return false;
+    }
+
+    clickItem(window, *tab);
+    const bool hasRoot = !assets.root().isEmpty();
+    if (!list->isVisible() || !folder->isEnabled() || importButton->isEnabled() != hasRoot ||
+        refresh->isEnabled() != hasRoot || list->property("count").toInt() != assets.rowCount()) {
+        return false;
+    }
+    if (hasRoot) {
+        const auto count = assets.rowCount();
+        clickItem(window, *refresh);
+        if (!QTest::qWaitFor([&assets] { return !assets.busy(); }, deadline) ||
+            assets.rowCount() != count || list->property("count").toInt() != count) {
+            return false;
+        }
+    }
+    clickItem(window, *hierarchy);
+    const bool passed = !list->isVisible();
+    qInfo("asset_panel=%d registered_assets=%d", passed, assets.rowCount());
+    return passed;
+}
+
+bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets)
 {
     unsigned frames = 0;
     unsigned invalidations = 0;
@@ -423,7 +469,8 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document)
         !exerciseTranslation(window, document) || !waitForFrames("gizmo translation") ||
         !exerciseRotation(window, document) || !waitForFrames("gizmo rotation") ||
         !exerciseScale(window, document) || !waitForFrames("gizmo scale") ||
-        !exerciseInspector(window, document) || !waitForFrames("inspector numeric edit")) {
+        !exerciseInspector(window, document) || !waitForFrames("inspector numeric edit") ||
+        !exerciseAssetPanel(window, assets, deadline)) {
         qCritical("Studio input exercise failed");
         return false;
     }
@@ -460,7 +507,9 @@ int main(int argc, char** argv) try
     const QCommandLineOption exerciseOption{QStringLiteral("exercise"), QStringLiteral("Run the Studio input and lifecycle checks")};
     const QCommandLineOption debugOption{QStringLiteral("debug-draw"), QStringLiteral("Show viewport guides")};
     const QCommandLineOption sceneOption{QStringLiteral("scene"), QStringLiteral("Open an existing scene"), QStringLiteral("file")};
-    parser.addOptions({exerciseOption, debugOption, sceneOption});
+    const QCommandLineOption assetsOption{QStringLiteral("asset-root"), QStringLiteral("Open a source asset folder"),
+                                         QStringLiteral("directory")};
+    parser.addOptions({exerciseOption, debugOption, sceneOption, assetsOption});
     parser.process(app);
     const bool exercising = parser.isSet(exerciseOption);
     std::optional<QTemporaryDir> exerciseDirectory;
@@ -494,7 +543,12 @@ int main(int argc, char** argv) try
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
     qmlRegisterType<Viewport>("KinetiK", 1, 0, "VulkanViewport");
     qmlRegisterUncreatableType<StudioDocument>("KinetiK", 1, 0, "StudioDocument", QStringLiteral("Owned by Studio"));
+    qmlRegisterUncreatableType<AssetBrowser>("KinetiK", 1, 0, "AssetBrowser", QStringLiteral("Owned by Studio"));
     StudioDocument document;
+    AssetBrowser assets;
+    if (parser.isSet(assetsOption)) {
+        assets.openRoot(QUrl::fromLocalFile(QFileInfo{parser.value(assetsOption)}.absoluteFilePath()));
+    }
     if (parser.isSet(sceneOption) && !document.openScene(QUrl::fromLocalFile(QFileInfo{parser.value(sceneOption)}.absoluteFilePath()))) {
         qCritical().noquote() << document.errorMessage();
         return EXIT_FAILURE;
@@ -511,7 +565,8 @@ int main(int argc, char** argv) try
                                      {QStringLiteral("minimumHeight"), minimum.height()},
                                      {QStringLiteral("debugDraw"), workspace.guides},
                                      {QStringLiteral("gridSnap"), workspace.snap},
-                                     {QStringLiteral("document"), QVariant::fromValue(&document)}});
+                                     {QStringLiteral("document"), QVariant::fromValue(&document)},
+                                     {QStringLiteral("assets"), QVariant::fromValue(&assets)}});
         engine.load(QUrl{"qrc:/Main.qml"});
         auto* window = engine.rootObjects().isEmpty() ? nullptr
             : qobject_cast<QQuickWindow*>(engine.rootObjects().front());
@@ -547,7 +602,7 @@ int main(int argc, char** argv) try
                           << "primary_screen=" << QGuiApplication::primaryScreen()->name()
                           << "device_pixel_ratio=" << window->effectiveDevicePixelRatio();
         if (exercising) {
-            QTimer::singleShot(0, window, [window, &document, workspace] {
+            QTimer::singleShot(0, window, [window, &document, &assets, workspace] {
                 auto* viewport = window->findChild<Viewport*>(QStringLiteral("vulkanViewport"));
                 const bool restored = viewport && window->size() == workspace.windowSize &&
                     viewport->debugDraw() == workspace.guides && viewport->gridSnap() && workspace.snap;
@@ -555,7 +610,7 @@ int main(int argc, char** argv) try
                 if (restored) {
                     viewport->setGridSnap(false);
                 }
-                const bool passed = restored && exerciseWindow(*window, document);
+                const bool passed = restored && exerciseWindow(*window, document, assets);
                 window->close();
                 QCoreApplication::exit(passed ? EXIT_SUCCESS : EXIT_FAILURE);
             });

@@ -4,10 +4,16 @@ add_library(kinetik-studio-document STATIC scene_document.cpp)
 target_include_directories(kinetik-studio-document PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(kinetik-studio-document PUBLIC kinetik-scene-format)
 
+add_library(kinetik-studio-assets STATIC asset_browser.cpp asset_browser.hpp)
+set_target_properties(kinetik-studio-assets PROPERTIES AUTOMOC ON)
+target_include_directories(kinetik-studio-assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core
+    PRIVATE kinetik-forge-registry kinetik-forge-gltf)
+
 qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp
     viewport.cpp viewport.hpp workspace_settings.cpp workspace_settings.hpp)
 target_link_libraries(kinetik-studio-spike PRIVATE
-    kinetik-studio-document kinetik-rendering-camera kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+    kinetik-studio-assets kinetik-studio-document kinetik-rendering-camera kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 set_target_properties(kinetik-studio-spike PROPERTIES AUTOMOC ON)
 
 set(studio_logo "${PROJECT_SOURCE_DIR}/assets/branding/studio-dark.svg")
@@ -24,6 +30,13 @@ qt_add_resources(kinetik-studio-spike "studio-spike"
     FILES Main.qml "${studio_logo}" "${studio_icon}" ${studio_icons})
 
 if(BUILD_TESTING)
+    add_executable(kinetik-asset-browser-check "${PROJECT_SOURCE_DIR}/tests/studio/asset_browser.cpp")
+    target_link_libraries(kinetik-asset-browser-check PRIVATE kinetik-studio-assets Qt6::Test)
+    string(SHA256 assets_workspace "${CMAKE_CURRENT_BINARY_DIR}")
+    add_test(NAME studio.asset-browser COMMAND kinetik-asset-browser-check
+        "${PROJECT_SOURCE_DIR}/tests/assets/triangle.gltf"
+        "${PROJECT_SOURCE_DIR}/temp/studio-assets/${assets_workspace}")
+
     add_executable(kinetik-scene-document-check "${PROJECT_SOURCE_DIR}/tests/studio/scene_document.cpp")
     target_link_libraries(kinetik-scene-document-check PRIVATE kinetik-studio-document)
     add_test(NAME studio.scene-document COMMAND kinetik-scene-document-check)
