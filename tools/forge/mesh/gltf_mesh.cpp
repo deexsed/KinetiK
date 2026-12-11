@@ -29,11 +29,9 @@ Number gltfNumber(const char* text, Number invalid)
 #include <kinetik/core/file.hpp>
 #include <nlohmann/json.hpp>
 
-#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
-#endif
 
 #include <algorithm>
 #include <array>
@@ -73,7 +71,6 @@ constexpr std::size_t maxBuffers = 256;
         std::string{reinterpret_cast<const char*>(bytes.data()), bytes.size()}};
 }
 
-#ifdef _WIN32
 bool isDeviceName(const fs::path& component)
 {
     std::wstring_view stem = component.native();
@@ -95,20 +92,14 @@ bool isDeviceName(const fs::path& component)
     return stem.size() == 4 && (matches(stem.substr(0, 3), L"COM") || matches(stem.substr(0, 3), L"LPT")) &&
         std::wstring_view{L"0123456789¹²³"}.contains(stem.back());
 }
-#endif
 
 void requirePathType(const fs::path& path, bool directory)
 {
-#ifdef _WIN32
     const auto flags = GetFileAttributesW(path.c_str());
     const auto typeMatches = ((flags & FILE_ATTRIBUTE_DIRECTORY) != 0) == directory;
-    if (flags == INVALID_FILE_ATTRIBUTES || !typeMatches ||
-        (flags & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) != 0) {
-#else
-    std::error_code error;
-    const auto type = fs::symlink_status(path, error).type();
-    if (error || type != (directory ? fs::file_type::directory : fs::file_type::regular)) {
-#endif
+    const bool valid = flags != INVALID_FILE_ATTRIBUTES && typeMatches &&
+        (flags & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) == 0;
+    if (!valid) {
         fileError(directory ? "Expected a glTF directory without a link" :
                              "Expected a regular glTF file without a link", path);
     }
@@ -129,11 +120,9 @@ fs::path resolveInput(const fs::path& root, const fs::path& relative)
             std::ranges::any_of(name, [](char8_t value) { return value < 32; })) {
             fileError("Invalid glTF path component", relative);
         }
-#ifdef _WIN32
         if (isDeviceName(component)) {
             fileError("Windows device name in glTF input path", relative);
         }
-#endif
     }
     const auto normal = relative.lexically_normal();
     if (!normal.has_filename() || *normal.begin() == ".." || normal == ".") {
@@ -185,7 +174,6 @@ fs::path relativeUri(std::string_view uri)
         }
         bytes.push_back(static_cast<char8_t>(value));
     }
-#ifdef _WIN32
     const int length = static_cast<int>(bytes.size());
     const auto* input = reinterpret_cast<const char*>(bytes.data());
     const int wideSize = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, length, nullptr, 0);
@@ -197,9 +185,6 @@ fs::path relativeUri(std::string_view uri)
         invalid("Cannot decode the glTF buffer URI");
     }
     return fs::path{path};
-#else
-    return fs::path{bytes};
-#endif
 }
 
 void loadEmbedded(cgltf_buffer& buffer, std::string_view uri, const cgltf_options& options)
