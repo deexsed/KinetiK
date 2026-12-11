@@ -121,4 +121,6 @@ kinetik-game-server --map <new-output-directory>/linux-server
 
 Запустите Forge и Sandbox на Windows, а `kinetik-game-server` на Linux. Сверьте `map=`, `revision=` и строки `entity=` в выводе обоих рантаймов. Сервер также печатает число статических коллайдеров. [Контракт пакетов](docs/adr/0022-map-packages.md)
 
+Выбирайте новые выходные каталоги с общим родителем, чтобы повторно использовать `.forge-cache` рядом с пакетами. Forge печатает `meshes_rebuilt` и `meshes_reused`. Удаление кеша инициирует полную пересборку ресурсов.
+
 [Политика платформ](docs/architecture/platform-policy.md) · [Границы модулей](docs/architecture/module-boundaries.md) · [Статус Phase 0](docs/roadmap/phase-0.md) · [Проверки Phase 1](docs/roadmap/phase-1.md)
