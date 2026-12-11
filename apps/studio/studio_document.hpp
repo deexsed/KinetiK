@@ -3,10 +3,13 @@
 #include "scene_document.hpp"
 
 #include <QAbstractListModel>
+#include <QQuaternion>
 #include <QString>
 #include <QUrl>
 #include <QVector3D>
 
+#include <array>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -23,6 +26,8 @@ class StudioDocument final : public QAbstractListModel {
     Q_PROPERTY(bool hasSelectedTransform READ hasSelectedTransform NOTIFY selectionChanged)
     Q_PROPERTY(QString selectedParentId READ selectedParentId NOTIFY selectionChanged)
     Q_PROPERTY(QVector3D selectedPosition READ selectedPosition NOTIFY selectionChanged)
+    Q_PROPERTY(QVector3D selectedRotationDegrees READ selectedRotationDegrees NOTIFY selectionChanged)
+    Q_PROPERTY(QVector3D selectedScale READ selectedScale NOTIFY selectionChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
 
 public:
@@ -43,6 +48,9 @@ public:
     [[nodiscard]] bool hasSelectedTransform() const;
     [[nodiscard]] QString selectedParentId() const;
     [[nodiscard]] QVector3D selectedPosition() const;
+    [[nodiscard]] QQuaternion selectedRotation() const;
+    [[nodiscard]] QVector3D selectedRotationDegrees() const;
+    [[nodiscard]] QVector3D selectedScale() const;
     [[nodiscard]] std::optional<QVector3D> selectedWorldPosition() const;
     [[nodiscard]] QString errorMessage() const { return error_; }
 
@@ -50,6 +58,13 @@ public:
     // in metres as one local transform command on the GUI thread.
     [[nodiscard]] bool canTranslateSelection() const;
     [[nodiscard]] bool translateSelectedWorld(const QString& expectedId, const QVector3D& worldDelta);
+
+    // World directions of the selected entity's local axes, without its own scale.
+    [[nodiscard]] std::optional<std::array<std::array<double, 3>, 3>> selectedLocalAxes() const;
+    // Both edits use a local axis index (0=X, 1=Y, 2=Z) and commit on the GUI thread.
+    // They report rejected edits through errorMessage. Scale uses a positive factor.
+    [[nodiscard]] bool rotateSelectedLocal(const QString& expectedId, std::size_t axis, double radians);
+    [[nodiscard]] bool scaleSelectedLocal(const QString& expectedId, std::size_t axis, double factor);
 
     Q_INVOKABLE bool newScene();
     Q_INVOKABLE bool openScene(const QUrl& file);
@@ -80,6 +95,7 @@ private:
 
     template <class Operation> bool attempt(Operation&& operation);
     [[nodiscard]] std::optional<LocalTransform> selectedTransform() const;
+    [[nodiscard]] LocalTransform transformForEdit(const QString& expectedId) const;
     void applySelectedTransform(const LocalTransform& local);
     void rebuildHierarchy();
     void publishEdit(bool hierarchyChanged);

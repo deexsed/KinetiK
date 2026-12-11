@@ -29,7 +29,7 @@ int role(const StudioDocument& model, const QByteArray& name)
     return model.roleNames().key(name, -1);
 }
 
-void checkWorldTranslation(StudioDocument& document, const QTemporaryDir& folder)
+void checkGizmoTransforms(StudioDocument& document, const QTemporaryDir& folder)
 {
     using kinetik::core::parseUuid;
     using kinetik::world::World;
@@ -41,7 +41,7 @@ void checkWorldTranslation(StudioDocument& document, const QTemporaryDir& folder
     const auto hugeTranslationId = parseUuid("00000000-0000-0000-0000-000000000006");
     constexpr float halfAngle = std::numbers::pi_v<float> / 8.0f;
     const std::array rotation{0.0f, 0.0f, std::sin(halfAngle), std::cos(halfAngle)};
-    const kinetik::world::LocalTransform local{.position = {1, -2, 3}, .rotation = rotation, .scale = {3, 2, 1}};
+    const kinetik::world::LocalTransform local{.position = {1, -2, 3}, .rotation = rotation, .scale = {-3, 0, 1}};
     World world;
     const auto ancestor = world.create(ancestorId).value();
     const auto parent = world.create(parentId).value();
@@ -55,6 +55,11 @@ void checkWorldTranslation(StudioDocument& document, const QTemporaryDir& folder
     world.setLocalTransform(smallScale, {.scale = {1e-37f, 1, 1}}).value();
     world.setParent(parent, ancestor).value();
     world.setParent(child, parent).value();
+    auto unscaled = local;
+    unscaled.scale = {1, 1, 1};
+    world.setLocalTransform(child, unscaled).value();
+    const auto expectedBasis = world.worldMatrix(child).value();
+    world.setLocalTransform(child, local).value();
 
     const auto path = folder.filePath(QStringLiteral("Проверка перемещения.json"));
     {
@@ -65,6 +70,9 @@ void checkWorldTranslation(StudioDocument& document, const QTemporaryDir& folder
     require(document.openScene(file), "Could not open the world-translation scene");
     const auto id = QString::fromStdString(kinetik::core::uuidString(childId));
     document.setSelectedId(id);
+    require(document.selectedScale() == QVector3D{-3, 0, 1} &&
+            (document.selectedRotationDegrees() - QVector3D{0, 0, 45}).length() < 1e-3f,
+            "Inspector did not expose local scale and rotation in degrees");
     const auto origin = document.selectedWorldPosition().value();
     constexpr QVector3D delta{1.5f, -0.25f, 2.0f};
     require(document.canTranslateSelection() && document.translateSelectedWorld(id, delta), "Sheared parent rejected move");
@@ -99,6 +107,69 @@ void checkWorldTranslation(StudioDocument& document, const QTemporaryDir& folder
     require(document.canTranslateSelection() && !document.translateSelectedWorld(id, {100, 0, 0}),
             "Unrepresentable local position was accepted");
     require(document.undo() && !document.canUndo(), "Rejected oversized move modified history");
+
+    const auto axes = document.selectedLocalAxes().value();
+    for (std::size_t axis = 0; axis < axes.size(); ++axis) {
+        const auto offset = 4 * axis;
+        const auto norm = std::hypot(expectedBasis[offset], expectedBasis[offset + 1], expectedBasis[offset + 2]);
+        for (std::size_t component = 0; component < axes[axis].size(); ++component) {
+            require(std::abs(axes[axis][component] - expectedBasis[offset + component] / norm) < 1e-12,
+                    "Local gizmo frame disagrees with the unscaled world matrix under a sheared parent");
+        }
+    }
+    require(document.rotateSelectedLocal(id, 0, 2.0 * std::numbers::pi) && !document.canUndo(),
+            "A complete turn created a command");
+    require(!document.rotateSelectedLocal(id, 3, 1.0) &&
+            !document.rotateSelectedLocal(id, 0, std::numeric_limits<double>::infinity()) &&
+            !document.scaleSelectedLocal(id, 0, 0) && !document.canUndo(), "An invalid edit changed history");
+
+    document.setSelectedId(QString::fromStdString(kinetik::core::uuidString(parentId)));
+    require(!document.rotateSelectedLocal(id, 0, 1.0) && !document.scaleSelectedLocal(id, 0, 2.0) &&
+            !document.canUndo(), "A stale edit changed history");
+    document.setSelectedId(id);
+    require(document.rotateSelectedLocal(id, 0, std::numbers::pi / 2.0) && document.dirty(),
+            "Could not rotate the selected entity about a local axis");
+    const auto rotatedAxes = document.selectedLocalAxes().value();
+    require(rotatedAxes != axes && document.undo() && !document.canUndo() &&
+            document.selectedLocalAxes() == axes && !document.dirty(), "Rotation did not create exactly one command");
+    require(document.redo() && document.selectedLocalAxes() == rotatedAxes, "Rotation could not be redone");
+    require(document.saveScene(file), "Could not save the rotated scene");
+    const auto rotatedScene = kinetik::serialization::loadScene(std::filesystem::path{path.toStdWString()});
+    const auto rotatedChild = rotatedScene.world->find(childId).value();
+    const auto rotated = rotatedScene.world->localTransform(rotatedChild).value().value();
+    const auto halfSqrt = std::sqrt(0.5f);
+    const std::array expectedRotation{rotation[3] * halfSqrt, rotation[2] * halfSqrt,
+                                     rotation[2] * halfSqrt, rotation[3] * halfSqrt};
+    for (std::size_t component = 0; component < expectedRotation.size(); ++component) {
+        require(std::abs(rotated.rotation[component] - expectedRotation[component]) < 1e-6f,
+                "Local rotation did not compose as old rotation times delta");
+    }
+    require(rotated.position == savedLocal.position && rotated.scale == local.scale &&
+            rotatedScene.world->parent(rotatedChild).value() == rotatedScene.world->find(parentId),
+            "Rotation changed other TRS fields or parent");
+
+    require(document.openScene(file), "Could not reset history before scaling");
+    document.setSelectedId(id);
+    require(document.scaleSelectedLocal(id, 0, 1.0) && !document.canUndo(), "Identity factor created a command");
+    require(!document.scaleSelectedLocal(id, 0, std::numeric_limits<double>::max()) &&
+            !document.scaleSelectedLocal(id, 0, std::numeric_limits<double>::denorm_min()) &&
+            !document.canUndo(), "Unrepresentable scale changed history");
+    require(document.scaleSelectedLocal(id, 0, 2.0) && document.dirty() && document.undo() &&
+            !document.canUndo() && !document.dirty(), "Scaling did not create exactly one command");
+    require(document.redo() && document.scaleSelectedLocal(id, 1, 2.0) && document.selectedLocalAxes() == rotatedAxes,
+            "Scale edit changed the local basis or failed to recover a collapsed axis");
+    require(document.saveScene(file), "Could not save the scaled scene");
+    const auto scaledScene = kinetik::serialization::loadScene(std::filesystem::path{path.toStdWString()});
+    const auto scaledChild = scaledScene.world->find(childId).value();
+    const auto scaled = scaledScene.world->localTransform(scaledChild).value().value();
+    require(scaled.scale == std::array{-6.0f, 1.0f, 1.0f} && scaled.rotation == rotated.rotation &&
+            scaled.position == rotated.position && scaledScene.world->parent(scaledChild).value() == scaledScene.world->find(parentId),
+            "Scaling did not preserve the negative sign, recover zero scale, or preserve other fields");
+
+    require(document.reparentSelected(singularText) && !document.selectedLocalAxes(),
+            "Singular parent produced local axes");
+    require(!document.rotateSelectedLocal(id, 0, 1.0) && !document.scaleSelectedLocal(id, 0, 2.0),
+            "Singular parent accepted a local gizmo edit");
 }
 
 } // namespace
@@ -144,7 +215,7 @@ int main(int argc, char** argv) try
             "Invalid scene did not report a diagnostic");
     require(document.rowCount() == 2 && document.url() == file && document.selectedId() == child,
             "Failed open modified the active document");
-    checkWorldTranslation(document, folder);
+    checkGizmoTransforms(document, folder);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

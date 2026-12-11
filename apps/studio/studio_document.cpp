@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -56,6 +57,7 @@ float coordinate(double value)
 }
 
 using Vector = std::array<double, 3>;
+using Axes = std::array<Vector, 3>;
 
 Vector cross(const Vector& a, const Vector& b)
 {
@@ -68,11 +70,14 @@ double dot(const Vector& a, const Vector& b)
 }
 
 struct ParentBasis {
-    std::array<Vector, 3> inverseRows{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    Axes columns{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    Axes inverseRows = columns;
     Vector columnScales{1, 1, 1};
 };
 
-std::optional<ParentBasis> inverseParentBasis(const kinetik::world::World& world, const Uuid& id)
+constexpr double determinantTolerance = 64.0 * std::numeric_limits<double>::epsilon();
+
+std::optional<ParentBasis> invertibleParentBasis(const kinetik::world::World& world, const Uuid& id)
 {
     const auto entity = world.find(id);
     if (!entity) {
@@ -93,9 +98,8 @@ std::optional<ParentBasis> inverseParentBasis(const kinetik::world::World& world
 
     // Equilibrate columns first. Nonuniform scale alone should not make a
     // rotated basis appear singular, nor overflow the cofactor products.
-    std::array<Vector, 3> columns;
-    for (std::size_t axis = 0; axis < columns.size(); ++axis) {
-        auto& column = columns[axis];
+    for (std::size_t axis = 0; axis < basis.columns.size(); ++axis) {
+        auto& column = basis.columns[axis];
         column = {(*matrix)[4 * axis], (*matrix)[4 * axis + 1], (*matrix)[4 * axis + 2]};
         const auto scale = std::max({std::abs(column[0]), std::abs(column[1]), std::abs(column[2])});
         if (scale == 0.0) {
@@ -106,11 +110,11 @@ std::optional<ParentBasis> inverseParentBasis(const kinetik::world::World& world
             component /= scale;
         }
     }
-    const auto& [x, y, z] = columns;
+    const auto& [x, y, z] = basis.columns;
     basis.inverseRows = {cross(y, z), cross(z, x), cross(x, y)};
     const auto determinant = dot(x, basis.inverseRows[0]);
     // Near-collinear equilibrated columns do not define a stable inverse.
-    if (std::abs(determinant) <= 64.0 * std::numeric_limits<double>::epsilon()) {
+    if (std::abs(determinant) <= determinantTolerance) {
         return std::nullopt;
     }
     for (auto& row : basis.inverseRows) {
@@ -119,6 +123,33 @@ std::optional<ParentBasis> inverseParentBasis(const kinetik::world::World& world
         }
     }
     return basis;
+}
+
+std::optional<Vector> worldDirection(const ParentBasis& parent, const Vector& direction)
+{
+    Vector weights;
+    for (std::size_t axis = 0; axis < weights.size(); ++axis) {
+        weights[axis] = parent.columnScales[axis] * std::clamp(direction[axis], -1.0, 1.0);
+    }
+    const auto largest = std::max({std::abs(weights[0]), std::abs(weights[1]), std::abs(weights[2])});
+    if (largest == 0.0) {
+        return std::nullopt;
+    }
+    Vector result{};
+    for (std::size_t axis = 0; axis < weights.size(); ++axis) {
+        const auto weight = weights[axis] / largest;
+        for (std::size_t component = 0; component < result.size(); ++component) {
+            result[component] += weight * parent.columns[axis][component];
+        }
+    }
+    const auto length = std::hypot(result[0], result[1], result[2]);
+    if (length == 0.0) {
+        return std::nullopt;
+    }
+    for (auto& component : result) {
+        component /= length;
+    }
+    return result;
 }
 
 } // namespace
@@ -182,6 +213,18 @@ std::optional<StudioDocument::LocalTransform> StudioDocument::selectedTransform(
     return std::nullopt;
 }
 
+StudioDocument::LocalTransform StudioDocument::transformForEdit(const QString& expectedId) const
+{
+    if (!selected_ || expectedId != selectedId()) {
+        throw std::runtime_error{"Selection changed during the transform edit"};
+    }
+    const auto local = selectedTransform();
+    if (!local) {
+        throw std::runtime_error{"Select an entity with a transform"};
+    }
+    return *local;
+}
+
 bool StudioDocument::hasSelectedTransform() const
 {
     return selectedTransform().has_value();
@@ -204,6 +247,29 @@ QVector3D StudioDocument::selectedPosition() const
 {
     const auto local = selectedTransform();
     return local ? QVector3D{local->position[0], local->position[1], local->position[2]} : QVector3D{};
+}
+
+QQuaternion StudioDocument::selectedRotation() const
+{
+    if (const auto local = selectedTransform()) {
+        const auto& [x, y, z, w] = local->rotation;
+        return {w, x, y, z};
+    }
+    return {};
+}
+
+QVector3D StudioDocument::selectedRotationDegrees() const
+{
+    return selectedRotation().toEulerAngles();
+}
+
+QVector3D StudioDocument::selectedScale() const
+{
+    if (const auto local = selectedTransform()) {
+        const auto& [x, y, z] = local->scale;
+        return {x, y, z};
+    }
+    return {1, 1, 1};
 }
 
 std::optional<QVector3D> StudioDocument::selectedWorldPosition() const
@@ -230,29 +296,117 @@ std::optional<QVector3D> StudioDocument::selectedWorldPosition() const
 
 bool StudioDocument::canTranslateSelection() const
 {
-    return selected_ && selectedTransform() && inverseParentBasis(document_->world(), *selected_);
+    return selected_ && selectedTransform() && invertibleParentBasis(document_->world(), *selected_);
 }
 
 bool StudioDocument::translateSelectedWorld(const QString& expectedId, const QVector3D& worldDelta)
 {
     return attempt([&] {
-        if (!selected_ || expectedId != selectedId()) {
-            throw std::runtime_error{"Selection changed during the move"};
-        }
-        auto local = selectedTransform();
-        if (!local) {
-            throw std::runtime_error{"Select an entity with a transform"};
-        }
-        const auto basis = inverseParentBasis(document_->world(), *selected_);
+        auto local = transformForEdit(expectedId);
+        const auto basis = invertibleParentBasis(document_->world(), *selected_);
         if (!basis) {
             throw std::runtime_error{"The parent transform cannot be inverted for a world-space move"};
         }
         const Vector delta{worldDelta.x(), worldDelta.y(), worldDelta.z()};
-        for (std::size_t axis = 0; axis < local->position.size(); ++axis) {
+        for (std::size_t axis = 0; axis < local.position.size(); ++axis) {
             const auto displacement = dot(basis->inverseRows[axis], delta) / basis->columnScales[axis];
-            local->position[axis] = coordinate(local->position[axis] + displacement);
+            local.position[axis] = coordinate(local.position[axis] + displacement);
         }
-        applySelectedTransform(*local);
+        applySelectedTransform(local);
+    });
+}
+
+std::optional<Axes> StudioDocument::selectedLocalAxes() const
+{
+    const auto local = selectedTransform();
+    if (!local) {
+        return std::nullopt;
+    }
+    const auto parent = invertibleParentBasis(document_->world(), *selected_);
+    if (!parent) {
+        return std::nullopt;
+    }
+
+    const auto& [x, y, z, w] = local->rotation;
+    const Vector quaternionVector{x, y, z};
+    const auto coefficient = 2.0 / (dot(quaternionVector, quaternionVector) + static_cast<double>(w) * w);
+    Axes axes;
+    for (std::size_t axis = 0; axis < axes.size(); ++axis) {
+        Vector direction{};
+        direction[axis] = 1.0;
+        const auto perpendicular = cross(quaternionVector, direction);
+        const auto doubleCross = cross(quaternionVector, perpendicular);
+        for (std::size_t component = 0; component < direction.size(); ++component) {
+            direction[component] += coefficient * (w * perpendicular[component] + doubleCross[component]);
+        }
+        const auto world = worldDirection(*parent, direction);
+        if (!world) {
+            return std::nullopt;
+        }
+        axes[axis] = *world;
+    }
+    const auto& [first, second, third] = axes;
+    if (std::abs(dot(first, cross(second, third))) <= determinantTolerance) {
+        return std::nullopt;
+    }
+    return axes;
+}
+
+bool StudioDocument::rotateSelectedLocal(const QString& expectedId, std::size_t axis, double radians)
+{
+    return attempt([&] {
+        auto local = transformForEdit(expectedId);
+        if (axis >= local.position.size() || !std::isfinite(radians)) {
+            throw std::runtime_error{"Local rotation requires a valid axis and a finite angle"};
+        }
+        if (!invertibleParentBasis(document_->world(), *selected_)) {
+            throw std::runtime_error{"The parent transform cannot be inverted for a local rotation"};
+        }
+        const auto angle = std::remainder(radians, 2.0 * std::numbers::pi);
+        if (angle == 0.0) {
+            return;
+        }
+        Vector delta{};
+        delta[axis] = std::sin(angle / 2.0);
+        const auto deltaW = std::cos(angle / 2.0);
+        const auto& [x, y, z, w] = local.rotation;
+        const Vector vector{x, y, z};
+        const auto productCross = cross(vector, delta);
+        const auto nextW = w * deltaW - dot(vector, delta);
+        Vector next;
+        for (std::size_t component = 0; component < next.size(); ++component) {
+            next[component] = w * delta[component] + deltaW * vector[component] + productCross[component];
+        }
+        const auto length = std::sqrt(dot(next, next) + nextW * nextW);
+        local.rotation = {static_cast<float>(next[0] / length), static_cast<float>(next[1] / length),
+                          static_cast<float>(next[2] / length), static_cast<float>(nextW / length)};
+        applySelectedTransform(local);
+    });
+}
+
+bool StudioDocument::scaleSelectedLocal(const QString& expectedId, std::size_t axis, double factor)
+{
+    return attempt([&] {
+        auto local = transformForEdit(expectedId);
+        if (axis >= local.scale.size() || !std::isfinite(factor) || factor <= 0.0) {
+            throw std::runtime_error{"Local scale requires a valid axis and a positive finite factor"};
+        }
+        if (!invertibleParentBasis(document_->world(), *selected_)) {
+            throw std::runtime_error{"The parent transform cannot be inverted for a local scale edit"};
+        }
+        const auto previous = local.scale[axis];
+        // Multiplication preserves a mirrored axis. An already collapsed axis
+        // uses the relative change so the scale handle can recover it.
+        const auto next = previous == 0.0f ? factor - 1.0 : previous * factor;
+        if (!std::isfinite(next) || std::abs(next) > std::numeric_limits<float>::max()) {
+            throw std::runtime_error{"Local scale is outside the representable range"};
+        }
+        const auto converted = static_cast<float>(next);
+        if (converted == 0.0f && previous != 0.0f) {
+            throw std::runtime_error{"Local scale is outside the representable range"};
+        }
+        local.scale[axis] = converted;
+        applySelectedTransform(local);
     });
 }
 
