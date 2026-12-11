@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -16,6 +17,7 @@ namespace {
 using kinetik::core::parseUuid;
 using kinetik::serialization::loadScene;
 using kinetik::serialization::saveScene;
+using kinetik::world::BoxHalfExtents;
 using kinetik::world::LocalTransform;
 using kinetik::world::World;
 
@@ -25,6 +27,8 @@ constexpr std::string_view childId = "10000000-0000-0000-0000-000000000001";
 constexpr std::string_view emptyId = "20000000-0000-0000-0000-000000000001";
 constexpr std::string_view assetId = "30000000-0000-0000-0000-000000000001";
 constexpr std::string_view validMesh = R"({"type":"kinetik.mesh","version":1,"asset":"30000000-0000-0000-0000-000000000001"})";
+constexpr std::string_view validBox = R"({"type":"kinetik.box_collider","version":1,"halfExtents":[1,2,3]})";
+constexpr BoxHalfExtents halfExtents{1, 2, 3};
 
 constexpr std::string_view validJson = R"({
  "schemaVersion":1,"sceneId":"01234567-89ab-cdef-1234-567890abcdef","entities":[
@@ -87,10 +91,14 @@ void roundtrip(const std::filesystem::path& path)
     source.setLocalTransform(child, childTransform).value();
     source.setParent(child, root).value();
     source.setMeshAsset(child, assetUuid).value();
+    source.setBoxCollider(child, halfExtents).value();
 
     std::ostringstream output;
     saveScene(output, id, source);
     const auto text = output.str();
+    require(text.find("kinetik.transform") < text.find("kinetik.mesh") &&
+                text.find("kinetik.mesh") < text.find("kinetik.box_collider"),
+            "Scene components are not in canonical order");
     require(text.find("\"id\": \"" + std::string{childId}) < text.find("\"id\": \"" + std::string{emptyId}) &&
                 text.find("\"id\": \"" + std::string{emptyId}) < text.find("\"id\": \"" + std::string{parentId}),
             "Scene entity records are not sorted by UUID");
@@ -109,13 +117,16 @@ void roundtrip(const std::filesystem::path& path)
     require(loaded.world->meshAsset(loadedChild).value() == assetUuid &&
                 !loaded.world->meshAsset(loadedEmpty).value(),
             "Scene load changed the mesh references");
+    require(loaded.world->boxCollider(loadedChild).value() == halfExtents &&
+                !loaded.world->boxCollider(loadedEmpty).value(),
+            "Scene load changed the box colliders");
 
     std::ostringstream savedAgain;
     saveScene(savedAgain, loaded.id, *loaded.world);
     require(savedAgain.str() == text, "Scene serialization was not canonical after roundtrip");
 }
 
-void prefabMeshRoundtrip(const std::filesystem::path& path)
+void prefabRoundtrip(const std::filesystem::path& path)
 {
     using kinetik::core::Uuid;
     using kinetik::world::WorldError;
@@ -127,6 +138,9 @@ void prefabMeshRoundtrip(const std::filesystem::path& path)
     const auto noTransform = source.setMeshAsset(root, asset);
     require(!noTransform && noTransform.error() == WorldError::missingTransform,
             "World accepted a mesh without a Transform");
+    const auto boxWithoutTransform = source.setBoxCollider(root, halfExtents);
+    require(!boxWithoutTransform && boxWithoutTransform.error() == WorldError::missingTransform,
+            "World accepted a box without a Transform");
     source.setLocalTransform(root, LocalTransform{}).value();
     const auto zeroUuid = source.setMeshAsset(root, Uuid{});
     require(!zeroUuid && zeroUuid.error() == WorldError::invalidUuid,
@@ -135,10 +149,25 @@ void prefabMeshRoundtrip(const std::filesystem::path& path)
     source.setMeshAsset(root, std::nullopt).value();
     require(!source.meshAsset(root).value(), "World did not clear the mesh");
     source.setMeshAsset(root, asset).value();
+    source.setBoxCollider(root, halfExtents).value();
+    for (const auto invalid : {0.0f, -1.0f, std::numeric_limits<float>::infinity(),
+                               std::numeric_limits<float>::quiet_NaN()}) {
+        const auto set = source.setBoxCollider(root, BoxHalfExtents{1, invalid, 3});
+        require(!set && set.error() == WorldError::invalidCollider &&
+                    source.boxCollider(root).value() == halfExtents,
+                "World accepted an invalid extent or changed the existing collider");
+    }
+    source.setBoxCollider(root, std::nullopt).value();
+    require(!source.boxCollider(root).value(), "World did not clear the collider");
+    source.setBoxCollider(root, halfExtents).value();
     source.forEach([&](const auto& entity, const auto&) {
         const auto cleared = source.setMeshAsset(entity, std::nullopt);
         require(source.meshAsset(entity).value() == asset && !cleared && cleared.error() == WorldError::readInProgress,
                 "Mesh access violated World traversal rules");
+        const auto clearedBox = source.setBoxCollider(entity, std::nullopt);
+        require(source.boxCollider(entity).value() == halfExtents &&
+                    !clearedBox && clearedBox.error() == WorldError::readInProgress,
+                "Collider access violated World traversal rules");
     });
 
     std::ostringstream output;
@@ -148,6 +177,8 @@ void prefabMeshRoundtrip(const std::filesystem::path& path)
     const auto loadedRoot = loaded.world->find(parseUuid(parentId)).value();
     require(loaded.id == id && loaded.world->meshAsset(loadedRoot).value() == asset,
             "Prefab load changed its UUID or mesh reference");
+    require(loaded.world->boxCollider(loadedRoot).value() == halfExtents,
+            "Prefab load changed its box collider");
     std::ostringstream savedAgain;
     kinetik::serialization::savePrefab(savedAgain, loaded.id, *loaded.world);
     require(savedAgain.view() == output.view(), "Prefab serialization was not canonical after roundtrip");
@@ -176,6 +207,16 @@ void rejectsInvalidInput(const std::filesystem::path& path)
                             "entities":[{"id":"90000000-0000-0000-0000-000000000001","components":[null]}]})",
                            "null", validMesh),
                    "Mesh component requires a Transform");
+    const auto withBox = replace(validJson, "\"parent\":null}]", "\"parent\":null}," + std::string{validBox} + "]");
+    expectRejected(path, replace(withBox, "[1,2,3]", "[1,0,3]"), "finite, positive half extents");
+    expectRejected(path, replace(withBox, "[1,2,3]", "[1,2]"), "vector length");
+    expectRejected(path, replace(withBox, validBox, std::string{validBox} + "," + std::string{validBox}),
+                   "duplicate scene component");
+    expectRejected(path,
+                   replace(R"({"schemaVersion":1,"sceneId":"01234567-89ab-cdef-1234-567890abcdef",
+                            "entities":[{"id":"90000000-0000-0000-0000-000000000001","components":[null]}]})",
+                           "null", validBox),
+                   "Box collider requires a Transform");
     expectRejected(path, replace(validJson, "\"position\":[0,0,0]", "\"position\":[0,0]"), "vector length");
     expectRejected(path, replace(validJson, "\"position\":[0,0,0]", "\"position\":[1e40,0,0]"), "float range");
     expectRejected(path, replace(validJson, "\"rotation\":[0,0,0,1]", "\"rotation\":[0,0,0,2]"), "Invalid scene local transform");
@@ -208,7 +249,7 @@ int main(int argc, char** argv) try
     const auto directory = std::filesystem::path{argv[1]} / std::filesystem::path{u8"Сцена 地図 🧪"};
     std::filesystem::create_directories(directory);
     roundtrip(directory / std::filesystem::path{u8"Проверка мира.json"});
-    prefabMeshRoundtrip(directory / std::filesystem::path{u8"Шаблон с мешем.prefab.json"});
+    prefabRoundtrip(directory / std::filesystem::path{u8"Шаблон с мешем и коллизией.prefab.json"});
     rejectsInvalidInput(directory / "invalid.json");
     std::cout << "Scene roundtrip, Unicode paths and input validation passed\n";
     return EXIT_SUCCESS;

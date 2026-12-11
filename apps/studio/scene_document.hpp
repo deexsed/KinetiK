@@ -33,9 +33,10 @@ public:
     // Assigns an external mesh UUID to an entity with a Transform. An empty
     // value removes the reference. Resource loading belongs to the caller.
     [[nodiscard]] bool setMeshAsset(const core::Uuid& id, std::optional<core::Uuid> asset);
+    [[nodiscard]] bool setBoxCollider(const core::Uuid& id, std::optional<world::BoxHalfExtents> box);
 
-    // Returns an independent snapshot with template IDs, local TRS and mesh
-    // references preserved. The selected root is detached from its scene parent.
+    // Returns an independent snapshot with template IDs and components preserved.
+    // The selected root is detached from its scene parent.
     [[nodiscard]] serialization::LoadedPrefab copyPrefab(const core::Uuid& root, const core::Uuid& prefabId) const;
     // Supply one new entity ID per template entity. IDs are assigned breadth-first
     // starting at the root, sorting siblings by template UUID. Placement is one
@@ -57,6 +58,7 @@ private:
         std::optional<world::LocalTransform> local;
         std::optional<core::Uuid> parent;
         std::optional<core::Uuid> meshAsset;
+        std::optional<world::BoxHalfExtents> boxCollider;
     };
     struct Create { EntityState entity; };
     struct PlacePrefab { std::vector<EntityState> entities; };
@@ -79,7 +81,12 @@ private:
         std::optional<core::Uuid> previous;
         std::optional<core::Uuid> next;
     };
-    using Command = std::variant<Create, Erase, SetTransform, Reparent, PlacePrefab, SetMeshAsset>;
+    struct SetBoxCollider {
+        core::Uuid id;
+        std::optional<world::BoxHalfExtents> previous;
+        std::optional<world::BoxHalfExtents> next;
+    };
+    using Command = std::variant<Create, Erase, SetTransform, Reparent, PlacePrefab, SetMeshAsset, SetBoxCollider>;
 
     [[nodiscard]] world::EntityHandle entity(const core::Uuid& id) const;
     [[nodiscard]] std::optional<core::Uuid> parentOf(const world::EntityHandle& child) const;

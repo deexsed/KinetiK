@@ -29,6 +29,10 @@ struct MeshComponent {
     core::Uuid asset;
 };
 
+struct BoxColliderComponent {
+    BoxHalfExtents halfExtents;
+};
+
 bool allFinite(const auto& values)
 {
     return std::ranges::all_of(values, [](const auto value) { return std::isfinite(value); });
@@ -267,6 +271,43 @@ std::expected<std::optional<core::Uuid>, WorldError> World::meshAsset(const Enti
     const auto& registry = std::as_const(impl_->registry);
     if (const auto* mesh = registry.try_get<MeshComponent>(static_cast<entt::entity>(handle.key_))) {
         return mesh->asset;
+    }
+    return std::nullopt;
+}
+
+std::expected<void, WorldError> World::setBoxCollider(const EntityHandle& handle,
+                                                    std::optional<BoxHalfExtents> halfExtents)
+{
+    if (impl_->readers != 0) {
+        return std::unexpected{WorldError::readInProgress};
+    }
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    const auto entity = static_cast<entt::entity>(handle.key_);
+    auto& registry = impl_->registry;
+    if (halfExtents) {
+        if (!std::ranges::all_of(*halfExtents, [](float extent) { return std::isfinite(extent) && extent > 0.0f; })) {
+            return std::unexpected{WorldError::invalidCollider};
+        }
+        if (!registry.all_of<TransformComponent>(entity)) {
+            return std::unexpected{WorldError::missingTransform};
+        }
+        registry.emplace_or_replace<BoxColliderComponent>(entity, BoxColliderComponent{*halfExtents});
+    } else if (registry.all_of<BoxColliderComponent>(entity)) {
+        registry.remove<BoxColliderComponent>(entity);
+    }
+    return {};
+}
+
+std::expected<std::optional<BoxHalfExtents>, WorldError> World::boxCollider(const EntityHandle& handle) const
+{
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    const auto& registry = std::as_const(impl_->registry);
+    if (const auto* box = registry.try_get<BoxColliderComponent>(static_cast<entt::entity>(handle.key_))) {
+        return box->halfExtents;
     }
     return std::nullopt;
 }

@@ -26,6 +26,7 @@ std::string_view describe(world::WorldError error) noexcept
     case capacityExhausted: return "world capacity exhausted";
     case missingTransform: return "entity requires a Transform";
     case invalidTransform: return "transform must be finite with a unit quaternion";
+    case invalidCollider: return "box half-extents must be finite and positive";
     case parentCycle: return "parenting would create a cycle";
     case transformOverflow: return "world transform overflow";
     }
@@ -94,14 +95,15 @@ std::optional<core::Uuid> SceneDocument::parentOf(const world::EntityHandle& chi
 
 bool SceneDocument::create(const core::Uuid& id, std::optional<core::Uuid> parent)
 {
-    return record(Create{{id, world::LocalTransform{}, parent, {}}});
+    return record(Create{{id, world::LocalTransform{}, parent, {}, {}}});
 }
 
 bool SceneDocument::erase(const core::Uuid& id)
 {
     const auto selected = entity(id);
     Erase command{{id, checked(world_->localTransform(selected), "Read scene transform"), {},
-                   checked(world_->meshAsset(selected), "Read scene mesh asset")}, {}};
+                   checked(world_->meshAsset(selected), "Read scene mesh asset"),
+                   checked(world_->boxCollider(selected), "Read scene box collider")}, {}};
     if (command.entity.local) {
         command.entity.parent = parentOf(selected);
         world_->forEach([&](const world::EntityHandle& candidate, const core::Uuid& candidateId) {
@@ -144,6 +146,15 @@ bool SceneDocument::setMeshAsset(const core::Uuid& id, std::optional<core::Uuid>
     return record(SetMeshAsset{id, previous, asset});
 }
 
+bool SceneDocument::setBoxCollider(const core::Uuid& id, std::optional<world::BoxHalfExtents> box)
+{
+    const auto previous = checked(world_->boxCollider(entity(id)), "Read scene box collider");
+    if (previous == box) {
+        return false;
+    }
+    return record(SetBoxCollider{id, previous, box});
+}
+
 std::vector<SceneDocument::EntityState> SceneDocument::prefabSubtree(const world::World& source,
                                                                    std::optional<core::Uuid> root)
 {
@@ -162,11 +173,12 @@ std::vector<SceneDocument::EntityState> SceneDocument::prefabSubtree(const world
             return;
         }
         const auto meshAsset = checked(source.meshAsset(handle), "Read prefab mesh asset");
+        const auto box = checked(source.boxCollider(handle), "Read prefab box collider");
         if (root && id == *root) {
-            result.push_back({id, local, {}, meshAsset});
+            result.push_back({id, local, {}, meshAsset, box});
         } else {
             const auto parent = readParent(source, handle);
-            children[parent].push_back({id, local, parent, meshAsset});
+            children[parent].push_back({id, local, parent, meshAsset, box});
         }
     });
 
@@ -259,6 +271,9 @@ void SceneDocument::createEntity(world::World& target, const EntityState& state)
         if (state.meshAsset) {
             checked(target.setMeshAsset(created, state.meshAsset), "Set scene mesh asset");
         }
+        if (state.boxCollider) {
+            checked(target.setBoxCollider(created, state.boxCollider), "Set scene box collider");
+        }
     } catch (...) {
         checked(target.requestDestroy(created), "Roll back scene entity creation");
         checked(target.flush(), "Roll back scene entity creation");
@@ -341,6 +356,9 @@ void SceneDocument::apply(const Command& command, bool forward)
         } else if constexpr (std::is_same_v<Edit, SetMeshAsset>) {
             checked(world_->setMeshAsset(entity(edit.id), forward ? edit.next : edit.previous),
                     "Set scene mesh asset");
+        } else if constexpr (std::is_same_v<Edit, SetBoxCollider>) {
+            checked(world_->setBoxCollider(entity(edit.id), forward ? edit.next : edit.previous),
+                    "Set scene box collider");
         }
     }, command);
 }

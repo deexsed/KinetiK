@@ -402,7 +402,7 @@ bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
 }
 
 bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets,
-                        const QTemporaryDir& directory, QDeadlineTimer deadline)
+                        const QTemporaryDir& directory, const QUrl& mapOutput, QDeadlineTimer deadline)
 {
     const auto find = [&window](const char* name) {
         return window.findChild<QQuickItem*>(QString::fromLatin1(name));
@@ -420,6 +420,10 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
 
     clickItem(window, *tab);
     const bool hasRoot = !assets.root().isEmpty();
+    if (!mapOutput.isEmpty() && (!hasRoot || assets.rowCount() != 1)) {
+        qCritical("Map exercise output requires an asset root with exactly one model");
+        return false;
+    }
     if (!list->isVisible() || !folder->isEnabled() || importButton->isEnabled() != hasRoot ||
         refresh->isEnabled() != hasRoot || list->property("count").toInt() != assets.rowCount()) {
         return false;
@@ -478,9 +482,11 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
                 return false;
             }
             const auto prefab = QUrl::fromLocalFile(directory.filePath(QStringLiteral("Меш.prefab.json")));
-            const auto map = QUrl::fromLocalFile(directory.filePath(QStringLiteral("Карта с мешем.json")));
-            if (!document.savePrefab(prefab) || !document.placePrefab(prefab) ||
-                document.selectedMeshAsset() != asset || !document.setSelectedPosition(1.8, 0.0, 0.0)) {
+            const auto map = mapOutput.isEmpty()
+                ? QUrl::fromLocalFile(directory.filePath(QStringLiteral("Карта с мешем.json"))) : mapOutput;
+            if (!document.setSelectedBoxCollider(0.5, 0.5, 0.5) || !document.savePrefab(prefab) ||
+                !document.placePrefab(prefab) || document.selectedMeshAsset() != asset ||
+                !document.hasSelectedBoxCollider() || !document.setSelectedPosition(1.8, 0.0, 0.0)) {
                 qCritical().noquote() << document.errorMessage();
                 return false;
             }
@@ -490,7 +496,7 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
                 return false;
             }
             document.setSelectedId(placed);
-            if (document.selectedMeshAsset() != asset) {
+            if (document.selectedMeshAsset() != asset || !document.hasSelectedBoxCollider()) {
                 return false;
             }
             if (auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"))) {
@@ -540,7 +546,7 @@ bool exercisePrefab(QQuickWindow& window, StudioDocument& document, const QTempo
 }
 
 bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets,
-                    const QTemporaryDir& directory)
+                    const QTemporaryDir& directory, const QUrl& mapOutput)
 {
     unsigned frames = 0;
     unsigned invalidations = 0;
@@ -574,7 +580,7 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser
         !exerciseScale(window, document) || !waitForFrames("gizmo scale") ||
         !exerciseInspector(window, document) || !waitForFrames("inspector numeric edit") ||
         !exercisePrefab(window, document, directory) || !waitForFrames("prefab placement") ||
-        !exerciseAssetPanel(window, document, assets, directory, deadline)) {
+        !exerciseAssetPanel(window, document, assets, directory, mapOutput, deadline)) {
         qCritical("Studio input exercise failed");
         return false;
     }
@@ -613,9 +619,19 @@ int main(int argc, char** argv) try
     const QCommandLineOption sceneOption{QStringLiteral("scene"), QStringLiteral("Open an existing scene"), QStringLiteral("file")};
     const QCommandLineOption assetsOption{QStringLiteral("asset-root"), QStringLiteral("Open a source asset folder"),
                                          QStringLiteral("directory")};
-    parser.addOptions({exerciseOption, debugOption, sceneOption, assetsOption});
+    const QCommandLineOption mapOutputOption{QStringLiteral("exercise-map-output"),
+        QStringLiteral("Save the map built by the asset exercise"), QStringLiteral("file")};
+    parser.addOptions({exerciseOption, debugOption, sceneOption, assetsOption, mapOutputOption});
     parser.process(app);
     const bool exercising = parser.isSet(exerciseOption);
+    QUrl mapOutput;
+    if (parser.isSet(mapOutputOption)) {
+        if (!exercising || !parser.isSet(assetsOption) || parser.value(mapOutputOption).isEmpty()) {
+            qCritical("Map exercise output requires --exercise and --asset-root");
+            return EXIT_FAILURE;
+        }
+        mapOutput = QUrl::fromLocalFile(parser.value(mapOutputOption));
+    }
     std::optional<QTemporaryDir> exerciseDirectory;
     std::optional<QSettings> settings;
     if (exercising) {
@@ -729,7 +745,7 @@ int main(int argc, char** argv) try
                           << "primary_screen=" << QGuiApplication::primaryScreen()->name()
                           << "device_pixel_ratio=" << window->effectiveDevicePixelRatio();
         if (exercising) {
-            QTimer::singleShot(0, window, [window, &document, &assets, &exerciseDirectory, workspace] {
+            QTimer::singleShot(0, window, [window, &document, &assets, &exerciseDirectory, workspace, mapOutput] {
                 auto* viewport = window->findChild<Viewport*>(QStringLiteral("vulkanViewport"));
                 const bool restored = viewport && window->size() == workspace.windowSize &&
                     viewport->debugDraw() == workspace.guides && viewport->gridSnap() && workspace.snap;
@@ -737,7 +753,7 @@ int main(int argc, char** argv) try
                 if (restored) {
                     viewport->setGridSnap(false);
                 }
-                const bool passed = restored && exerciseWindow(*window, document, assets, *exerciseDirectory);
+                const bool passed = restored && exerciseWindow(*window, document, assets, *exerciseDirectory, mapOutput);
                 window->close();
                 QCoreApplication::exit(passed ? EXIT_SUCCESS : EXIT_FAILURE);
             });

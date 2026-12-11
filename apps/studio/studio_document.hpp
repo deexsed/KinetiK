@@ -29,6 +29,8 @@ class StudioDocument final : public QAbstractListModel {
     Q_PROPERTY(QVector3D selectedRotationDegrees READ selectedRotationDegrees NOTIFY selectionChanged)
     Q_PROPERTY(QVector3D selectedScale READ selectedScale NOTIFY selectionChanged)
     Q_PROPERTY(QString selectedMeshAsset READ selectedMeshAsset NOTIFY selectionChanged)
+    Q_PROPERTY(bool hasSelectedBoxCollider READ hasSelectedBoxCollider NOTIFY selectionChanged)
+    Q_PROPERTY(QVector3D selectedBoxHalfExtents READ selectedBoxHalfExtents NOTIFY selectionChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
 
 public:
@@ -53,6 +55,8 @@ public:
     [[nodiscard]] QVector3D selectedRotationDegrees() const;
     [[nodiscard]] QVector3D selectedScale() const;
     [[nodiscard]] QString selectedMeshAsset() const;
+    [[nodiscard]] bool hasSelectedBoxCollider() const;
+    [[nodiscard]] QVector3D selectedBoxHalfExtents() const;
     struct MeshInstance {
         kinetik::core::Uuid asset;
         kinetik::world::AffineMatrix worldFromModel;
@@ -79,6 +83,8 @@ public:
     Q_INVOKABLE bool savePrefab(const QUrl& file);
     Q_INVOKABLE bool placePrefab(const QUrl& file);
     Q_INVOKABLE bool setSelectedMeshAsset(const QString& assetId);
+    Q_INVOKABLE bool setSelectedBoxCollider(double x, double y, double z);
+    Q_INVOKABLE bool removeSelectedBoxCollider();
     Q_INVOKABLE bool createEntity(bool asChild);
     Q_INVOKABLE bool deleteSelected();
     Q_INVOKABLE bool setSelectedPosition(double x, double y, double z);
@@ -108,6 +114,8 @@ private:
 
     template <class Operation> bool attempt(Operation&& operation);
     [[nodiscard]] std::optional<LocalTransform> selectedTransform() const;
+    [[nodiscard]] std::optional<kinetik::world::BoxHalfExtents> selectedBox() const;
+    void applySelectedBox(std::optional<kinetik::world::BoxHalfExtents> box);
     [[nodiscard]] LocalTransform transformForEdit(const QString& expectedId) const;
     void applySelectedTransform(const LocalTransform& local);
     void rebuildHierarchy();

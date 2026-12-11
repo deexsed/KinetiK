@@ -44,6 +44,7 @@ struct EntityRecord {
     core::Uuid id;
     std::optional<TransformRecord> transform;
     std::optional<core::Uuid> meshAsset;
+    std::optional<world::BoxHalfExtents> boxCollider;
 };
 
 void requireFields(const Json& value, std::initializer_list<std::string_view> fields, std::string_view context)
@@ -100,22 +101,22 @@ template <std::size_t Count>
 std::array<float, Count> readVector(const Json& input)
 {
     if (!input.is_array() || input.size() != Count) {
-        throw std::runtime_error{"Invalid scene transform vector length"};
+        throw std::runtime_error{"Invalid scene component vector length"};
     }
     std::array<float, Count> result{};
     constexpr auto maxFloat = static_cast<double>(std::numeric_limits<float>::max());
     for (std::size_t i = 0; i < result.size(); ++i) {
         const auto& item = input[i];
         if (!item.is_number()) {
-            throw std::runtime_error{"Scene transform value must be a number"};
+            throw std::runtime_error{"Scene component vector value must be a number"};
         }
         const auto number = item.get<double>();
         if (!std::isfinite(number) || number < -maxFloat || number > maxFloat) {
-            throw std::runtime_error{"Scene transform number is out of float range"};
+            throw std::runtime_error{"Scene component vector number is out of float range"};
         }
         result[i] = static_cast<float>(number);
         if (result[i] == 0.0f && number != 0.0) {
-            throw std::runtime_error{"Scene transform number is out of float range"};
+            throw std::runtime_error{"Scene component vector number is out of float range"};
         }
     }
     return result;
@@ -143,7 +144,7 @@ std::vector<EntityRecord> readEntities(const Json& entities)
         if (!components.is_array() || components.size() > world::componentSchemas.size()) {
             throw std::runtime_error{"Invalid or duplicate scene component"};
         }
-        EntityRecord record{readUuid(entity.at("id")), std::nullopt, std::nullopt};
+        EntityRecord record{readUuid(entity.at("id")), std::nullopt, std::nullopt, std::nullopt};
         for (const auto& component : components) {
             const auto type = component.find("type");
             if (type == component.end()) {
@@ -170,6 +171,13 @@ std::vector<EntityRecord> readEntities(const Json& entities)
                 }
                 requireFields(component, {"type", "version", "asset"}, "the mesh component");
                 record.meshAsset = readUuid(component.at("asset"));
+                break;
+            case world::ComponentKind::boxCollider:
+                if (record.boxCollider) {
+                    throw std::runtime_error{"Invalid or duplicate scene component"};
+                }
+                requireFields(component, {"type", "version", "halfExtents"}, "the box collider component");
+                record.boxCollider = readVector<3>(component.at("halfExtents"));
                 break;
             }
         }
@@ -199,6 +207,13 @@ std::unique_ptr<world::World> makeWorld(const std::vector<EntityRecord>& records
         }
         if (const auto& asset = records[i].meshAsset; asset && !result->setMeshAsset(handles[i], asset)) {
             throw std::runtime_error{"Mesh component requires a Transform and a valid asset UUID"};
+        }
+        if (const auto& box = records[i].boxCollider; box) {
+            if (const auto set = result->setBoxCollider(handles[i], box); !set) {
+                throw std::runtime_error{set.error() == world::WorldError::missingTransform
+                                             ? "Box collider requires a Transform"
+                                             : "Box collider requires finite, positive half extents"};
+            }
         }
     }
     for (std::size_t i = 0; i < records.size(); ++i) {
@@ -234,7 +249,11 @@ std::vector<EntityRecord> readWorldEntities(const world::World& source)
         if (!meshAsset) {
             throw std::runtime_error{"Cannot read scene mesh asset UUID"};
         }
-        EntityRecord record{id, std::nullopt, *meshAsset};
+        const auto collider = source.boxCollider(entity);
+        if (!collider) {
+            throw std::runtime_error{"Cannot read scene box collider"};
+        }
+        EntityRecord record{id, std::nullopt, *meshAsset, *collider};
         if (*transform) {
             record.transform = TransformRecord{**transform, std::nullopt};
             const auto parent = source.parent(entity);
@@ -269,6 +288,10 @@ Json writeEntities(const std::vector<EntityRecord>& records)
         if (const auto& asset = record.meshAsset) {
             components.push_back({{"type", world::meshSchema.id}, {"version", world::meshSchema.version},
                                   {"asset", core::uuidString(*asset)}});
+        }
+        if (const auto& box = record.boxCollider) {
+            components.push_back({{"type", world::boxColliderSchema.id}, {"version", world::boxColliderSchema.version},
+                                  {"halfExtents", *box}});
         }
         entities.push_back({{"id", core::uuidString(record.id)}, {"components", std::move(components)}});
     }

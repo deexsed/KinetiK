@@ -42,6 +42,7 @@ enum class WorldError {
     invalidTransform,
     parentCycle,
     transformOverflow,
+    invalidCollider,
 };
 
 // Right-handed coordinates with +Y up, -Z forward, and positions in metres.
@@ -52,6 +53,9 @@ struct LocalTransform {
 
     bool operator==(const LocalTransform&) const = default;
 };
+
+// Box half extents in local metres, centred at the entity origin.
+using BoxHalfExtents = std::array<float, 3>;
 
 // Column-major 4x4 matrix, indexed by column * 4 + row, acting on column vectors.
 using AffineMatrix = std::array<double, 16>;
@@ -82,6 +86,11 @@ public:
     // caller. Access uses the same entity lifetime and read-scope rules as TRS.
     [[nodiscard]] std::expected<void, WorldError> setMeshAsset(const EntityHandle& handle, std::optional<core::Uuid> asset);
     [[nodiscard]] std::expected<std::optional<core::Uuid>, WorldError> meshAsset(const EntityHandle& handle) const;
+    // Assigns a box with finite, positive half extents, or clears it with nullopt.
+    // Assigning requires a Transform and follows the World mutation rules.
+    [[nodiscard]] std::expected<void, WorldError> setBoxCollider(const EntityHandle& handle,
+                                                                std::optional<BoxHalfExtents> halfExtents);
+    [[nodiscard]] std::expected<std::optional<BoxHalfExtents>, WorldError> boxCollider(const EntityHandle& handle) const;
     // Both entities need transforms. Clearing or changing the parent preserves local TRS.
     [[nodiscard]] std::expected<void, WorldError> setParent(const EntityHandle& child, std::optional<EntityHandle> parent);
     [[nodiscard]] std::expected<std::optional<EntityHandle>, WorldError> parent(const EntityHandle& child) const;

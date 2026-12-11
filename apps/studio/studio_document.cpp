@@ -552,6 +552,54 @@ bool StudioDocument::setSelectedMeshAsset(const QString& assetId)
     });
 }
 
+std::optional<kinetik::world::BoxHalfExtents> StudioDocument::selectedBox() const
+{
+    const auto& world = document_->world();
+    if (selected_) {
+        if (const auto entity = world.find(*selected_)) {
+            return world.boxCollider(*entity).value_or(std::nullopt);
+        }
+    }
+    return std::nullopt;
+}
+
+bool StudioDocument::hasSelectedBoxCollider() const
+{
+    return selectedBox().has_value();
+}
+
+QVector3D StudioDocument::selectedBoxHalfExtents() const
+{
+    if (const auto box = selectedBox()) {
+        return {(*box)[0], (*box)[1], (*box)[2]};
+    }
+    return {};
+}
+
+void StudioDocument::applySelectedBox(std::optional<kinetik::world::BoxHalfExtents> box)
+{
+    if (!selected_) {
+        throw std::runtime_error{"Select an entity for the box collider"};
+    }
+    if (document_->setBoxCollider(*selected_, box)) {
+        publishEdit(false);
+    }
+}
+
+bool StudioDocument::setSelectedBoxCollider(double x, double y, double z)
+{
+    return attempt([&] {
+        constexpr auto diagnostic = "Box collider half-extents must be finite and positive";
+        applySelectedBox(kinetik::world::BoxHalfExtents{
+            representableValue(x, diagnostic), representableValue(y, diagnostic), representableValue(z, diagnostic)});
+    });
+}
+
+bool StudioDocument::removeSelectedBoxCollider()
+{
+    return attempt([&] { applySelectedBox(std::nullopt); });
+}
+
 bool StudioDocument::createEntity(bool asChild)
 {
     return attempt([&] {

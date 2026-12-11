@@ -19,6 +19,7 @@ Controls.ApplicationWindow {
     readonly property color mutedText: "#A8BED1"
     readonly property string sceneTitle: document.fileName.length ? document.fileName : qsTr("Untitled")
     readonly property bool editingTransform: axisX.activeFocus || axisY.activeFocus || axisZ.activeFocus
+                                             || boxX.activeFocus || boxY.activeFocus || boxZ.activeFocus
     readonly property bool documentModalOpen: discardDialog.visible || openDialog.visible || saveDialog.visible
                                                || assetFolderDialog.visible || importAssetDialog.visible
                                                || savePrefabDialog.visible || placePrefabDialog.visible || prefabMenu.visible
@@ -91,6 +92,22 @@ Controls.ApplicationWindow {
         axisZ.setValue(value.z)
     }
 
+    function syncBox() {
+        const value = document.selectedBoxHalfExtents
+        boxX.setValue(value.x)
+        boxY.setValue(value.y)
+        boxZ.setValue(value.z)
+    }
+
+    function applyBox() {
+        if (applyBoxControl.enabled) {
+            const original = document.selectedBoxHalfExtents
+            if (document.setSelectedBoxCollider(boxX.editedValue(original.x), boxY.editedValue(original.y),
+                                                boxZ.editedValue(original.z)))
+                syncBox()
+        }
+    }
+
     function applyTransform() {
         if (!applyTransformControl.enabled)
             return
@@ -111,12 +128,16 @@ Controls.ApplicationWindow {
             requestAction("close")
         }
     }
-    Component.onCompleted: syncTransform()
+    Component.onCompleted: {
+        syncTransform()
+        syncBox()
+    }
 
     Connections {
         target: studio.document
         function onSelectionChanged() {
             studio.syncTransform()
+            studio.syncBox()
             parentChoice.currentIndex = -1
         }
     }
@@ -166,6 +187,7 @@ Controls.ApplicationWindow {
     component CoordinateField: Controls.TextField {
         id: field
         property bool edited: false
+        property bool boxField: false
 
         function setValue(value: real) {
             text = studio.document.hasSelectedTransform ? Number(value.toPrecision(7)).toString() : ""
@@ -181,7 +203,7 @@ Controls.ApplicationWindow {
         leftPadding: 8
         rightPadding: 8
         onTextEdited: edited = true
-        onAccepted: studio.applyTransform()
+        onAccepted: boxField ? studio.applyBox() : studio.applyTransform()
         background: Rectangle {
             implicitHeight: 29
             radius: 4
@@ -709,6 +731,42 @@ Controls.ApplicationWindow {
                             text: qsTr("Make root")
                             enabled: studio.document.selectedParentId.length > 0
                             onClicked: studio.document.reparentSelected("")
+                        }
+                    }
+                    Rectangle { visible: studio.document.hasSelectedTransform; Layout.fillWidth: true; Layout.preferredHeight: 1; color: studio.edgeColor }
+                    EditorButton {
+                        objectName: "addBoxColliderControl"
+                        visible: studio.document.hasSelectedTransform && !studio.document.hasSelectedBoxCollider
+                        text: qsTr("Add box collider")
+                        onClicked: studio.document.setSelectedBoxCollider(0.5, 0.5, 0.5)
+                    }
+                    Controls.Label {
+                        visible: studio.document.hasSelectedBoxCollider
+                        text: qsTr("Box half-extents (m)")
+                    }
+                    GridLayout {
+                        visible: studio.document.hasSelectedBoxCollider
+                        Layout.fillWidth: true
+                        columns: 2
+                        Controls.Label { text: "X"; color: "#F79391" }
+                        CoordinateField { id: boxX; boxField: true; Layout.fillWidth: true; Accessible.name: qsTr("Box half-extent, X") }
+                        Controls.Label { text: "Y"; color: "#86D9AB" }
+                        CoordinateField { id: boxY; boxField: true; Layout.fillWidth: true; Accessible.name: qsTr("Box half-extent, Y") }
+                        Controls.Label { text: "Z"; color: "#91BDF2" }
+                        CoordinateField { id: boxZ; boxField: true; Layout.fillWidth: true; Accessible.name: qsTr("Box half-extent, Z") }
+                    }
+                    RowLayout {
+                        visible: studio.document.hasSelectedBoxCollider
+                        EditorButton {
+                            id: applyBoxControl
+                            text: qsTr("Apply")
+                            enabled: parent.visible && boxX.acceptableInput && boxY.acceptableInput && boxZ.acceptableInput
+                                     && (boxX.edited || boxY.edited || boxZ.edited)
+                            onClicked: studio.applyBox()
+                        }
+                        EditorButton {
+                            text: qsTr("Remove box")
+                            onClicked: studio.document.removeSelectedBoxCollider()
                         }
                     }
                 }

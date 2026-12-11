@@ -237,6 +237,13 @@ void checkPrefabFiles(const QTemporaryDir& folder)
                 document.undo() && document.selectedMeshAsset().isEmpty() &&
                 document.redo() && document.selectedMeshAsset() == meshUuid,
             "Assigning a mesh did not form one undoable command");
+    const QVector3D box{0.5f, 2.0f, 1.25f};
+    require(document.setSelectedBoxCollider(box.x(), box.y(), box.z()) && document.hasSelectedBoxCollider() &&
+                document.selectedBoxHalfExtents() == box && document.undo() &&
+                !document.hasSelectedBoxCollider() && document.redo() && document.selectedBoxHalfExtents() == box,
+            "Assigning a box collider did not form one undoable command");
+    require(!document.setSelectedBoxCollider(0.0, 1.0, 1.0) && document.selectedBoxHalfExtents() == box,
+            "Invalid box collider changed the selected component");
     require(document.setSelectedPosition(2, 0, 0) && document.createEntity(true), "Could not create the prefab child");
     const auto sourceChild = document.selectedId();
     require(document.setSelectedPosition(1, 0, 0), "Could not set prefab child position");
@@ -253,6 +260,9 @@ void checkPrefabFiles(const QTemporaryDir& folder)
     require(prefab.world->meshAsset(prefab.world->find(sourceRootId).value()).value() ==
                 kinetik::core::parseUuid(meshUuid.toStdString()),
             "Prefab JSON lost its mesh asset UUID");
+    require(prefab.world->boxCollider(prefab.world->find(sourceRootId).value()).value() ==
+                kinetik::world::BoxHalfExtents{box.x(), box.y(), box.z()},
+            "Prefab JSON lost its authored box collider");
     require(document.savePrefab(prefabUrl) && kinetik::serialization::loadPrefab(prefabFile).id == prefab.id,
             "Overwriting the prefab changed its stable UUID");
 
@@ -276,8 +286,9 @@ void checkPrefabFiles(const QTemporaryDir& folder)
     for (const auto& instance : {firstInstance, secondInstance}) {
         document.setSelectedId(instance);
         require(document.selectedId() == instance && document.selectedParentId().isEmpty() &&
-                    document.selectedPosition() == QVector3D{2, 0, 0} && document.selectedMeshAsset() == meshUuid,
-                "Reopened scene did not preserve a placed root, Transform, and mesh");
+                    document.selectedPosition() == QVector3D{2, 0, 0} && document.selectedMeshAsset() == meshUuid &&
+                    document.selectedBoxHalfExtents() == box,
+                "Reopened scene did not preserve a placed root, Transform, mesh, and box");
     }
 }
 

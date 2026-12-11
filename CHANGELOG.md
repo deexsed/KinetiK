@@ -11,6 +11,7 @@
 - Предпросмотр glTF с непрозрачными однотонными материалами во Vulkan viewport Studio.
 - Сохранение и размещение иерархий prefab в Studio с Undo/Redo.
 - Привязка glTF-мешей к сущностям и prefab по UUID ресурса.
+- Редактирование Box Collider в Studio и сохранение коллайдеров в сценах и prefab.
 
 ### Changed
 
