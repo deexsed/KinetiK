@@ -1,0 +1,50 @@
+namespace kinetik.serialization.mapfb;
+
+enum Target : ubyte {
+  Unknown = 0,
+  Client = 1,
+  Server = 2
+}
+
+struct Uuid {
+  bytes:[ubyte:16];
+}
+
+struct Digest {
+  bytes:[ubyte:32];
+}
+
+struct LinearRgba {
+  r:float;
+  g:float;
+  b:float;
+  a:float;
+}
+
+struct Instance {
+  entity_id:Uuid;
+  asset_id:Uuid;
+  world_from_model:[double:16];
+}
+
+table Mesh {
+  asset_id:Uuid (required);
+  content_hash:Digest (required);
+  material_colors:[LinearRgba] (required);
+}
+
+table MapPackage {
+  version:ushort;
+  target:Target;
+  map_id:Uuid (required);
+  revision:Digest (required);
+  checksum:Digest (required);
+  entity_ids:[Uuid] (required);
+  collision_revision:Digest;
+  meshes:[Mesh] (required);
+  instances:[Instance] (required);
+}
+
+root_type MapPackage;
+file_identifier "KMAP";
+file_extension "kmap";

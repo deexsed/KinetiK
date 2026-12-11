@@ -12,6 +12,7 @@
 - Сохранение и размещение иерархий prefab в Studio с Undo/Redo.
 - Привязка glTF-мешей к сущностям и prefab по UUID ресурса.
 - Редактирование Box Collider в Studio и сохранение коллайдеров в сценах и prefab.
+- Сборка клиентского и серверного пакетов карты одной ревизии и загрузка в Windows Sandbox и Linux Server.
 
 ### Changed
 

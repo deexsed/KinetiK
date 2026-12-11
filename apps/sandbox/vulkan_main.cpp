@@ -1,6 +1,10 @@
+#include <kinetik/core/file.hpp>
+#include <kinetik/rendering/editor_camera.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
 #include <kinetik/rendering/vulkan_validation.hpp>
+#include <kinetik/serialization/map_package.hpp>
+#include <kinetik/serialization/mesh.hpp>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -14,13 +18,17 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <print>
 #include <span>
+#include <spanstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -28,6 +36,11 @@
 
 namespace {
 
+namespace serialization = kinetik::serialization;
+using kinetik::core::uuidString;
+using kinetik::rendering::EditorCamera;
+using kinetik::rendering::SolidMeshInstance;
+using kinetik::rendering::SolidMeshSource;
 using kinetik::rendering::TriangleRenderer;
 using kinetik::rendering::Timings;
 using kinetik::rendering::VulkanValidation;
@@ -38,24 +51,27 @@ struct SandboxOptions {
     bool exercise = false;
     bool debugDraw = false;
     std::filesystem::path resourceDirectory;
+    std::filesystem::path mapDirectory;
 };
 
 SandboxOptions parseOptions(int argc, char** argv)
 {
-    constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] [--resources <directory>]";
+    constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] "
+                           "[--resources <directory>] [--map <windows-client directory>]";
     SandboxOptions options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument{argv[index]};
-        if (argument == "--resources") {
-            if (!options.resourceDirectory.empty() || ++index == argc) {
+        if (argument == "--resources" || argument == "--map") {
+            auto& path = argument == "--resources" ? options.resourceDirectory : options.mapDirectory;
+            if (!path.empty() || ++index == argc) {
                 throw std::runtime_error{usage};
             }
             const std::string_view directory{argv[index]};
             if (directory.empty() || directory.starts_with("--")) {
                 throw std::runtime_error{usage};
             }
-            // SDL supplies command-line arguments in UTF-8 on Windows.
-            options.resourceDirectory = std::u8string{directory.begin(), directory.end()};
+            // SDL converts Windows' native command line to UTF-8.
+            path = std::u8string{directory.begin(), directory.end()};
         } else if (argument == "--exercise" && !options.exercise) {
             options.exercise = true;
         } else if (argument == "--debug-draw" && !options.debugDraw) {
@@ -81,6 +97,113 @@ SandboxOptions parseOptions(int argc, char** argv)
     }
     options.resourceDirectory = std::filesystem::absolute(options.resourceDirectory);
     return options;
+}
+
+struct Bounds {
+    static constexpr auto infinity = std::numeric_limits<double>::infinity();
+    std::array<double, 3> minimum{infinity, infinity, infinity};
+    std::array<double, 3> maximum{-infinity, -infinity, -infinity};
+
+    void include(const Bounds& local, const std::array<double, 16>& worldFromModel)
+    {
+        for (std::size_t row = 0; row < 3; ++row) {
+            auto low = worldFromModel[12 + row];
+            auto high = low;
+            for (std::size_t column = 0; column < 3; ++column) {
+                const auto scale = worldFromModel[4 * column + row];
+                const auto first = scale * local.minimum[column];
+                const auto last = scale * local.maximum[column];
+                low += std::min(first, last);
+                high += std::max(first, last);
+            }
+            if (std::max(std::abs(low), std::abs(high)) > std::numeric_limits<float>::max()) {
+                throw std::runtime_error{"Map mesh world coordinates exceed the GPU float range"};
+            }
+            minimum[row] = std::min(minimum[row], low);
+            maximum[row] = std::max(maximum[row], high);
+        }
+    }
+};
+
+struct ClientMap {
+    serialization::MapPackage manifest;
+    std::vector<serialization::Mesh> meshes;
+    std::vector<SolidMeshInstance> instances;
+    std::array<float, 3> centre{};
+    double radius{};
+    std::uint64_t primitives{};
+    std::uint64_t triangles{};
+
+    void upload(TriangleRenderer& renderer) const
+    {
+        std::vector<SolidMeshSource> sources;
+        sources.reserve(meshes.size());
+        for (std::size_t index = 0; index < meshes.size(); ++index) {
+            sources.push_back({&meshes[index], manifest.meshes[index].materialColors});
+        }
+        renderer.setSolidScene(sources);
+    }
+};
+
+ClientMap loadClientMap(const std::filesystem::path& directory)
+{
+    ClientMap map{};
+    map.manifest = serialization::readMapPackage(directory / "manifest.kmap");
+    if (map.manifest.target != serialization::MapTarget::client) {
+        throw std::runtime_error{"Sandbox needs a client map package"};
+    }
+
+    // A KMSH file at the format's vertex, index and primitive limits fits within 64 MiB.
+    constexpr std::size_t maxMeshFileBytes = 64 * 1024 * 1024;
+    std::vector<Bounds> localBounds;
+    localBounds.reserve(map.manifest.meshes.size());
+    map.meshes.reserve(map.manifest.meshes.size());
+    for (const auto& resource : map.manifest.meshes) {
+        const auto assetId = uuidString(resource.assetId);
+        const auto file = directory / "meshes" / (assetId + ".kmesh");
+        auto bytes = kinetik::core::readBoundedFile(file, 1, maxMeshFileBytes);
+        if (!bytes) {
+            throw std::runtime_error{"Cannot read the map mesh " + assetId};
+        }
+        if (serialization::mapContentHash(*bytes) != resource.contentHash) {
+            throw std::runtime_error{"Map mesh content hash mismatch for " + assetId};
+        }
+        std::ispanstream stream{std::span{reinterpret_cast<char*>(bytes->data()), bytes->size()}};
+        auto& mesh = map.meshes.emplace_back(serialization::readMesh(stream));
+        auto& bounds = localBounds.emplace_back();
+        for (const auto index : mesh.indices) {
+            const auto& position = mesh.vertices[index].position;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                const auto value = static_cast<double>(position[axis]);
+                bounds.minimum[axis] = std::min(bounds.minimum[axis], value);
+                bounds.maximum[axis] = std::max(bounds.maximum[axis], value);
+            }
+        }
+    }
+
+    Bounds worldBounds;
+    map.instances.reserve(map.manifest.instances.size());
+    for (const auto& instance : map.manifest.instances) {
+        // The manifest decoder guarantees ascending assets and validates instance references.
+        const auto resource = std::ranges::lower_bound(map.manifest.meshes, instance.assetId, {},
+                                                       &serialization::MapMesh::assetId);
+        const auto index = static_cast<std::size_t>(resource - map.manifest.meshes.begin());
+        map.instances.push_back({index, instance.worldFromModel});
+        worldBounds.include(localBounds[index], instance.worldFromModel);
+        map.primitives += map.meshes[index].primitives.size();
+        map.triangles += map.meshes[index].indices.size() / 3;
+    }
+    if (!map.instances.empty()) {
+        std::array<double, 3> extent{};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const auto low = worldBounds.minimum[axis];
+            const auto high = worldBounds.maximum[axis];
+            map.centre[axis] = static_cast<float>(std::midpoint(low, high));
+            extent[axis] = std::max(high - map.centre[axis], map.centre[axis] - low);
+        }
+        map.radius = std::hypot(extent[0], extent[1], extent[2]);
+    }
+    return map;
 }
 
 struct Video final {
@@ -163,7 +286,7 @@ struct Swapchain {
 Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::SurfaceKHR surface,
                           vk::Extent2D requested, vk::SwapchainKHR previous,
                           const std::filesystem::path& resourceDirectory,
-                          const kinetik::rendering::TriangleMaterials& materials)
+                          const kinetik::rendering::TriangleMaterials* materials)
 {
     const auto capabilities = adapter.device.getSurfaceCapabilitiesKHR(surface);
     const auto formats = adapter.device.getSurfaceFormatsKHR(surface);
@@ -210,7 +333,7 @@ Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::Surface
          vk::ImageUsageFlagBits::eColorAttachment, vk::SharingMode::eExclusive, {},
          capabilities.currentTransform, *alpha, vk::PresentModeKHR::eFifo, true, previous});
     result.renderer = std::make_unique<TriangleRenderer>(adapter.device, device, format.format,
-                                                         vk::ImageLayout::ePresentSrcKHR, resourceDirectory, &materials);
+                                                         vk::ImageLayout::ePresentSrcKHR, resourceDirectory, materials);
     for (const auto image : device.getSwapchainImagesKHR(*result.handle)) {
         auto view = device.createImageViewUnique(
             {{}, image, vk::ImageViewType::e2D, format.format, {},
@@ -232,7 +355,8 @@ private:
     vk::Device device_;
 };
 
-unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface, const SandboxOptions& options)
+unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR surface, const SandboxOptions& options,
+                   const ClientMap* map)
 {
     const auto frameLimit = options.frames;
     const auto exercise = options.exercise;
@@ -253,8 +377,10 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     constexpr auto swapchainExtension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     auto device = adapter.device.createDeviceUnique({{}, queueInfo, {}, swapchainExtension});
     const auto queue = device->getQueue(adapter.queueFamily, 0);
-    const kinetik::rendering::TriangleMaterials materials{adapter.device, *device, queue,
-                                                         adapter.queueFamily, resourceDirectory};
+    std::optional<kinetik::rendering::TriangleMaterials> materials;
+    if (!map) {
+        materials.emplace(adapter.device, *device, queue, adapter.queueFamily, resourceDirectory);
+    }
     const auto pool = device->createCommandPoolUnique(
         {vk::CommandPoolCreateFlagBits::eResetCommandBuffer, adapter.queueFamily});
     const auto buffers = device->allocateCommandBuffersUnique({*pool, vk::CommandBufferLevel::ePrimary, 1});
@@ -278,6 +404,11 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     Timings frameMs, cpuMs, gpuMs;
     const auto tickMask = UINT64_MAX >> (64 - adapter.timestampBits);
     std::optional<Clock::time_point> restoreAt;
+    EditorCamera mapCamera;
+    std::array<float, 16> mapViewProjection{};
+    if (map && map->centre != std::array<float, 3>{} && !mapCamera.frame(map->centre)) {
+        throw std::runtime_error{"Map centre is outside the editor camera's supported range"};
+    }
     while (!quit) {
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
@@ -331,7 +462,16 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                       << " pixel_density=" << SDL_GetWindowPixelDensity(window) << '\n';
             auto next = createSwapchain(adapter, *device, surface,
                 {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
-                swapchain ? *swapchain->handle : vk::SwapchainKHR{}, resourceDirectory, materials);
+                swapchain ? *swapchain->handle : vk::SwapchainKHR{}, resourceDirectory,
+                materials ? &*materials : nullptr);
+            if (map) {
+                map->upload(*next.renderer);
+                const auto aspect = static_cast<float>(next.extent.width) / static_cast<float>(next.extent.height);
+                if (!map->instances.empty()) {
+                    (void)mapCamera.frameSphere(map->centre, map->radius, aspect);
+                }
+                mapViewProjection = mapCamera.viewProjection(aspect);
+            }
             swapchain.emplace(std::move(next));
             rebuild = false;
             previousFrame = Clock::now();
@@ -357,9 +497,14 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         commands.resetQueryPool(*queries, 0, 2);
         commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries, 0);
         const auto& target = swapchain->images.at(index);
-        const auto guides = debugDraw ? kinetik::rendering::triangleSceneDebugVertices()
+        const auto guides = debugDraw && !map ? kinetik::rendering::triangleSceneDebugVertices()
                                       : std::span<const kinetik::rendering::DebugVertex>{};
-        swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent, guides);
+        if (map) {
+            swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent,
+                                        mapViewProjection, guides, map->instances);
+        } else {
+            swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent, guides);
+        }
         commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries, 1);
         commands.end();
         const vk::PipelineStageFlags color = vk::PipelineStageFlagBits::eColorAttachmentOutput;
@@ -437,11 +582,11 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     return rendered;
 }
 
-std::optional<unsigned> runSandbox(const SandboxOptions& options)
+std::optional<unsigned> runSandbox(const SandboxOptions& options, const ClientMap* map)
 {
     const Video video;
     const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{
-        SDL_CreateWindow("KinetiK - Vulkan triangle", 960, 540,
+        SDL_CreateWindow(map ? "KinetiK - Map" : "KinetiK - Vulkan triangle", 960, 540,
                          SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
                              SDL_WINDOW_HIDDEN),
         SDL_DestroyWindow};
@@ -488,7 +633,7 @@ std::optional<unsigned> runSandbox(const SandboxOptions& options)
             throw std::runtime_error{SDL_GetError()};
         }
         const vk::UniqueSurfaceKHR surface{vk::SurfaceKHR{rawSurface}, {*instance}};
-        rendered = runWindow(window.get(), *instance, *surface, options);
+        rendered = runWindow(window.get(), *instance, *surface, options, map);
     }
     const auto errors = validation.errors();
     std::cout << "validation_errors=" << errors << '\n';
@@ -504,17 +649,29 @@ int main(int argc, char** argv)
 {
     try {
         const auto options = parseOptions(argc, argv);
+        const auto map = options.mapDirectory.empty() ? std::nullopt : std::optional{loadClientMap(options.mapDirectory)};
         const auto resourceDirectoryUtf8 = options.resourceDirectory.u8string();
         std::println("resource_directory={}", reinterpret_cast<const char*>(resourceDirectoryUtf8.c_str()));
-        if (!runSandbox(options)) {
+        const auto rendered = runSandbox(options, map ? &*map : nullptr);
+        if (!rendered) {
             return EXIT_FAILURE;
+        }
+        if (map) {
+            std::println("map={} revision={}", uuidString(map->manifest.mapId),
+                         serialization::revisionHex(map->manifest.revision));
+            for (const auto& entity : map->manifest.entityIds) {
+                std::println("entity={}", uuidString(entity));
+            }
+            std::println("frames={} rendered_meshes={} rendered_instances={} draw_calls_per_frame={} triangles_per_frame={}",
+                         *rendered, *rendered ? map->meshes.size() : 0, *rendered ? map->instances.size() : 0,
+                         *rendered ? map->primitives : 0, *rendered ? map->triangles : 0);
         }
         if (options.exercise) {
             constexpr unsigned recreatedFrames = 60;
             auto recreated = options;
             recreated.frames = recreatedFrames;
             recreated.exercise = false;
-            if (runSandbox(recreated) != recreatedFrames) {
+            if (runSandbox(recreated, map ? &*map : nullptr) != recreatedFrames) {
                 std::cerr << "Sandbox recreation did not complete the requested frames\n";
                 return EXIT_FAILURE;
             }

@@ -1,0 +1,165 @@
+#include <kinetik/serialization/map_package.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+using kinetik::core::Uuid;
+using namespace kinetik::serialization;
+
+constexpr Uuid mapId{std::byte{1}};
+constexpr Uuid entityId{std::byte{2}};
+constexpr Uuid assetId{std::byte{3}};
+constexpr std::array<double, 16> transform{
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    4, 5, 6, 1,
+};
+
+void require(bool condition, std::string_view message)
+{
+    if (!condition) {
+        throw std::runtime_error{std::string{message}};
+    }
+}
+
+void expectRejected(const auto& operation, std::string_view caseName, std::string_view reason = {})
+{
+    try {
+        operation();
+    } catch (const std::runtime_error& error) {
+        require(std::string_view{error.what()}.contains(reason), error.what());
+        return;
+    }
+    throw std::runtime_error{"Map package accepted " + std::string{caseName}};
+}
+
+void verifyRevision(const MapPackage& client, const MapPackage& server)
+{
+    const auto revision = client.revision;
+    require(revision != Revision{} && revision == server.revision && revision == computeMapRevision(client, server),
+            "Map targets did not share a stable revision");
+
+    auto changedClient = client;
+    changedClient.instances.front().worldFromModel[1] = -0.0;
+    require(revision == computeMapRevision(changedClient, server), "Negative zero changed the map revision");
+    require(encodeMapPackage(client) == encodeMapPackage(changedClient), "Negative zero changed the encoded package");
+    changedClient.meshes.front().materialColors.front()[0] = 0.75f;
+    require(revision != computeMapRevision(changedClient, server), "Client material did not affect the map revision");
+
+    auto changedServer = server;
+    changedServer.collisionRevision = mapContentHash(entityId);
+    require(revision != computeMapRevision(client, changedServer), "Server collision did not affect the map revision");
+    changedServer.entityIds.clear();
+    expectRejected([&] { static_cast<void>(computeMapRevision(client, changedServer)); }, "different entity tables");
+    expectRejected([&] { static_cast<void>(computeMapRevision(server, client)); }, "swapped map targets");
+}
+
+void verifyRoundtrip(const std::filesystem::path& path, const MapPackage& client, const MapPackage& server)
+{
+    const auto clientBytes = encodeMapPackage(client);
+    const auto serverBytes = encodeMapPackage(server);
+    require(client == decodeMapPackage(clientBytes), "Client map payload changed during roundtrip");
+    require(server == decodeMapPackage(serverBytes), "Server map payload changed during roundtrip");
+    require(clientBytes == encodeMapPackage(decodeMapPackage(clientBytes)), "Client serialization is not canonical");
+
+    std::ofstream file{path, std::ios::binary | std::ios::trunc};
+    file.write(reinterpret_cast<const char*>(clientBytes.data()), static_cast<std::streamsize>(clientBytes.size()));
+    file.close();
+    require(static_cast<bool>(file), "Cannot write KMAP fixture");
+    require(client == readMapPackage(path), "KMAP load failed on a Unicode path");
+
+    std::vector<std::byte> unaligned(1);
+    unaligned.insert(unaligned.end(), clientBytes.begin(), clientBytes.end());
+    require(client == decodeMapPackage(std::span{unaligned}.subspan(1)), "Unaligned map input decoded incorrectly");
+
+    auto invalid = clientBytes;
+    invalid[8] ^= std::byte{1};
+    expectRejected([&] { static_cast<void>(decodeMapPackage(invalid)); }, "an invalid KMAP identifier");
+    invalid = clientBytes;
+    const auto hash = std::ranges::search(invalid, client.meshes.front().contentHash);
+    require(!hash.empty(), "Cannot find the mesh digest in the KMAP fixture");
+    *hash.begin() ^= std::byte{1};
+    expectRejected([&] { static_cast<void>(decodeMapPackage(invalid)); }, "a corrupted mesh digest", "checksum");
+    invalid = clientBytes;
+    invalid.push_back(std::byte{});
+    expectRejected([&] { static_cast<void>(decodeMapPackage(invalid)); }, "trailing bytes");
+    invalid.resize(clientBytes.size() - 1);
+    expectRejected([&] { static_cast<void>(decodeMapPackage(invalid)); }, "truncated bytes");
+}
+
+void verifyInvalidPackages(const MapPackage& client, const MapPackage& server)
+{
+    const auto rejectsChange = [](MapPackage package, const auto& modify, std::string_view caseName) {
+        modify(package);
+        expectRejected([&] { static_cast<void>(encodeMapPackage(package)); }, caseName);
+    };
+    rejectsChange(client, [](auto& package) { package.revision = {}; }, "a zero revision");
+    rejectsChange(client, [](auto& package) { package.entityIds.push_back(mapId); }, "unsorted entities");
+    rejectsChange(client, [](auto& package) { package.entityIds.push_back(entityId); }, "duplicate entities");
+    rejectsChange(client, [](auto& package) { package.instances.front().assetId = mapId; }, "an unknown mesh");
+    rejectsChange(client, [](auto& package) { package.instances.front().entityId = mapId; }, "an unknown entity");
+    rejectsChange(client, [](auto& package) { package.instances.clear(); }, "an unused mesh");
+    rejectsChange(client, [](auto& package) {
+        package.instances.front().worldFromModel[9] = std::numeric_limits<double>::infinity();
+    }, "a non-finite transform");
+    rejectsChange(client, [](auto& package) { package.instances.front().worldFromModel[15] = 0; }, "a non-affine transform");
+    rejectsChange(client, [](auto& package) { package.collisionRevision = package.revision; }, "collision in a client package");
+    rejectsChange(server, [](auto& package) { package.collisionRevision.reset(); }, "missing server collision");
+    rejectsChange(server, [&client](auto& package) { package.meshes = client.meshes; }, "a mesh in a server package");
+    rejectsChange(client, [](auto& package) { package.target = static_cast<MapTarget>(3); }, "an unknown target");
+}
+
+void verifyEntityLimit(const Revision& revision)
+{
+    MapPackage full{MapTarget::client, mapId, revision, {}, {}, {}, {}};
+    const auto meshHash = mapContentHash(assetId);
+    for (std::size_t i = 1; i <= maxMapEntities; ++i) {
+        const Uuid id{std::byte(i / 256), std::byte(i % 256)};
+        full.entityIds.push_back(id);
+        full.meshes.push_back({id, meshHash, {}});
+        full.instances.push_back({id, id, transform});
+    }
+    require(full == decodeMapPackage(encodeMapPackage(full)), "The maximum client package did not roundtrip");
+    full.entityIds.push_back(Uuid{std::byte{255}});
+    expectRejected([&] { static_cast<void>(encodeMapPackage(full)); }, "too many entities");
+}
+
+} // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) try
+#else
+int main(int argc, char** argv) try
+#endif
+{
+    require(argc == 2, "Expected the KMAP fixture directory");
+    const auto directory = std::filesystem::path{argv[1]};
+    std::filesystem::create_directories(directory);
+    MapPackage client{MapTarget::client, mapId, {}, {entityId}, {},
+                      {{assetId, mapContentHash(mapId), {{1, 0.5, 0.25, 1}}}}, {{entityId, assetId, transform}}};
+    MapPackage server{MapTarget::server, mapId, {}, {entityId}, mapContentHash(assetId), {}, {}};
+    client.revision = server.revision = computeMapRevision(client, server);
+    verifyRevision(client, server);
+    verifyRoundtrip(directory / std::filesystem::path{u8"Пакет карты 🧪.kmap"}, client, server);
+    verifyInvalidPackages(client, server);
+    verifyEntityLimit(client.revision);
+    std::cout << "Map package roundtrip, shared revision, Unicode path and input validation passed\n";
+    return EXIT_SUCCESS;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return EXIT_FAILURE;
+}

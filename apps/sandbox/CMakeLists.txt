@@ -22,7 +22,8 @@ if(KINETIK_VULKAN_SPIKE)
     FetchContent_MakeAvailable(sdl)
 
     add_executable(kinetik-sandbox-vulkan vulkan_main.cpp)
-    target_link_libraries(kinetik-sandbox-vulkan PRIVATE kinetik-vulkan SDL3::SDL3-static)
+    target_link_libraries(kinetik-sandbox-vulkan PRIVATE kinetik-vulkan kinetik-rendering-camera kinetik-core
+        kinetik-map-package kinetik-mesh-format SDL3::SDL3-static)
     if(KINETIK_TRACY)
         target_link_libraries(kinetik-sandbox-vulkan PRIVATE Tracy::TracyClient)
     endif()

@@ -103,7 +103,7 @@ void validateStaticBox(const StaticBox& box)
 
 EncodedCollision encodeCollisionAsset(const core::Uuid& mapId, std::span<const StaticBox> boxes)
 {
-    if (mapId == core::Uuid{} || boxes.empty() || boxes.size() > maxCollisionBoxes) {
+    if (mapId == core::Uuid{} || boxes.size() > maxCollisionBoxes) {
         throw std::runtime_error{"Invalid collision map UUID or box count"};
     }
     std::vector<StaticBox> sorted{boxes.begin(), boxes.end()};
@@ -150,7 +150,7 @@ CollisionAsset decodeCollisionAsset(std::span<const std::byte> bytes)
     }
     takeBytes(bytes, result.mapId);
     const auto count = takeU32(bytes);
-    if (result.mapId == core::Uuid{} || count == 0 || count > maxCollisionBoxes || bytes.size() != count * recordSize) {
+    if (result.mapId == core::Uuid{} || count > maxCollisionBoxes || bytes.size() != count * recordSize) {
         throw std::runtime_error{"Invalid collision payload UUID, record count or length"};
     }
     result.boxes.reserve(count);

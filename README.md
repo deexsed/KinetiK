@@ -109,4 +109,16 @@ ctest --preset linux-server-release
 
 Для проверки Windows Forge артефакта соберите также Docker target `build` и примонтируйте каталог с `.kcol` на чтение. `kinetik-collision-check` проводит физические запросы Jolt. `kinetik-game-server --collision` загружает те же данные и печатает UUID карты, ревизию и число коробок.
 
+## Пакеты карты
+
+Сохраните сцену в Studio. Для серверной коллизии добавьте компонент **Box Collider** в инспекторе и укажите локальные полуразмеры. Forge использует UUID из реестра и поддерживает статические glTF-модели с однотонными непрозрачными материалами.
+
+```text
+kinetik-forge-map <scene.json> <asset-root> <new-output-directory>
+kinetik-sandbox-vulkan --map <new-output-directory>/windows-client
+kinetik-game-server --map <new-output-directory>/linux-server
+```
+
+Запустите Forge и Sandbox на Windows, а `kinetik-game-server` на Linux. Сверьте `map=`, `revision=` и строки `entity=` в выводе обоих рантаймов. Сервер также печатает число статических коллайдеров. [Контракт пакетов](docs/adr/0022-map-packages.md)
+
 [Политика платформ](docs/architecture/platform-policy.md) · [Границы модулей](docs/architecture/module-boundaries.md) · [Статус Phase 0](docs/roadmap/phase-0.md) · [Проверки Phase 1](docs/roadmap/phase-1.md)

@@ -22,6 +22,18 @@ add_library(kinetik-collision-format STATIC collision_asset.cpp)
 target_include_directories(kinetik-collision-format PUBLIC include)
 target_link_libraries(kinetik-collision-format PUBLIC kinetik-core PRIVATE BLAKE3::blake3)
 
+include(${PROJECT_SOURCE_DIR}/cmake/FlatBuffers.cmake)
+set(map_schema "${CMAKE_CURRENT_SOURCE_DIR}/map_package.fbs")
+set(map_generated "${CMAKE_CURRENT_BINARY_DIR}/map_package_generated.h")
+add_custom_command(
+    OUTPUT "${map_generated}"
+    COMMAND flatc --cpp --cpp-std c++17 -o "${CMAKE_CURRENT_BINARY_DIR}" "${map_schema}"
+    DEPENDS flatc "${map_schema}"
+    VERBATIM)
+add_library(kinetik-map-package STATIC map_package.cpp "${map_generated}")
+target_include_directories(kinetik-map-package PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(kinetik-map-package PUBLIC kinetik-collision-format PRIVATE FlatBuffers::FlatBuffers BLAKE3::blake3)
+
 add_library(kinetik-mesh-format STATIC EXCLUDE_FROM_ALL mesh.cpp)
 target_include_directories(kinetik-mesh-format PUBLIC include)
 

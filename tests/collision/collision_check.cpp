@@ -52,6 +52,10 @@ void checkCodec()
 {
     const auto id = parseUuid(mapId);
     require(kinetik::core::uuidString(id) == mapId, "UUID roundtrip changed its canonical text");
+    const auto empty = encodeCollisionAsset(id, {});
+    const auto emptyMap = decodeCollisionAsset(empty.bytes);
+    require(emptyMap.mapId == id && emptyMap.revision == empty.revision && emptyMap.boxes.empty(),
+            "Collision roundtrip lost an empty static world");
     const StaticBox a{parseUuid(barrierId), {1, 2, 3}, {1, 1, 1}, {0, 0, 0, 1}};
     const StaticBox b{parseUuid(floorId), {2, 3, 4}, {1, 2, 3}, {0.6f, 0.8f, 0, 0}};
     const auto encoded = encodeCollisionAsset(id, std::array{a, b});

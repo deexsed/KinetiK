@@ -54,6 +54,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     add_subdirectory(tools/forge/collision)
     add_subdirectory(tools/forge/mesh)
     add_subdirectory(tools/forge/registry)
+    add_subdirectory(tools/forge/map)
 endif()
 
 if(BUILD_TESTING)

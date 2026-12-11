@@ -9,7 +9,7 @@
 
 namespace kinetik::forge {
 
-// Keep staging on the destination volume and publish only after closing the stream.
+// Keep staging on the destination volume and publish only after closing all outputs.
 class PendingFile final {
 public:
     explicit PendingFile(const std::filesystem::path& path) : destination_{path}
@@ -28,7 +28,7 @@ public:
     ~PendingFile()
     {
         std::error_code error;
-        std::filesystem::remove(staging_, error);
+        std::filesystem::remove_all(staging_, error);
         std::filesystem::remove(directory_, error);
     }
     PendingFile(const PendingFile&) = delete;
