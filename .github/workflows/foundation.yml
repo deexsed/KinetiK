@@ -37,7 +37,29 @@ jobs:
             throw 'Windows Forge did not produce a valid collision revision'
           }
           Set-Content "$resources/manifest.txt" -Encoding ascii -NoNewline -Value "target=linux-server`n$revision`n"
-      - name: Publish Windows Forge collision resources
+      - name: Compile and verify the reference map with Windows Forge
+        if: matrix.preset == 'windows-debug'
+        shell: pwsh
+        run: |
+          $build = 'build/windows-debug'
+          $scene = 'tests/collision/barrier.scene.json'
+          $package = "$build/tests/collision/map-package"
+          [string]$revision = & "$build/tools/forge/map/kinetik-forge-map.exe" $scene tests/assets $package
+          if ($LASTEXITCODE -ne 0 -or $revision -cnotmatch '^revision=[0-9a-f]{64}$') {
+            throw 'Windows Forge did not produce a valid map revision'
+          }
+          if (!(Test-Path -LiteralPath "$package/windows-client/manifest.kmap" -PathType Leaf) -or
+              @(Get-ChildItem -LiteralPath "$package/windows-client/meshes" -Filter '*.kmesh' -File).Count -ne 1) {
+            throw 'Windows Forge did not produce the expected client package'
+          }
+          [string]$collisionRevision = Get-Content "$build/tests/collision/manifest.txt" | Select-String '^revision=' | ForEach-Object { $_.Line.Substring(9) }
+          & "$build/tests/collision/kinetik-collision-check.exe" "$package/linux-server/collision.kcol" $collisionRevision
+          if ($LASTEXITCODE -ne 0) { throw 'The compiled scene did not preserve the reference collision' }
+          $document = Get-Content -Raw $scene | ConvertFrom-Json
+          $expected = @("map=$($document.sceneId) $revision objects=$($document.entities.Count) static_boxes=2")
+          $expected += $document.entities.id | Sort-Object | ForEach-Object { "entity=$_" }
+          Set-Content "$package/expected.txt" -Encoding ascii -NoNewline -Value (($expected -join "`n") + "`n")
+      - name: Publish Windows Forge server resources
         if: matrix.preset == 'windows-debug'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -45,6 +67,8 @@ jobs:
           path: |
             build/windows-debug/tests/collision/barrier.kcol
             build/windows-debug/tests/collision/manifest.txt
+            build/windows-debug/tests/collision/map-package/expected.txt
+            build/windows-debug/tests/collision/map-package/linux-server/
             build/windows-debug/tests/vehicle/range.kcol
           if-no-files-found: error
 
@@ -64,8 +88,13 @@ jobs:
           docker build --platform linux/amd64 --file deployment/linux/Dockerfile --target build --tag kinetik-validation:ci .
           docker run --rm --network none --mount "type=bind,src=$PWD/build/phase1-input,dst=/fixtures,readonly" kinetik-validation:ci sh -ec '
             revision=$(sed -n "s/^revision=//p" /fixtures/collision/manifest.txt)
+            package=/fixtures/collision/map-package
             for preset in linux-server-release linux-server-sanitize; do
-              "/src/build/$preset/tests/collision/kinetik-collision-check" /fixtures/collision/barrier.kcol "$revision"
+              binary="/src/build/$preset"
+              "$binary/tests/collision/kinetik-collision-check" /fixtures/collision/barrier.kcol "$revision"
+              "$binary/tests/collision/kinetik-collision-check" "$package/linux-server/collision.kcol" "$revision"
+              result=$("$binary/apps/server/kinetik-game-server" --map "$package/linux-server")
+              printf "%s\n" "$result" | sed -n "/^map=/p; /^entity=/p" | diff -u "$package/expected.txt" -
               "/src/build/$preset/tests/vehicle/kinetik-vehicle-range" /fixtures/vehicle/range.kcol
             done
           '
@@ -73,3 +102,5 @@ jobs:
         run: |
           docker run --rm --network none kinetik-server:ci
           docker run --rm --network none --mount "type=bind,src=$PWD/build/phase1-input,dst=/fixtures,readonly" kinetik-server:ci --collision /fixtures/collision/barrier.kcol
+          result=$(docker run --rm --network none --mount "type=bind,src=$PWD/build/phase1-input,dst=/fixtures,readonly" kinetik-server:ci --map /fixtures/collision/map-package/linux-server)
+          printf '%s\n' "$result" | sed -n '/^map=/p; /^entity=/p' | diff -u build/phase1-input/collision/map-package/expected.txt -

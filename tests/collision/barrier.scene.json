@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "sceneId": "097ca355-dd20-4ad8-9ce2-860e566f3180",
+  "entities": [
+    {
+      "id": "c9fdaa9d-afa1-424c-82eb-3ffb8724f2cb",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [4.5, 1, 0],
+          "rotation": [0, 0, 0, 1],
+          "scale": [1, 2, 4]
+        },
+        { "type": "kinetik.box_collider", "version": 1, "halfExtents": [0.5, 0.5, 0.5] },
+        { "type": "kinetik.mesh", "version": 1, "asset": "de632e51-b011-4c43-8dec-81282a6f4295" }
+      ]
+    },
+    {
+      "id": "277975b8-2cf0-42d9-bc90-e1cca9607b25",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [0, -0.5, 0],
+          "rotation": [0, 0, 0, 1],
+          "scale": [20, 1, 20]
+        },
+        { "type": "kinetik.box_collider", "version": 1, "halfExtents": [0.5, 0.5, 0.5] }
+      ]
+    }
+  ]
+}
