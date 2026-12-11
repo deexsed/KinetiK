@@ -2,7 +2,7 @@
 #include <kinetik/rendering/color_texture.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/visual_material.hpp>
-#include <kinetik/serialization/triangle_mesh.hpp>
+#include <kinetik/serialization/mesh.hpp>
 
 #include "debug_line_pass.hpp"
 #include "host_buffer.hpp"
@@ -17,18 +17,16 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace kinetik::rendering {
 namespace {
 
 using Float4 = std::array<float, 4>;
 
-struct Vertex {
-    std::array<float, 3> position;
-    std::array<float, 2> uv;
-    std::array<float, 3> normal;
-};
-static_assert(offsetof(Vertex, uv) == 12 && offsetof(Vertex, normal) == 20 && sizeof(Vertex) == 32);
+using Vertex = serialization::MeshVertex;
+static_assert(offsetof(Vertex, position) == 0 && offsetof(Vertex, texcoord) == 12 &&
+              offsetof(Vertex, normal) == 20 && sizeof(Vertex) == 32);
 
 struct TrianglePushConstants {
     std::array<float, 16> projection;
@@ -62,18 +60,13 @@ void requireMultisampling(vk::PhysicalDevice adapter, vk::Format format, vk::Ima
     }
 }
 
-std::array<Vertex, 3> loadVertices(const std::filesystem::path& resourceDirectory)
+serialization::Mesh loadDemoMesh(const std::filesystem::path& resourceDirectory)
 {
     std::ifstream file{resourceDirectory / "triangle.kmesh", std::ios::binary};
     if (!file) {
         throw std::runtime_error{"Cannot open triangle.kmesh in the resource directory"};
     }
-    const auto mesh = serialization::readTriangleMesh(file);
-    std::array<Vertex, 3> vertices{};
-    for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
-        vertices[i] = {mesh.positions[i], mesh.texcoords[i], mesh.normals[i]};
-    }
-    return vertices;
+    return serialization::readMesh(file);
 }
 
 vk::UniqueRenderPass createRenderPass(vk::Device device, vk::Format format,
@@ -119,6 +112,22 @@ vk::UniqueRenderPass createRenderPass(vk::Device device, vk::Format format,
 }
 
 } // namespace
+
+struct detail::TriangleGeometry {
+    TriangleGeometry(vk::PhysicalDevice adapter, vk::Device device, serialization::Mesh mesh)
+        // Host-coherent writes finish before the first submission that uses either buffer.
+        : vertices{adapter, device, vk::BufferUsageFlagBits::eVertexBuffer,
+                   mesh.vertices.data(), mesh.vertices.size() * sizeof(Vertex)},
+          indices{adapter, device, vk::BufferUsageFlagBits::eIndexBuffer,
+                  mesh.indices.data(), mesh.indices.size() * sizeof(std::uint32_t)},
+          primitives{std::move(mesh.primitives)}
+    {
+    }
+
+    HostBuffer vertices;
+    HostBuffer indices;
+    std::vector<serialization::MeshPrimitive> primitives;
+};
 
 std::filesystem::path defaultTriangleResourceDirectory()
 {
@@ -199,11 +208,7 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
     if (!materials_) {
         return;
     }
-    const auto vertices = loadVertices(resourceDirectory);
-    detail::HostBuffer geometry{adapter, device, vk::BufferUsageFlagBits::eVertexBuffer,
-                                vertices.data(), sizeof(vertices)};
-    vertexMemory_ = std::move(geometry.memory);
-    vertexBuffer_ = std::move(geometry.buffer);
+    geometry_ = std::make_unique<detail::TriangleGeometry>(adapter, device, loadDemoMesh(resourceDirectory));
 
     constexpr auto imageType = vk::DescriptorType::eSampledImage;
     constexpr auto samplerType = vk::DescriptorType::eSampler;
@@ -238,7 +243,7 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
     const vk::VertexInputBindingDescription binding{0, sizeof(Vertex), vk::VertexInputRate::eVertex};
     const std::array attributes{
         vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
-        vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, uv)},
+        vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, texcoord)},
         vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)}};
     const vk::PipelineVertexInputStateCreateInfo vertexInput{{}, binding, attributes};
     const vk::PipelineInputAssemblyStateCreateInfo assembly{{}, vk::PrimitiveTopology::eTriangleList};
@@ -308,7 +313,8 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
     commands.setScissor(0, area);
     if (materials_) {
         commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline_);
-        commands.bindVertexBuffers(0, *vertexBuffer_, vk::DeviceSize{0});
+        commands.bindVertexBuffers(0, *geometry_->vertices.buffer, vk::DeviceSize{0});
+        commands.bindIndexBuffer(*geometry_->indices.buffer, 0, vk::IndexType::eUint32);
         const auto draw = [&](std::size_t material, float cameraX, float cameraZ) {
             constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
             const TrianglePushConstants constants{clipFromWorld, {cameraX, 0.0f, cameraZ, 0.0f},
@@ -316,7 +322,10 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
             commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *pipelineLayout_, 0, materialSets_[material], {});
             commands.pushConstants(*pipelineLayout_, shaderStages, 0,
                                    static_cast<std::uint32_t>(sizeof(constants)), &constants);
-            commands.draw(3, 1, 0, 0);
+            // Each demonstration instance uses one material for all its primitives.
+            for (const auto& primitive : geometry_->primitives) {
+                commands.drawIndexed(primitive.indexCount, 1, primitive.firstIndex, 0, 0);
+            }
         };
         // Draw the near triangle first so its overlap with the far triangle exercises depth testing.
         draw(0, -0.22f, -1.65f);

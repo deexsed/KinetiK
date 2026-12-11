@@ -2,7 +2,7 @@
 #include <cgltf.h>
 
 #include <kinetik/core/file.hpp>
-#include <kinetik/serialization/triangle_mesh.hpp>
+#include <kinetik/serialization/mesh.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -18,12 +18,13 @@
 
 namespace {
 
-using kinetik::serialization::TriangleMesh;
+using kinetik::serialization::Mesh;
+using kinetik::serialization::MeshVertex;
 
-constexpr auto vertexCount = TriangleMesh{}.positions.size();
-constexpr auto positionStride = sizeof(float) * TriangleMesh{}.positions.front().size();
-constexpr auto texcoordStride = sizeof(float) * TriangleMesh{}.texcoords.front().size();
-constexpr auto normalStride = sizeof(float) * TriangleMesh{}.normals.front().size();
+constexpr std::size_t vertexCount = 3;
+constexpr auto positionStride = sizeof(float) * MeshVertex{}.position.size();
+constexpr auto texcoordStride = sizeof(float) * MeshVertex{}.texcoord.size();
+constexpr auto normalStride = sizeof(float) * MeshVertex{}.normal.size();
 constexpr auto bufferBytes = vertexCount * (positionStride + texcoordStride + normalStride);
 
 bool isPackedFloatAttribute(const cgltf_accessor* accessor, cgltf_type type, std::size_t stride,
@@ -36,7 +37,7 @@ bool isPackedFloatAttribute(const cgltf_accessor* accessor, cgltf_type type, std
            accessor->buffer_view->size == vertexCount * stride && !accessor->buffer_view->has_meshopt_compression;
 }
 
-TriangleMesh importTriangle(const std::filesystem::path& path)
+Mesh importTriangle(const std::filesystem::path& path)
 {
     const auto bytes = kinetik::core::readBoundedFile(path, 1, 64 * 1024);
     if (!bytes) {
@@ -92,18 +93,18 @@ TriangleMesh importTriangle(const std::filesystem::path& path)
         cgltf_validate(data.get()) != cgltf_result_success) {
         throw std::runtime_error{"The embedded triangle buffer is invalid"};
     }
-    const auto readAttribute = [](const cgltf_accessor* accessor, auto& attribute) {
-        for (std::size_t i = 0; i < attribute.size(); ++i) {
-            auto& vertex = attribute[i];
-            if (!cgltf_accessor_read_float(accessor, i, vertex.data(), vertex.size())) {
-                throw std::runtime_error{"Invalid glTF triangle attribute"};
-            }
+    Mesh result;
+    result.vertices.resize(vertexCount);
+    for (std::size_t i = 0; i < vertexCount; ++i) {
+        auto& vertex = result.vertices[i];
+        if (!cgltf_accessor_read_float(positions, i, vertex.position.data(), vertex.position.size()) ||
+            !cgltf_accessor_read_float(texcoords, i, vertex.texcoord.data(), vertex.texcoord.size()) ||
+            !cgltf_accessor_read_float(normals, i, vertex.normal.data(), vertex.normal.size())) {
+            throw std::runtime_error{"Invalid glTF triangle attribute"};
         }
-    };
-    TriangleMesh result{};
-    readAttribute(positions, result.positions);
-    readAttribute(texcoords, result.texcoords);
-    readAttribute(normals, result.normals);
+    }
+    result.indices = {0, 1, 2};
+    result.primitives = {{0, 3}};
     return result;
 }
 
@@ -120,7 +121,7 @@ int main(int argc, char** argv) try
     }
     const auto mesh = importTriangle(std::filesystem::path{argv[1]});
     std::ostringstream compiled;
-    kinetik::serialization::writeTriangleMesh(compiled, mesh);
+    kinetik::serialization::writeMesh(compiled, mesh);
     const auto bytes = compiled.view();
     std::ofstream output{std::filesystem::path{argv[2]}, std::ios::binary | std::ios::trunc};
     output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
@@ -128,8 +129,8 @@ int main(int argc, char** argv) try
     if (!output) {
         throw std::runtime_error{"Cannot write the compiled triangle mesh"};
     }
-    std::cout << "compiled_mesh vertices=" << mesh.positions.size()
-              << " size=" << kinetik::serialization::triangleMeshSizeBytes << '\n';
+    std::cout << "compiled_mesh vertices=" << mesh.vertices.size() << " indices=" << mesh.indices.size()
+              << " size=" << bytes.size() << '\n';
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

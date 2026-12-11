@@ -1,6 +1,6 @@
 # ADR 0005 · Бинарный ресурс треугольника
 
-**Статус** Экспериментальный контракт Windows-клиента.
+**Статус** Исторический контракт прототипа. Заменён в Phase 5. [Текущий формат KMSH](0019-indexed-mesh-resource.md)
 
 Forge импортирует из glTF один неиндексированный треугольник с `POSITION` (`FLOAT VEC3`), `TEXCOORD_0` (`FLOAT VEC2`) и `NORMAL` (`FLOAT VEC3`). Атрибуты находятся в трёх плотно упакованных представлениях одного встроенного буфера. Forge и Vulkan Renderer используют общий кодек `kinetik-triangle-mesh-format` для ресурса `triangle.kmesh`. Кодек читает и пишет данные в little-endian по §18 плана. [Атрибуты вершин glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes)
 

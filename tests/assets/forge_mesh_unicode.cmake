@@ -15,9 +15,11 @@ execute_process(COMMAND "${FORGE}" "${source}" "${mesh}"
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${TEST_DIRECTORY}/reference.kmesh" "${mesh}"
     COMMAND_ERROR_IS_FATAL ANY)
 file(READ "${mesh}" actual HEX)
-string(CONCAT expected "4b4d534804000000" "52b81ebf295c0f3f0000000052b81e3f295c0f3f000000000000000052b81ebf00000000"
-    "00000000000000000000803f000000000000003f0000803f"
-    "9a9919bf00000000cdcc4c3f9a99193f00000000cdcc4c3f00000000000000000000803f")
+string(CONCAT expected "4b4d534805000000030000000300000001000000"
+    "52b81ebf295c0f3f00000000" "0000000000000000" "9a9919bf00000000cdcc4c3f"
+    "52b81e3f295c0f3f00000000" "0000803f00000000" "9a99193f00000000cdcc4c3f"
+    "0000000052b81ebf00000000" "0000003f0000803f" "00000000000000000000803f"
+    "000000000100000002000000" "0000000003000000ffffffff")
 if(NOT actual STREQUAL expected)
     message(FATAL_ERROR "Forge did not preserve the glTF positions, upper-left texture coordinates and normals")
 endif()
@@ -43,6 +45,6 @@ expect_rejection("${invalid}" "FLOAT VEC3 NORMAL")
 string(REPLACE "\"byteOffset\": 36" "\"byteOffset\": 32" invalid "${gltf}")
 expect_rejection("${invalid}" "three contiguous views")
 string(REPLACE "FK4Hr8AAAAAAAAAAAAAAAAAAIA" "FK4Hr8AAAAAAACAfwAAAAAAAIA" invalid "${gltf}")
-expect_rejection("${invalid}" "Non-finite triangle coordinate")
+expect_rejection("${invalid}" "Non-finite")
 string(REPLACE "mpkZvwAAAADNzEw/" "AAAAAAAAAAAAAAAA" invalid "${gltf}")
-expect_rejection("${invalid}" "Triangle normal must have unit length")
+expect_rejection("${invalid}" "unit length")

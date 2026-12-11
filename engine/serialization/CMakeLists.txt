@@ -22,8 +22,14 @@ add_library(kinetik-collision-format STATIC collision_asset.cpp)
 target_include_directories(kinetik-collision-format PUBLIC include)
 target_link_libraries(kinetik-collision-format PUBLIC kinetik-core PRIVATE BLAKE3::blake3)
 
-add_library(kinetik-triangle-mesh-format STATIC EXCLUDE_FROM_ALL triangle_mesh.cpp)
-target_include_directories(kinetik-triangle-mesh-format PUBLIC include)
+add_library(kinetik-mesh-format STATIC EXCLUDE_FROM_ALL mesh.cpp)
+target_include_directories(kinetik-mesh-format PUBLIC include)
+
+if(BUILD_TESTING)
+    add_executable(kinetik-mesh-format-check "${PROJECT_SOURCE_DIR}/tests/assets/mesh_format_check.cpp")
+    target_link_libraries(kinetik-mesh-format-check PRIVATE kinetik-mesh-format)
+    add_test(NAME assets.mesh-format COMMAND kinetik-mesh-format-check)
+endif()
 
 add_library(kinetik-scene-format STATIC scene.cpp)
 target_include_directories(kinetik-scene-format PUBLIC include)

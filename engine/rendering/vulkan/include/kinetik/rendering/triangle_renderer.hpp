@@ -13,7 +13,10 @@
 namespace kinetik::rendering {
 
 class ColorTexture;
-namespace detail { class DebugLinePass; }
+namespace detail {
+class DebugLinePass;
+struct TriangleGeometry;
+}
 
 [[nodiscard]] vk::UniqueDeviceMemory allocateImageMemory(
     vk::PhysicalDevice adapter, vk::Device device, vk::Image image);
@@ -64,7 +67,7 @@ public:
 // All methods are render-thread only. The caller owns the device, targets and
 // submission and any supplied materials, and keeps them and the renderer alive until GPU completion.
 // Recordings are submitted in order on one graphics queue. Shaders are loaded during
-// construction. The demonstration mesh is loaded when materials are supplied.
+// construction. The indexed demonstration mesh is loaded when materials are supplied.
 class TriangleRenderer final {
 public:
     TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device,
@@ -86,8 +89,7 @@ private:
     vk::Device device_;
     vk::Format colorFormat_;
     const TriangleMaterials* materials_;
-    vk::UniqueDeviceMemory vertexMemory_;
-    vk::UniqueBuffer vertexBuffer_;
+    std::unique_ptr<detail::TriangleGeometry> geometry_;
     vk::UniqueRenderPass renderPass_;
     vk::UniqueDescriptorSetLayout materialLayout_;
     vk::UniqueDescriptorPool materialPool_;
