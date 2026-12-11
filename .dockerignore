@@ -16,6 +16,8 @@ engine/rendering/vulkan/
 !cmake/
 !cmake/**
 !tests/
+!tests/assets/
+!tests/assets/mesh_format_check.cpp
 !tests/physics/
 !tests/physics/**
 !tests/collision/

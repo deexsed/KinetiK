@@ -17,6 +17,7 @@ COPY engine/rendering/include/kinetik/rendering/camera.hpp engine/rendering/incl
 COPY engine/rendering/include/kinetik/rendering/editor_camera.hpp engine/rendering/include/kinetik/rendering/editor_camera.hpp
 COPY engine/rendering/include/kinetik/rendering/debug_draw.hpp engine/rendering/include/kinetik/rendering/debug_draw.hpp
 COPY cmake cmake
+COPY tests/assets/mesh_format_check.cpp tests/assets/mesh_format_check.cpp
 COPY tests/physics tests/physics
 COPY tests/collision tests/collision
 COPY tests/vehicle tests/vehicle
