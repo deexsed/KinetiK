@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -25,9 +26,12 @@ constexpr std::string_view sceneId = "01234567-89ab-cdef-1234-567890abcdef";
 constexpr std::string_view parentId = "90000000-0000-0000-0000-000000000001";
 constexpr std::string_view childId = "10000000-0000-0000-0000-000000000001";
 constexpr std::string_view emptyId = "20000000-0000-0000-0000-000000000001";
+constexpr std::string_view namedId = "40000000-0000-0000-0000-000000000001";
 constexpr std::string_view assetId = "30000000-0000-0000-0000-000000000001";
 constexpr std::string_view validMesh = R"({"type":"kinetik.mesh","version":1,"asset":"30000000-0000-0000-0000-000000000001"})";
 constexpr std::string_view validBox = R"({"type":"kinetik.box_collider","version":1,"halfExtents":[1,2,3]})";
+constexpr std::string_view validName = R"({"type":"kinetik.name","version":1,"name":"Барьер 地図 🧪"})";
+constexpr std::string_view entityName = "Барьер 地図 🧪";
 constexpr BoxHalfExtents halfExtents{1, 2, 3};
 
 constexpr std::string_view validJson = R"({
@@ -79,10 +83,12 @@ void roundtrip(const std::filesystem::path& path)
     const auto rootUuid = parseUuid(parentId);
     const auto childUuid = parseUuid(childId);
     const auto emptyUuid = parseUuid(emptyId);
+    const auto namedUuid = parseUuid(namedId);
     const auto assetUuid = parseUuid(assetId);
     World source;
     const auto root = source.create(rootUuid).value();
     static_cast<void>(source.create(emptyUuid).value());
+    const auto named = source.create(namedUuid).value();
     const auto child = source.create(childUuid).value();
 
     const LocalTransform rootTransform{{1.0f, 2.0f, -3.5f}, {0.0f, 0.0f, 1.0f, 0.0f}, {2.0f, 3.0f, 4.0f}};
@@ -92,12 +98,15 @@ void roundtrip(const std::filesystem::path& path)
     source.setParent(child, root).value();
     source.setMeshAsset(child, assetUuid).value();
     source.setBoxCollider(child, halfExtents).value();
+    source.setEntityName(child, std::string{entityName}).value();
+    source.setEntityName(named, "Карта без Transform").value();
 
     std::ostringstream output;
     saveScene(output, id, source);
     const auto text = output.str();
     require(text.find("kinetik.transform") < text.find("kinetik.mesh") &&
-                text.find("kinetik.mesh") < text.find("kinetik.box_collider"),
+                text.find("kinetik.mesh") < text.find("kinetik.box_collider") &&
+                text.find("kinetik.box_collider") < text.find("kinetik.name"),
             "Scene components are not in canonical order");
     require(text.find("\"id\": \"" + std::string{childId}) < text.find("\"id\": \"" + std::string{emptyId}) &&
                 text.find("\"id\": \"" + std::string{emptyId}) < text.find("\"id\": \"" + std::string{parentId}),
@@ -107,6 +116,7 @@ void roundtrip(const std::filesystem::path& path)
     const auto loadedChild = loaded.world->find(childUuid).value();
     const auto loadedRoot = loaded.world->find(rootUuid).value();
     const auto loadedEmpty = loaded.world->find(emptyUuid).value();
+    const auto loadedNamed = loaded.world->find(namedUuid).value();
     require(loaded.id == id && !loaded.world->isAlive(child), "Scene load lost identity or accepted a foreign handle");
     require(loaded.world->localTransform(loadedChild).value() == childTransform &&
                 loaded.world->localTransform(loadedRoot).value() == rootTransform &&
@@ -120,6 +130,11 @@ void roundtrip(const std::filesystem::path& path)
     require(loaded.world->boxCollider(loadedChild).value() == halfExtents &&
                 !loaded.world->boxCollider(loadedEmpty).value(),
             "Scene load changed the box colliders");
+    require(loaded.world->entityName(loadedChild).value() == entityName &&
+                loaded.world->entityName(loadedNamed).value() == "Карта без Transform" &&
+                !loaded.world->localTransform(loadedNamed).value() && !loaded.world->entityName(loadedEmpty).value() &&
+                !loaded.world->entityName(loadedRoot).value(),
+            "Scene load changed entity names or treated the name as requiring a Transform");
 
     std::ostringstream savedAgain;
     saveScene(savedAgain, loaded.id, *loaded.world);
@@ -150,6 +165,7 @@ void prefabRoundtrip(const std::filesystem::path& path)
     require(!source.meshAsset(root).value(), "World did not clear the mesh");
     source.setMeshAsset(root, asset).value();
     source.setBoxCollider(root, halfExtents).value();
+    source.setEntityName(root, std::string{entityName}).value();
     for (const auto invalid : {0.0f, -1.0f, std::numeric_limits<float>::infinity(),
                                std::numeric_limits<float>::quiet_NaN()}) {
         const auto set = source.setBoxCollider(root, BoxHalfExtents{1, invalid, 3});
@@ -179,9 +195,46 @@ void prefabRoundtrip(const std::filesystem::path& path)
             "Prefab load changed its UUID or mesh reference");
     require(loaded.world->boxCollider(loadedRoot).value() == halfExtents,
             "Prefab load changed its box collider");
+    require(loaded.world->entityName(loadedRoot).value() == entityName,
+            "Prefab load changed its UTF-8 name");
     std::ostringstream savedAgain;
     kinetik::serialization::savePrefab(savedAgain, loaded.id, *loaded.world);
     require(savedAgain.view() == output.view(), "Prefab serialization was not canonical after roundtrip");
+}
+
+void nameComponent()
+{
+    using kinetik::world::WorldError;
+    using kinetik::world::maxEntityNameBytes;
+    World source;
+    const auto entity = source.create(parseUuid(parentId)).value();
+    require(source.entityName(entity).value() == std::nullopt, "New entity has an unexpected name");
+    source.setEntityName(entity, std::string(maxEntityNameBytes - 4, 'a') + "🧪").value();
+    const auto original = source.entityName(entity).value();
+    require(original && original->size() == maxEntityNameBytes, "World rejected the exact UTF-8 byte limit");
+
+    const std::vector<std::string> invalidNames{
+        "", std::string(maxEntityNameBytes + 1, 'a'), std::string{"A\0B", 3}, "a\nb", "a\x7f", "a\xc2\x9f",
+        "a\xe2\x80\xa8", "a\x80", "a\xe0\x80\x80", "a\xed\xa0\x80", "a\xf4\x90\x80\x80", "a\xf0\x9f\xa7",
+    };
+    for (const auto& name : invalidNames) {
+        const auto result = source.setEntityName(entity, name);
+        require(!result && result.error() == WorldError::invalidName && source.entityName(entity).value() == original,
+                "Invalid UTF-8 name was accepted or changed the old name");
+    }
+    source.forEach([&](const auto& handle, const auto&) {
+        const auto result = source.setEntityName(handle, std::nullopt);
+        require(!result && result.error() == WorldError::readInProgress && source.entityName(handle).value() == original,
+                "Name access violated World traversal rules");
+    });
+    source.setEntityName(entity, std::nullopt).value();
+    source.setEntityName(entity, std::nullopt).value();
+    require(source.entityName(entity).value() == std::nullopt, "World did not remove the name");
+    World foreign;
+    const auto write = foreign.setEntityName(entity, "foreign");
+    const auto read = foreign.entityName(entity);
+    require(!write && write.error() == WorldError::invalidEntity && !read && read.error() == WorldError::invalidEntity,
+            "Foreign World accepted entity name access");
 }
 
 void rejectsInvalidInput(const std::filesystem::path& path)
@@ -212,6 +265,13 @@ void rejectsInvalidInput(const std::filesystem::path& path)
     expectRejected(path, replace(withBox, "[1,2,3]", "[1,2]"), "vector length");
     expectRejected(path, replace(withBox, validBox, std::string{validBox} + "," + std::string{validBox}),
                    "duplicate scene component");
+    const auto withName = replace(validJson, "\"parent\":null}]", "\"parent\":null}," + std::string{validName} + "]");
+    expectRejected(path, replace(withName, validName, std::string{validName} + "," + std::string{validName}),
+                   "duplicate scene component");
+    expectRejected(path, replace(withName, "\"Барьер 地図 🧪\"", "null"), "Entity name must be a string");
+    expectRejected(path, replace(withName, entityName, R"(first\u0000second)"), "Invalid entity name");
+    expectRejected(path, replace(withName, entityName, std::string(kinetik::world::maxEntityNameBytes + 1, 'a')),
+                   "Invalid entity name");
     expectRejected(path,
                    replace(R"({"schemaVersion":1,"sceneId":"01234567-89ab-cdef-1234-567890abcdef",
                             "entities":[{"id":"90000000-0000-0000-0000-000000000001","components":[null]}]})",
@@ -250,6 +310,7 @@ int main(int argc, char** argv) try
     std::filesystem::create_directories(directory);
     roundtrip(directory / std::filesystem::path{u8"Проверка мира.json"});
     prefabRoundtrip(directory / std::filesystem::path{u8"Шаблон с мешем и коллизией.prefab.json"});
+    nameComponent();
     rejectsInvalidInput(directory / "invalid.json");
     std::cout << "Scene roundtrip, Unicode paths and input validation passed\n";
     return EXIT_SUCCESS;

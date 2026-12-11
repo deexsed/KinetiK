@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 
 namespace kinetik::world {
 
@@ -43,6 +44,7 @@ enum class WorldError {
     parentCycle,
     transformOverflow,
     invalidCollider,
+    invalidName,
 };
 
 // Right-handed coordinates with +Y up, -Z forward, and positions in metres.
@@ -56,6 +58,8 @@ struct LocalTransform {
 
 // Box half extents in local metres, centred at the entity origin.
 using BoxHalfExtents = std::array<float, 3>;
+
+inline constexpr std::size_t maxEntityNameBytes = 256;
 
 // Column-major 4x4 matrix, indexed by column * 4 + row, acting on column vectors.
 using AffineMatrix = std::array<double, 16>;
@@ -76,6 +80,12 @@ public:
     [[nodiscard]] std::optional<EntityHandle> find(const core::Uuid& uuid) const;
     [[nodiscard]] bool isAlive(const EntityHandle& handle) const noexcept;
     [[nodiscard]] std::expected<core::Uuid, WorldError> uuid(const EntityHandle& handle) const;
+    // Assigns a nonempty UTF-8 name of at most maxEntityNameBytes bytes, or removes
+    // the component with nullopt. Control characters and line separators are
+    // rejected. A name is independent of Transform. Reads return an owned copy.
+    [[nodiscard]] std::expected<void, WorldError> setEntityName(const EntityHandle& handle,
+                                                               std::optional<std::string> name);
+    [[nodiscard]] std::expected<std::optional<std::string>, WorldError> entityName(const EntityHandle& handle) const;
 
     // A newly created entity has no transform. Sets or adds finite local TRS.
     // The quaternion must be unit length within 1e-6 in squared norm.
@@ -96,6 +106,13 @@ public:
     [[nodiscard]] std::expected<std::optional<EntityHandle>, WorldError> parent(const EntityHandle& child) const;
     // Composes parent * local using T * R * S. Reports non-finite composition.
     [[nodiscard]] std::expected<AffineMatrix, WorldError> worldMatrix(const EntityHandle& handle) const;
+    // Evaluates the same hierarchy with one prospective local transform.
+    [[nodiscard]] std::expected<AffineMatrix, WorldError> worldMatrixWithLocal(
+        const EntityHandle& handle, const EntityHandle& edited, const LocalTransform& local) const;
+    // Maps a subtree entity into its ancestor's local space, excluding the
+    // ancestor's Transform. Unrelated, invalid and overflowed poses are absent.
+    [[nodiscard]] std::optional<AffineMatrix> localMatrixInSubtree(const EntityHandle& handle,
+                                                                const EntityHandle& ancestor) const;
 
     // A live entity remains readable until flush. Repeated requests are idempotent.
     [[nodiscard]] std::expected<void, WorldError> requestDestroy(const EntityHandle& handle);

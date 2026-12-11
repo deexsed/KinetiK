@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,54 @@ struct MeshComponent {
 struct BoxColliderComponent {
     BoxHalfExtents halfExtents;
 };
+
+struct NameComponent {
+    std::string name;
+};
+
+bool validEntityName(std::string_view name) noexcept
+{
+    if (name.empty() || name.size() > maxEntityNameBytes) {
+        return false;
+    }
+    for (std::size_t i = 0; i < name.size();) {
+        const auto lead = static_cast<unsigned char>(name[i++]);
+        std::uint32_t codePoint = lead;
+        std::uint32_t minimum = 0;
+        std::size_t continuationCount = 0;
+        if (lead >= 0xc2 && lead <= 0xdf) {
+            codePoint = lead & 0x1f;
+            minimum = 0x80;
+            continuationCount = 1;
+        } else if (lead >= 0xe0 && lead <= 0xef) {
+            codePoint = lead & 0x0f;
+            minimum = 0x800;
+            continuationCount = 2;
+        } else if (lead >= 0xf0 && lead <= 0xf4) {
+            codePoint = lead & 0x07;
+            minimum = 0x10000;
+            continuationCount = 3;
+        } else if (lead >= 0x80) {
+            return false;
+        }
+        if (continuationCount > name.size() - i) {
+            return false;
+        }
+        for (std::size_t j = 0; j < continuationCount; ++j) {
+            const auto next = static_cast<unsigned char>(name[i++]);
+            if ((next & 0xc0) != 0x80) {
+                return false;
+            }
+            codePoint = (codePoint << 6) | (next & 0x3f);
+        }
+        if (codePoint < minimum || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff) ||
+            codePoint < 0x20 || (codePoint >= 0x7f && codePoint <= 0x9f) ||
+            codePoint == 0x2028 || codePoint == 0x2029) {
+            return false;
+        }
+    }
+    return true;
+}
 
 bool allFinite(const auto& values)
 {
@@ -132,6 +181,24 @@ struct World::Impl {
             return transform;
         }
         return std::unexpected{WorldError::missingTransform};
+    }
+
+    [[nodiscard]] std::expected<std::optional<AffineMatrix>, WorldError> matrix(
+        const TransformComponent* transform, const TransformComponent* edited, const LocalTransform* replacement) const
+    {
+        std::optional<AffineMatrix> result;
+        while (transform != edited || replacement) {
+            const auto local = localMatrix(transform == edited ? *replacement : transform->local);
+            result = result ? compose(local, *result) : local;
+            if (!allFinite(*result)) {
+                return std::unexpected{WorldError::transformOverflow};
+            }
+            if (transform->parent == entt::null) {
+                return !edited || replacement ? result : std::nullopt;
+            }
+            transform = &registry.get<TransformComponent>(transform->parent);
+        }
+        return result.value_or(localMatrix(LocalTransform{}));
     }
 };
 
@@ -312,6 +379,39 @@ std::expected<std::optional<BoxHalfExtents>, WorldError> World::boxCollider(cons
     return std::nullopt;
 }
 
+std::expected<void, WorldError> World::setEntityName(const EntityHandle& handle, std::optional<std::string> name)
+{
+    if (impl_->readers != 0) {
+        return std::unexpected{WorldError::readInProgress};
+    }
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    const auto entity = static_cast<entt::entity>(handle.key_);
+    auto& registry = impl_->registry;
+    if (name) {
+        if (!validEntityName(*name)) {
+            return std::unexpected{WorldError::invalidName};
+        }
+        registry.emplace_or_replace<NameComponent>(entity, NameComponent{std::move(*name)});
+    } else {
+        registry.remove<NameComponent>(entity);
+    }
+    return {};
+}
+
+std::expected<std::optional<std::string>, WorldError> World::entityName(const EntityHandle& handle) const
+{
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    const auto& registry = std::as_const(impl_->registry);
+    if (const auto* name = registry.try_get<NameComponent>(static_cast<entt::entity>(handle.key_))) {
+        return name->name;
+    }
+    return std::nullopt;
+}
+
 std::expected<void, WorldError> World::setParent(const EntityHandle& child, std::optional<EntityHandle> parent)
 {
     if (impl_->readers != 0) {
@@ -359,17 +459,32 @@ std::expected<AffineMatrix, WorldError> World::worldMatrix(const EntityHandle& h
     if (!found) {
         return std::unexpected{found.error()};
     }
-    const auto* transform = *found;
-    auto result = localMatrix(transform->local);
-    const auto& registry = std::as_const(impl_->registry);
-    while (transform->parent != entt::null) {
-        transform = &registry.get<TransformComponent>(transform->parent);
-        result = compose(localMatrix(transform->local), result);
-        if (!allFinite(result)) {
-            return std::unexpected{WorldError::transformOverflow};
-        }
+    return impl_->matrix(*found, nullptr, nullptr).transform([](auto result) { return *result; });
+}
+
+std::expected<AffineMatrix, WorldError> World::worldMatrixWithLocal(
+    const EntityHandle& handle, const EntityHandle& edited, const LocalTransform& local) const
+{
+    const auto target = impl_->resolveTransform(handle);
+    const auto editedTransform = impl_->resolveTransform(edited);
+    if (!target || !editedTransform) {
+        return std::unexpected{!target ? target.error() : editedTransform.error()};
     }
-    return result;
+    if (!allFinite(local.position) || !allFinite(local.rotation) || !allFinite(local.scale) ||
+        std::abs(squaredNorm(local.rotation) - 1.0) > 1e-6) {
+        return std::unexpected{WorldError::invalidTransform};
+    }
+    return impl_->matrix(*target, *editedTransform, &local).transform([](auto result) { return *result; });
+}
+
+std::optional<AffineMatrix> World::localMatrixInSubtree(const EntityHandle& handle, const EntityHandle& ancestor) const
+{
+    const auto target = impl_->resolveTransform(handle);
+    const auto root = impl_->resolveTransform(ancestor);
+    if (!target || !root) {
+        return std::nullopt;
+    }
+    return impl_->matrix(*target, *root, nullptr).value_or(std::nullopt);
 }
 
 std::expected<void, WorldError> World::requestDestroy(const EntityHandle& handle)

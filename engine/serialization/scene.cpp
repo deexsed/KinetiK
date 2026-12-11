@@ -45,6 +45,7 @@ struct EntityRecord {
     std::optional<TransformRecord> transform;
     std::optional<core::Uuid> meshAsset;
     std::optional<world::BoxHalfExtents> boxCollider;
+    std::optional<std::string> name;
 };
 
 void requireFields(const Json& value, std::initializer_list<std::string_view> fields, std::string_view context)
@@ -144,7 +145,7 @@ std::vector<EntityRecord> readEntities(const Json& entities)
         if (!components.is_array() || components.size() > world::componentSchemas.size()) {
             throw std::runtime_error{"Invalid or duplicate scene component"};
         }
-        EntityRecord record{readUuid(entity.at("id")), std::nullopt, std::nullopt, std::nullopt};
+        EntityRecord record{readUuid(entity.at("id")), std::nullopt, std::nullopt, std::nullopt, std::nullopt};
         for (const auto& component : components) {
             const auto type = component.find("type");
             if (type == component.end()) {
@@ -178,6 +179,16 @@ std::vector<EntityRecord> readEntities(const Json& entities)
                 }
                 requireFields(component, {"type", "version", "halfExtents"}, "the box collider component");
                 record.boxCollider = readVector<3>(component.at("halfExtents"));
+                break;
+            case world::ComponentKind::name:
+                if (record.name) {
+                    throw std::runtime_error{"Invalid or duplicate scene component"};
+                }
+                requireFields(component, {"type", "version", "name"}, "the name component");
+                if (!component.at("name").is_string()) {
+                    throw std::runtime_error{"Entity name must be a string"};
+                }
+                record.name = component.at("name").get<std::string>();
                 break;
             }
         }
@@ -214,6 +225,9 @@ std::unique_ptr<world::World> makeWorld(const std::vector<EntityRecord>& records
                                              ? "Box collider requires a Transform"
                                              : "Box collider requires finite, positive half extents"};
             }
+        }
+        if (const auto& name = records[i].name; name && !result->setEntityName(handles[i], name)) {
+            throw std::runtime_error{"Invalid entity name: expected nonempty, bounded, single-line UTF-8 text"};
         }
     }
     for (std::size_t i = 0; i < records.size(); ++i) {
@@ -253,7 +267,11 @@ std::vector<EntityRecord> readWorldEntities(const world::World& source)
         if (!collider) {
             throw std::runtime_error{"Cannot read scene box collider"};
         }
-        EntityRecord record{id, std::nullopt, *meshAsset, *collider};
+        auto name = source.entityName(entity);
+        if (!name) {
+            throw std::runtime_error{"Cannot read scene entity name"};
+        }
+        EntityRecord record{id, std::nullopt, *meshAsset, *collider, std::move(*name)};
         if (*transform) {
             record.transform = TransformRecord{**transform, std::nullopt};
             const auto parent = source.parent(entity);
@@ -292,6 +310,9 @@ Json writeEntities(const std::vector<EntityRecord>& records)
         if (const auto& box = record.boxCollider) {
             components.push_back({{"type", world::boxColliderSchema.id}, {"version", world::boxColliderSchema.version},
                                   {"halfExtents", *box}});
+        }
+        if (const auto& name = record.name) {
+            components.push_back({{"type", world::nameSchema.id}, {"version", world::nameSchema.version}, {"name", *name}});
         }
         entities.push_back({{"id", core::uuidString(record.id)}, {"components", std::move(components)}});
     }
