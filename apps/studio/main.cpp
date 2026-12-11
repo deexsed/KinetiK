@@ -2,6 +2,7 @@
 
 #include "studio_document.hpp"
 #include "viewport.hpp"
+#include "workspace_settings.hpp"
 
 #include <QDebug>
 #include <QCommandLineParser>
@@ -11,6 +12,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QSettings>
 #include <QTest>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -23,6 +25,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <initializer_list>
+#include <optional>
 #include <print>
 #include <string_view>
 #include <system_error>
@@ -343,6 +347,50 @@ bool exerciseScale(QQuickWindow& window, StudioDocument& document)
     return false;
 }
 
+bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
+{
+    auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
+    if (!viewport) {
+        return false;
+    }
+    const auto edit = [&](const char* fieldName, const char* actionName, std::initializer_list<Qt::Key> keys) {
+        auto* field = window.findChild<QQuickItem*>(QString::fromLatin1(fieldName));
+        auto* action = window.findChild<QQuickItem*>(QString::fromLatin1(actionName));
+        if (!field || !action || !field->isVisible() || !field->isEnabled()) {
+            return false;
+        }
+        clickItem(window, *field);
+        QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
+        for (const auto key : keys) {
+            QTest::keyClick(&window, key);
+        }
+        if (!action->isEnabled()) {
+            return false;
+        }
+        clickItem(window, *action);
+        return true;
+    };
+    const auto originalRotation = document.selectedRotation();
+    const auto originalScale = document.selectedScale();
+    const bool rotated = chooseTransformTool(window, *viewport, "rotateToolControl", Viewport::TransformTool::Rotate) &&
+        edit("rotationZ", "applyRotationControl", {Qt::Key_4, Qt::Key_5}) &&
+        std::abs(document.selectedRotationDegrees().z() - 45.0f) < 0.01f && document.selectedScale() == originalScale;
+    const auto rotation = document.selectedRotation();
+    const bool rotationHistory = rotated && document.undo() && document.selectedRotation() == originalRotation &&
+                                 document.redo() && document.selectedRotation() == rotation;
+    const bool scaled = chooseTransformTool(window, *viewport, "scaleToolControl", Viewport::TransformTool::Scale) &&
+        edit("scaleY", "applyScaleControl", {Qt::Key_Minus, Qt::Key_2, Qt::Key_Period, Qt::Key_5}) &&
+        document.selectedScale() == QVector3D{originalScale.x(), -2.5f, originalScale.z()} &&
+        document.selectedRotation() == rotation;
+    const auto scale = document.selectedScale();
+    const bool scaleHistory = scaled && document.undo() && document.selectedScale() == originalScale &&
+                              document.redo() && document.selectedScale() == scale;
+    qInfo("inspector_rotation=%d scale=%d undo_redo=%d", rotated, scaled, rotationHistory && scaleHistory);
+    const QTemporaryDir directory;
+    return rotated && scaled && rotationHistory && scaleHistory && directory.isValid() &&
+           document.saveScene(QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка инспектора.json"))));
+}
+
 bool exerciseWindow(QQuickWindow& window, StudioDocument& document)
 {
     unsigned frames = 0;
@@ -374,7 +422,8 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document)
         !waitForFrames("document edits") || !exerciseCamera(window) || !waitForFrames("camera navigation") ||
         !exerciseTranslation(window, document) || !waitForFrames("gizmo translation") ||
         !exerciseRotation(window, document) || !waitForFrames("gizmo rotation") ||
-        !exerciseScale(window, document) || !waitForFrames("gizmo scale")) {
+        !exerciseScale(window, document) || !waitForFrames("gizmo scale") ||
+        !exerciseInspector(window, document) || !waitForFrames("inspector numeric edit")) {
         qCritical("Studio input exercise failed");
         return false;
     }
@@ -413,6 +462,25 @@ int main(int argc, char** argv) try
     const QCommandLineOption sceneOption{QStringLiteral("scene"), QStringLiteral("Open an existing scene"), QStringLiteral("file")};
     parser.addOptions({exerciseOption, debugOption, sceneOption});
     parser.process(app);
+    const bool exercising = parser.isSet(exerciseOption);
+    std::optional<QTemporaryDir> exerciseDirectory;
+    std::optional<QSettings> settings;
+    if (exercising) {
+        exerciseDirectory.emplace();
+        if (!exerciseDirectory->isValid()) {
+            qCritical("Cannot create isolated workspace settings");
+            return EXIT_FAILURE;
+        }
+        settings.emplace(exerciseDirectory->filePath(QStringLiteral("workspace.ini")), QSettings::IniFormat);
+        if (!kinetik::studio::saveWorkspace(*settings, {{960, 540}, false, true})) {
+            qCritical("Cannot prepare isolated workspace settings");
+            return EXIT_FAILURE;
+        }
+    } else {
+        settings.emplace(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("KinetiK"), QStringLiteral("Studio"));
+    }
+    auto workspace = kinetik::studio::loadWorkspace(*settings);
+    workspace.guides = workspace.guides || parser.isSet(debugOption);
     QVulkanInstance instance;
     instance.setApiVersion({1, 3});
     instance.setFlags(QVulkanInstance::NoDebugOutputRedirect);
@@ -434,8 +502,15 @@ int main(int argc, char** argv) try
 
     int result;
     {
+        QSize windowedSize;
         QQmlApplicationEngine engine;
-        engine.setInitialProperties({{QStringLiteral("debugDraw"), parser.isSet(debugOption) || !parser.isSet(exerciseOption)},
+        constexpr auto minimum = kinetik::studio::minimumWorkspaceWindowSize;
+        engine.setInitialProperties({{QStringLiteral("width"), workspace.windowSize.width()},
+                                     {QStringLiteral("height"), workspace.windowSize.height()},
+                                     {QStringLiteral("minimumWidth"), minimum.width()},
+                                     {QStringLiteral("minimumHeight"), minimum.height()},
+                                     {QStringLiteral("debugDraw"), workspace.guides},
+                                     {QStringLiteral("gridSnap"), workspace.snap},
                                      {QStringLiteral("document"), QVariant::fromValue(&document)}});
         engine.load(QUrl{"qrc:/Main.qml"});
         auto* window = engine.rootObjects().isEmpty() ? nullptr
@@ -446,26 +521,61 @@ int main(int argc, char** argv) try
         window->setPersistentGraphics(false);
         window->setPersistentSceneGraph(false);
         window->setVulkanInstance(&instance);
+        auto* targetScreen = QGuiApplication::primaryScreen();
         for (auto* screen : QGuiApplication::screens()) {
             if (screen != QGuiApplication::primaryScreen()) {
-                window->setScreen(screen);
-                window->setPosition(screen->availableGeometry().center() -
-                                    QPoint{window->width() / 2, window->height() / 2});
+                targetScreen = screen;
                 break;
             }
         }
+        if (targetScreen) {
+            const auto available = targetScreen->availableGeometry();
+            window->setScreen(targetScreen);
+            window->resize(workspace.windowSize.boundedTo(available.size().expandedTo(minimum)));
+            window->setPosition(available.center() - QPoint{window->width() / 2, window->height() / 2});
+        }
+        windowedSize = window->size();
+        const auto trackWindowedSize = [window, &windowedSize] {
+            if (window->visibility() == QWindow::Windowed) {
+                windowedSize = window->size();
+            }
+        };
+        QObject::connect(window, &QWindow::widthChanged, window, trackWindowedSize);
+        QObject::connect(window, &QWindow::heightChanged, window, trackWindowedSize);
         window->show();
         qInfo().noquote() << "screen=" << window->screen()->name()
                           << "primary_screen=" << QGuiApplication::primaryScreen()->name()
                           << "device_pixel_ratio=" << window->effectiveDevicePixelRatio();
-        if (parser.isSet(exerciseOption)) {
-            QTimer::singleShot(0, window, [window, &document] {
-                const bool passed = exerciseWindow(*window, document);
+        if (exercising) {
+            QTimer::singleShot(0, window, [window, &document, workspace] {
+                auto* viewport = window->findChild<Viewport*>(QStringLiteral("vulkanViewport"));
+                const bool restored = viewport && window->size() == workspace.windowSize &&
+                    viewport->debugDraw() == workspace.guides && viewport->gridSnap() && workspace.snap;
+                qInfo("workspace_restored=%d", restored);
+                if (restored) {
+                    viewport->setGridSnap(false);
+                }
+                const bool passed = restored && exerciseWindow(*window, document);
                 window->close();
                 QCoreApplication::exit(passed ? EXIT_SUCCESS : EXIT_FAILURE);
             });
         }
         result = app.exec();
+        if (result == EXIT_SUCCESS) {
+            const kinetik::studio::WorkspaceState updated{windowedSize, window->property("debugDraw").toBool(),
+                                                          window->property("gridSnap").toBool()};
+            const bool saved = kinetik::studio::saveWorkspace(*settings, updated);
+            if (!saved) {
+                qWarning("Cannot save Studio workspace settings");
+            }
+            if (exercising) {
+                const QSettings reread{settings->fileName(), QSettings::IniFormat};
+                const bool persisted = saved && updated.windowSize == minimum &&
+                    kinetik::studio::loadWorkspace(reread) == updated;
+                qInfo("workspace_saved=%d", persisted);
+                result = persisted ? EXIT_SUCCESS : EXIT_FAILURE;
+            }
+        }
     }
     const auto errors = validation.errors();
     qInfo("validation_errors=%u", errors);

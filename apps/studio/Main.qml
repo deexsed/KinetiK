@@ -10,19 +10,19 @@ Controls.ApplicationWindow {
 
     required property StudioDocument document
     property alias debugDraw: viewport.debugDraw
+    property alias gridSnap: viewport.gridSnap
     property string pendingAction: ""
     property bool allowClose: false
     readonly property color panelColor: "#162940"
     readonly property color edgeColor: "#294258"
     readonly property color mutedText: "#A8BED1"
     readonly property string sceneTitle: document.fileName.length ? document.fileName : qsTr("Untitled")
-    readonly property bool editingPosition: positionX.activeFocus || positionY.activeFocus || positionZ.activeFocus
+    readonly property bool editingTransform: axisX.activeFocus || axisY.activeFocus || axisZ.activeFocus
     readonly property bool documentModalOpen: discardDialog.visible || openDialog.visible || saveDialog.visible
-
-    width: 960
-    height: 540
-    minimumWidth: 720
-    minimumHeight: 420
+    readonly property string transformFieldPrefix: viewport.transformTool === VulkanViewport.Rotate ? "rotation"
+                                                 : viewport.transformTool === VulkanViewport.Scale ? "scale" : "position"
+    readonly property string transformFieldLabel: viewport.transformTool === VulkanViewport.Rotate ? qsTr("Local rotation (°)")
+                                                : viewport.transformTool === VulkanViewport.Scale ? qsTr("Local scale") : qsTr("Local position (m)")
     visible: false
     title: qsTr("%1 · KinetiK Studio").arg(sceneTitle)
     color: "#101C2B"
@@ -76,20 +76,30 @@ Controls.ApplicationWindow {
         }
     }
 
-    function syncPosition() {
-        const position = document.selectedPosition
-        positionX.setValue(position.x)
-        positionY.setValue(position.y)
-        positionZ.setValue(position.z)
+    function currentTransform(): vector3d {
+        return viewport.transformTool === VulkanViewport.Rotate ? document.selectedRotationDegrees
+             : viewport.transformTool === VulkanViewport.Scale ? document.selectedScale : document.selectedPosition
     }
 
-    function applyPosition() {
-        if (!applyPositionControl.enabled)
+    function syncTransform() {
+        const value = currentTransform()
+        axisX.setValue(value.x)
+        axisY.setValue(value.y)
+        axisZ.setValue(value.z)
+    }
+
+    function applyTransform() {
+        if (!applyTransformControl.enabled)
             return
-        const position = document.selectedPosition
-        if (document.setSelectedPosition(positionX.editedValue(position.x), positionY.editedValue(position.y),
-                                         positionZ.editedValue(position.z)))
-            syncPosition()
+        const value = currentTransform()
+        const x = axisX.editedValue(value.x)
+        const y = axisY.editedValue(value.y)
+        const z = axisZ.editedValue(value.z)
+        const applied = viewport.transformTool === VulkanViewport.Rotate ? document.setSelectedRotationDegrees(x, y, z)
+                      : viewport.transformTool === VulkanViewport.Scale ? document.setSelectedScale(x, y, z)
+                      : document.setSelectedPosition(x, y, z)
+        if (applied)
+            syncTransform()
     }
 
     onClosing: function(event) {
@@ -98,12 +108,12 @@ Controls.ApplicationWindow {
             requestAction("close")
         }
     }
-    Component.onCompleted: syncPosition()
+    Component.onCompleted: syncTransform()
 
     Connections {
         target: studio.document
         function onSelectionChanged() {
-            studio.syncPosition()
+            studio.syncTransform()
             parentChoice.currentIndex = -1
         }
     }
@@ -151,7 +161,7 @@ Controls.ApplicationWindow {
         leftPadding: 8
         rightPadding: 8
         onTextEdited: edited = true
-        onAccepted: studio.applyPosition()
+        onAccepted: studio.applyTransform()
         background: Rectangle {
             implicitHeight: 29
             radius: 4
@@ -330,6 +340,7 @@ Controls.ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             focus: true
+            onTransformToolChanged: studio.syncTransform()
             Keys.onEscapePressed: {
                 if (!viewport.cancelTransform())
                     studio.document.selectedId = ""
@@ -445,7 +456,7 @@ Controls.ApplicationWindow {
                         text: qsTr("No transform")
                         color: studio.mutedText
                     }
-                    Controls.Label { visible: studio.document.hasSelectedTransform; text: qsTr("Local position (m)") }
+                    Controls.Label { visible: studio.document.hasSelectedTransform; text: studio.transformFieldLabel }
                     GridLayout {
                         visible: studio.document.hasSelectedTransform
                         Layout.fillWidth: true
@@ -453,31 +464,22 @@ Controls.ApplicationWindow {
                         columnSpacing: 8
                         rowSpacing: 4
                         Controls.Label { text: "X"; color: "#F79391" }
-                        CoordinateField { id: positionX; objectName: "positionX"; Layout.fillWidth: true; Accessible.name: qsTr("Local X in metres") }
+                        CoordinateField { id: axisX; objectName: studio.transformFieldPrefix + "X"; Layout.fillWidth: true; Accessible.name: qsTr("%1, X").arg(studio.transformFieldLabel) }
                         Controls.Label { text: "Y"; color: "#86D9AB" }
-                        CoordinateField { id: positionY; objectName: "positionY"; Layout.fillWidth: true; Accessible.name: qsTr("Local Y in metres") }
+                        CoordinateField { id: axisY; objectName: studio.transformFieldPrefix + "Y"; Layout.fillWidth: true; Accessible.name: qsTr("%1, Y").arg(studio.transformFieldLabel) }
                         Controls.Label { text: "Z"; color: "#91BDF2" }
-                        CoordinateField { id: positionZ; objectName: "positionZ"; Layout.fillWidth: true; Accessible.name: qsTr("Local Z in metres") }
+                        CoordinateField { id: axisZ; objectName: studio.transformFieldPrefix + "Z"; Layout.fillWidth: true; Accessible.name: qsTr("%1, Z").arg(studio.transformFieldLabel) }
                     }
                     EditorButton {
-                        id: applyPositionControl
-                        objectName: "applyPositionControl"
+                        id: applyTransformControl
+                        objectName: viewport.transformTool === VulkanViewport.Rotate ? "applyRotationControl"
+                                  : viewport.transformTool === VulkanViewport.Scale ? "applyScaleControl" : "applyPositionControl"
                         visible: studio.document.hasSelectedTransform
-                        enabled: visible && positionX.acceptableInput && positionY.acceptableInput && positionZ.acceptableInput
-                                 && (positionX.edited || positionY.edited || positionZ.edited)
-                        text: qsTr("Apply position")
-                        onClicked: studio.applyPosition()
-                    }
-                    Controls.Label {
-                        visible: studio.document.hasSelectedTransform && viewport.transformTool !== VulkanViewport.Move
-                        Layout.fillWidth: true
-                        elide: Text.ElideRight
-                        text: {
-                            const rotating = viewport.transformTool === VulkanViewport.Rotate
-                            const values = rotating ? studio.document.selectedRotationDegrees : studio.document.selectedScale
-                            return (rotating ? qsTr("Local rotation (°)") : qsTr("Local scale")) + "\n"
-                                + qsTr("X %1   Y %2   Z %3").arg(values.x.toFixed(2)).arg(values.y.toFixed(2)).arg(values.z.toFixed(2))
-                        }
+                        enabled: visible && axisX.acceptableInput && axisY.acceptableInput && axisZ.acceptableInput
+                                 && (axisX.edited || axisY.edited || axisZ.edited)
+                        text: viewport.transformTool === VulkanViewport.Rotate ? qsTr("Apply rotation")
+                            : viewport.transformTool === VulkanViewport.Scale ? qsTr("Apply scale") : qsTr("Apply position")
+                        onClicked: studio.applyTransform()
                     }
                     Rectangle { visible: studio.document.hasSelectedTransform; Layout.fillWidth: true; Layout.preferredHeight: 1; color: studio.edgeColor }
                     Controls.Label {
@@ -557,12 +559,12 @@ Controls.ApplicationWindow {
     Shortcut { sequences: [StandardKey.SaveAs]; enabled: !studio.documentModalOpen; onActivated: studio.requestSave("", true) }
     Shortcut {
         sequences: [StandardKey.Undo]
-        enabled: studio.document.canUndo && !studio.editingPosition && !studio.documentModalOpen
+        enabled: studio.document.canUndo && !studio.editingTransform && !studio.documentModalOpen
         onActivated: studio.document.undo()
     }
     Shortcut {
         sequences: [StandardKey.Redo]
-        enabled: studio.document.canRedo && !studio.editingPosition && !studio.documentModalOpen
+        enabled: studio.document.canRedo && !studio.editingTransform && !studio.documentModalOpen
         onActivated: studio.document.redo()
     }
 

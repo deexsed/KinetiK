@@ -4,7 +4,8 @@ add_library(kinetik-studio-document STATIC scene_document.cpp)
 target_include_directories(kinetik-studio-document PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(kinetik-studio-document PUBLIC kinetik-scene-format)
 
-qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp viewport.cpp viewport.hpp)
+qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp
+    viewport.cpp viewport.hpp workspace_settings.cpp workspace_settings.hpp)
 target_link_libraries(kinetik-studio-spike PRIVATE
     kinetik-studio-document kinetik-rendering-camera kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 set_target_properties(kinetik-studio-spike PROPERTIES AUTOMOC ON)
@@ -42,6 +43,11 @@ if(BUILD_TESTING)
     set_target_properties(kinetik-studio-document-check PROPERTIES AUTOMOC ON)
     target_link_libraries(kinetik-studio-document-check PRIVATE kinetik-studio-document Qt6::Gui Qt6::Test)
     add_test(NAME studio.document-model COMMAND kinetik-studio-document-check)
+
+    add_executable(kinetik-workspace-check "${PROJECT_SOURCE_DIR}/tests/studio/workspace_settings.cpp" workspace_settings.cpp)
+    target_include_directories(kinetik-workspace-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(kinetik-workspace-check PRIVATE Qt6::Core)
+    add_test(NAME studio.workspace-settings COMMAND kinetik-workspace-check)
 endif()
 if(KINETIK_TRACY)
     target_link_libraries(kinetik-studio-spike PRIVATE Tracy::TracyClient)
