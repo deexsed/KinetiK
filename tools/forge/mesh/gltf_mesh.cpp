@@ -418,6 +418,8 @@ bool isTexcoord(const cgltf_accessor& accessor)
            accessor.component_type == cgltf_component_type_r_16u) && accessor.normalized));
 }
 
+enum class MaterialImport { meshOnly, solid };
+
 void validateMaterialTexcoords(const cgltf_material& material, const cgltf_accessor* uv)
 {
     const auto& pbr = material.pbr_metallic_roughness;
@@ -431,13 +433,16 @@ void validateMaterialTexcoords(const cgltf_material& material, const cgltf_acces
 }
 
 void appendPrimitive(Mesh& output, const cgltf_data& data, const cgltf_primitive& primitive,
-                     const Matrix& transform, const NormalTransform& normals)
+                     const Matrix& transform, const NormalTransform& normals, MaterialImport materials)
 {
     const auto* position = findAttribute(primitive, cgltf_attribute_type_position);
     const auto* normal = findAttribute(primitive, cgltf_attribute_type_normal);
     const auto* uv = findAttribute(primitive, cgltf_attribute_type_texcoord);
     if (!isFloatVec3(position) || !isFloatVec3(normal) || (uv && !isTexcoord(*uv))) {
         invalid("Unsupported glTF vertex attributes: expected POSITION, NORMAL, and optional TEXCOORD_0");
+    }
+    if (materials == MaterialImport::solid && findAttribute(primitive, cgltf_attribute_type_color)) {
+        invalid("Solid glTF preview does not support vertex colors");
     }
     if (primitive.material) {
         validateMaterialTexcoords(*primitive.material, uv);
@@ -501,7 +506,7 @@ void appendPrimitive(Mesh& output, const cgltf_data& data, const cgltf_primitive
 }
 
 void appendNode(Mesh& output, const cgltf_data& data, const cgltf_node& node, const Matrix& parent,
-                std::vector<bool>& visited)
+                std::vector<bool>& visited, MaterialImport materials)
 {
     const auto index = static_cast<std::size_t>(&node - data.nodes);
     if (visited[index]) {
@@ -512,20 +517,66 @@ void appendNode(Mesh& output, const cgltf_data& data, const cgltf_node& node, co
     if (node.mesh) {
         const auto normals = normalTransform(transform);
         for (std::size_t i = 0; i < node.mesh->primitives_count; ++i) {
-            appendPrimitive(output, data, node.mesh->primitives[i], transform, normals);
+            appendPrimitive(output, data, node.mesh->primitives[i], transform, normals, materials);
         }
     }
     for (std::size_t i = 0; i < node.children_count; ++i) {
         if (node.children[i]->parent != &node) {
             invalid("glTF scene node has multiple parents");
         }
-        appendNode(output, data, *node.children[i], transform, visited);
+        appendNode(output, data, *node.children[i], transform, visited, materials);
     }
 }
 
-} // namespace
+std::array<float, 4> solidColor(const cgltf_material& material, const Json& source)
+{
+    const auto mode = source.find("alphaMode");
+    if (material.alpha_mode != cgltf_alpha_mode_opaque || (mode != source.end() && *mode != "OPAQUE")) {
+        invalid("Solid glTF preview requires an opaque alpha mode");
+    }
+    if (const auto extensions = source.find("extensions");
+        extensions != source.end() && (!extensions->is_object() || !extensions->empty())) {
+        invalid("Solid glTF preview does not support material extensions");
+    }
+    const auto& pbr = material.pbr_metallic_roughness;
+    if (pbr.base_color_texture.texture || pbr.metallic_roughness_texture.texture ||
+        material.normal_texture.texture || material.occlusion_texture.texture || material.emissive_texture.texture) {
+        invalid("Solid glTF preview does not support textured materials");
+    }
+    if (std::ranges::any_of(material.emissive_factor, [](float value) { return value != 0.0f; })) {
+        invalid("Solid glTF preview does not support emissive factors");
+    }
+    std::array<float, 4> color{};
+    std::ranges::copy(pbr.base_color_factor, color.begin());
+    if (!std::ranges::all_of(color, [](float value) { return std::isfinite(value) && value >= 0.0f && value <= 1.0f; })) {
+        invalid("Solid glTF baseColorFactor must contain finite values from 0 to 1");
+    }
+    return color;
+}
 
-Mesh importGltfMesh(const fs::path& root, const fs::path& relativeSource)
+void importSolidMaterials(GltfModel& output, const cgltf_data& data, const Json& document)
+{
+    const auto source = document.find("materials");
+    std::vector slots(data.materials_count, noMeshMaterial);
+    for (auto& primitive : output.mesh.primitives) {
+        const auto original = primitive.materialSlot;
+        if (original == noMeshMaterial) {
+            continue;
+        }
+        auto& slot = slots[original];
+        if (slot == noMeshMaterial) {
+            if (source == document.end() || !source->is_array() || source->size() != data.materials_count ||
+                !(*source)[original].is_object()) {
+                invalid("Invalid glTF material table");
+            }
+            slot = static_cast<std::uint32_t>(output.materialColors.size());
+            output.materialColors.push_back(solidColor(data.materials[original], (*source)[original]));
+        }
+        primitive.materialSlot = slot;
+    }
+}
+
+GltfModel importStaticGltf(const fs::path& root, const fs::path& relativeSource, MaterialImport materials)
 {
     requirePathType(root, true);
     const auto source = resolveInput(root, relativeSource);
@@ -559,15 +610,30 @@ Mesh importGltfMesh(const fs::path& root, const fs::path& relativeSource)
     if (!scene) {
         invalid("glTF must select a scene or contain a single scene");
     }
-    Mesh output;
+    GltfModel output;
     std::vector<bool> visited(data->nodes_count);
     for (std::size_t i = 0; i < scene->nodes_count; ++i) {
-        appendNode(output, *data, *scene->nodes[i], identity, visited);
+        appendNode(output.mesh, *data, *scene->nodes[i], identity, visited, materials);
     }
-    if (output.primitives.empty()) {
+    if (output.mesh.primitives.empty()) {
         invalid("glTF scene has no triangle mesh");
     }
+    if (materials == MaterialImport::solid) {
+        importSolidMaterials(output, *data, document);
+    }
     return output;
+}
+
+} // namespace
+
+Mesh importGltfMesh(const fs::path& root, const fs::path& relativeSource)
+{
+    return importStaticGltf(root, relativeSource, MaterialImport::meshOnly).mesh;
+}
+
+GltfModel importSolidGltfModel(const fs::path& root, const fs::path& relativeSource)
+{
+    return importStaticGltf(root, relativeSource, MaterialImport::solid);
 }
 
 } // namespace kinetik::forge

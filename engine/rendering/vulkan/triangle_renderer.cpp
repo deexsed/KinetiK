@@ -8,6 +8,7 @@
 #include "host_buffer.hpp"
 #include "shader_module.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -41,6 +42,9 @@ static_assert(sizeof(TrianglePushConstants) == 112);
 
 constexpr auto depthFormat = vk::Format::eD32Sfloat;
 constexpr auto shaderStages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
+constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
+constexpr Float4 defaultMaterialColor{1.0f, 1.0f, 1.0f, 1.0f};
+constexpr vk::PushConstantRange pushConstants{shaderStages, 0, sizeof(TrianglePushConstants)};
 constexpr auto colorUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
 constexpr auto depthUsage = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
 
@@ -111,22 +115,76 @@ vk::UniqueRenderPass createRenderPass(vk::Device device, vk::Format format,
     return device.createRenderPassUnique({{}, attachments, subpass, dependencies});
 }
 
+vk::UniquePipeline createMeshPipeline(vk::Device device, vk::RenderPass renderPass, vk::PipelineLayout layout,
+                                      vk::SampleCountFlagBits sampleCount,
+                                      const std::filesystem::path& resourceDirectory, bool textured)
+{
+    const auto vertex = detail::loadShader(device, resourceDirectory,
+                                          textured ? "triangle-lit.vs.spv" : "triangle-solid.vs.spv");
+    const auto fragment = detail::loadShader(device, resourceDirectory,
+                                            textured ? "triangle-lit.ps.spv" : "triangle-solid.ps.spv");
+    const std::array stages{
+        vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eVertex, *vertex, textured ? "VSMain" : "VSSolid"},
+        vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eFragment, *fragment, textured ? "PSMain" : "PSSolid"}};
+    const vk::VertexInputBindingDescription binding{0, sizeof(Vertex), vk::VertexInputRate::eVertex};
+    const std::array attributes{
+        vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
+        vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)},
+        vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, texcoord)}};
+    const auto inputAttributes = std::span{attributes}.first(textured ? attributes.size() : 2);
+    const vk::PipelineVertexInputStateCreateInfo vertexInput{{}, binding, inputAttributes};
+    const vk::PipelineInputAssemblyStateCreateInfo assembly{{}, vk::PrimitiveTopology::eTriangleList};
+    const vk::PipelineViewportStateCreateInfo viewport{{}, 1, nullptr, 1, nullptr};
+    const vk::PipelineRasterizationStateCreateInfo rasterization{
+        {}, false, false, vk::PolygonMode::eFill, vk::CullModeFlagBits::eNone,
+        vk::FrontFace::eCounterClockwise, false, 0.0f, 0.0f, 0.0f, 1.0f};
+    const vk::PipelineMultisampleStateCreateInfo samples{{}, sampleCount};
+    const vk::PipelineDepthStencilStateCreateInfo depth{{}, true, true, vk::CompareOp::eLess};
+    vk::PipelineColorBlendAttachmentState blendAttachment{};
+    blendAttachment.colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                                     vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+    const vk::PipelineColorBlendStateCreateInfo blend{{}, false, vk::LogicOp::eCopy, blendAttachment};
+    const std::array states{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
+    const vk::PipelineDynamicStateCreateInfo dynamic{{}, states};
+
+    return device.createGraphicsPipelineUnique(
+        {}, {{}, stages, &vertexInput, &assembly, nullptr, &viewport, &rasterization,
+             &samples, &depth, &blend, &dynamic, layout, renderPass}).value;
+}
+
 } // namespace
 
 struct detail::TriangleGeometry {
-    TriangleGeometry(vk::PhysicalDevice adapter, vk::Device device, serialization::Mesh mesh)
+    TriangleGeometry(vk::PhysicalDevice adapter, vk::Device device, const serialization::Mesh& mesh)
         // Host-coherent writes finish before the first submission that uses either buffer.
         : vertices{adapter, device, vk::BufferUsageFlagBits::eVertexBuffer,
                    mesh.vertices.data(), mesh.vertices.size() * sizeof(Vertex)},
           indices{adapter, device, vk::BufferUsageFlagBits::eIndexBuffer,
                   mesh.indices.data(), mesh.indices.size() * sizeof(std::uint32_t)},
-          primitives{std::move(mesh.primitives)}
+          primitives{mesh.primitives}
     {
+    }
+
+    void bind(vk::CommandBuffer commands) const
+    {
+        commands.bindVertexBuffers(0, *vertices.buffer, vk::DeviceSize{0});
+        commands.bindIndexBuffer(*indices.buffer, 0, vk::IndexType::eUint32);
     }
 
     HostBuffer vertices;
     HostBuffer indices;
     std::vector<serialization::MeshPrimitive> primitives;
+};
+
+struct detail::SolidMesh {
+    SolidMesh(vk::PhysicalDevice adapter, vk::Device device, const serialization::Mesh& mesh,
+              std::vector<Float4> colors)
+        : geometry{adapter, device, mesh}, primitiveColors{std::move(colors)}
+    {
+    }
+
+    TriangleGeometry geometry;
+    std::vector<Float4> primitiveColors;
 };
 
 std::filesystem::path defaultTriangleResourceDirectory()
@@ -199,7 +257,8 @@ TriangleFramebuffer& TriangleFramebuffer::operator=(TriangleFramebuffer&& other)
 TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device,
                                    vk::Format colorFormat, vk::ImageLayout finalLayout,
                                    const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials)
-    : adapter_{adapter}, device_{device}, colorFormat_{colorFormat}, materials_{materials}
+    : adapter_{adapter}, device_{device}, colorFormat_{colorFormat}, materials_{materials},
+      resourceDirectory_{resourceDirectory}
 {
     requireMultisampling(adapter, colorFormat, colorUsage, samples_, "color");
     requireMultisampling(adapter, depthFormat, depthUsage, samples_, "depth");
@@ -233,39 +292,49 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
         device.updateDescriptorSets(writes, {});
     }
 
-    const vk::PushConstantRange constants{shaderStages, 0, sizeof(TrianglePushConstants)};
-    pipelineLayout_ = device.createPipelineLayoutUnique({{}, *materialLayout_, constants});
-    const auto vertex = detail::loadShader(device, resourceDirectory, "triangle-lit.vs.spv");
-    const auto fragment = detail::loadShader(device, resourceDirectory, "triangle-lit.ps.spv");
-    const std::array stages{
-        vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eVertex, *vertex, "VSMain"},
-        vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eFragment, *fragment, "PSMain"}};
-    const vk::VertexInputBindingDescription binding{0, sizeof(Vertex), vk::VertexInputRate::eVertex};
-    const std::array attributes{
-        vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
-        vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, texcoord)},
-        vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)}};
-    const vk::PipelineVertexInputStateCreateInfo vertexInput{{}, binding, attributes};
-    const vk::PipelineInputAssemblyStateCreateInfo assembly{{}, vk::PrimitiveTopology::eTriangleList};
-    const vk::PipelineViewportStateCreateInfo viewport{{}, 1, nullptr, 1, nullptr};
-    const vk::PipelineRasterizationStateCreateInfo rasterization{
-        {}, false, false, vk::PolygonMode::eFill, vk::CullModeFlagBits::eNone,
-        vk::FrontFace::eCounterClockwise, false, 0.0f, 0.0f, 0.0f, 1.0f};
-    const vk::PipelineMultisampleStateCreateInfo samples{{}, samples_};
-    const vk::PipelineDepthStencilStateCreateInfo depth{{}, true, true, vk::CompareOp::eLess};
-    vk::PipelineColorBlendAttachmentState blendAttachment{};
-    blendAttachment.colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
-                                     vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
-    const vk::PipelineColorBlendStateCreateInfo blend{{}, false, vk::LogicOp::eCopy, blendAttachment};
-    const std::array states{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
-    const vk::PipelineDynamicStateCreateInfo dynamic{{}, states};
-
-    pipeline_ = device.createGraphicsPipelineUnique(
-        {}, {{}, stages, &vertexInput, &assembly, nullptr, &viewport, &rasterization,
-             &samples, &depth, &blend, &dynamic, *pipelineLayout_, *renderPass_}).value;
+    pipelineLayout_ = device.createPipelineLayoutUnique({{}, *materialLayout_, pushConstants});
+    pipeline_ = createMeshPipeline(device, *renderPass_, *pipelineLayout_, samples_, resourceDirectory_, true);
 }
 
 TriangleRenderer::~TriangleRenderer() = default;
+
+void TriangleRenderer::setSolidMesh(const serialization::Mesh* mesh, std::span<const Float4> materialColors)
+{
+    if (!mesh) {
+        solidMesh_.reset();
+        return;
+    }
+    if (mesh->vertices.empty() || mesh->indices.empty() || mesh->primitives.empty()) {
+        throw std::runtime_error{"A solid mesh must contain indexed geometry"};
+    }
+
+    std::vector<Float4> primitiveColors;
+    primitiveColors.reserve(mesh->primitives.size());
+    for (const auto& primitive : mesh->primitives) {
+        if (primitive.materialSlot == serialization::noMeshMaterial) {
+            primitiveColors.push_back(defaultMaterialColor);
+            continue;
+        }
+        if (primitive.materialSlot >= materialColors.size()) {
+            throw std::runtime_error{"A solid mesh primitive references a missing material"};
+        }
+        const auto& color = materialColors[primitive.materialSlot];
+        if (!std::ranges::all_of(color, [](float channel) { return channel >= 0.0f && channel <= 1.0f; })) {
+            throw std::runtime_error{"Solid mesh material channels must be finite and within [0, 1]"};
+        }
+        primitiveColors.push_back(color);
+    }
+
+    auto nextMesh = std::make_unique<detail::SolidMesh>(adapter_, device_, *mesh, std::move(primitiveColors));
+    if (!solidPipeline_) {
+        const vk::PipelineLayoutCreateInfo layoutInfo{{}, {}, pushConstants};
+        auto layout = device_.createPipelineLayoutUnique(layoutInfo);
+        auto pipeline = createMeshPipeline(device_, *renderPass_, *layout, samples_, resourceDirectory_, false);
+        solidPipelineLayout_ = std::move(layout);
+        solidPipeline_ = std::move(pipeline);
+    }
+    solidMesh_ = std::move(nextMesh);
+}
 
 TriangleFramebuffer TriangleRenderer::framebuffer(vk::ImageView view, vk::Extent2D extent) const
 {
@@ -313,10 +382,8 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
     commands.setScissor(0, area);
     if (materials_) {
         commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline_);
-        commands.bindVertexBuffers(0, *geometry_->vertices.buffer, vk::DeviceSize{0});
-        commands.bindIndexBuffer(*geometry_->indices.buffer, 0, vk::IndexType::eUint32);
+        geometry_->bind(commands);
         const auto draw = [&](std::size_t material, float cameraX, float cameraZ) {
-            constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
             const TrianglePushConstants constants{clipFromWorld, {cameraX, 0.0f, cameraZ, 0.0f},
                                                   materials_->colors_[material], lightDirectionAndAmbient};
             commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *pipelineLayout_, 0, materialSets_[material], {});
@@ -330,6 +397,19 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
         // Draw the near triangle first so its overlap with the far triangle exercises depth testing.
         draw(0, -0.22f, -1.65f);
         draw(1, 0.24f, -2.40f);
+    }
+    if (solidMesh_) {
+        commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *solidPipeline_);
+        const auto& geometry = solidMesh_->geometry;
+        geometry.bind(commands);
+        for (std::size_t i = 0; i < geometry.primitives.size(); ++i) {
+            const auto& primitive = geometry.primitives[i];
+            const TrianglePushConstants constants{clipFromWorld, {}, solidMesh_->primitiveColors[i],
+                                                  lightDirectionAndAmbient};
+            commands.pushConstants(*solidPipelineLayout_, shaderStages, 0,
+                                   static_cast<std::uint32_t>(sizeof(constants)), &constants);
+            commands.drawIndexed(primitive.indexCount, 1, primitive.firstIndex, 0, 0);
+        }
     }
     debugLines_->draw(commands, clipFromWorld, static_cast<std::uint32_t>(debugVertices.size()));
     commands.endRenderPass();

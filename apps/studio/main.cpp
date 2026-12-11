@@ -430,6 +430,38 @@ bool exerciseAssetPanel(QQuickWindow& window, AssetBrowser& assets, QDeadlineTim
             assets.rowCount() != count || list->property("count").toInt() != count) {
             return false;
         }
+        if (count == 1) {
+            auto* preview = find("assetPreviewControl");
+            auto* back = find("closeAssetPreviewControl");
+            if (!preview || !back ||
+                !QTest::qWaitFor([list] { return list->height() >= 28.0; }, deadline)) {
+                return false;
+            }
+            QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, list->mapToScene({12, 14}).toPoint());
+            if (!preview->isEnabled()) {
+                return false;
+            }
+            clickItem(window, *preview);
+            if (!QTest::qWaitFor([&assets] { return !assets.busy() && assets.previewActive(); }, deadline)) {
+                qCritical().noquote() << assets.status();
+                return false;
+            }
+            QSignalSpy shown{&window, &QQuickWindow::frameSwapped};
+            for (int frame = 0; frame < 3; ++frame) {
+                window.update();
+                if (!shown.wait(2'000)) {
+                    return false;
+                }
+            }
+            if (!back->isEnabled() || !back->isVisible()) {
+                return false;
+            }
+            clickItem(window, *back);
+            if (assets.previewActive()) {
+                return false;
+            }
+            qInfo("asset_preview=1 returned_to_scene=1");
+        }
     }
     clickItem(window, *hierarchy);
     const bool passed = !list->isVisible();
@@ -571,6 +603,14 @@ int main(int argc, char** argv) try
         auto* window = engine.rootObjects().isEmpty() ? nullptr
             : qobject_cast<QQuickWindow*>(engine.rootObjects().front());
         if (!window) {
+            return EXIT_FAILURE;
+        }
+        if (auto* viewport = window->findChild<Viewport*>(QStringLiteral("vulkanViewport"))) {
+            QObject::connect(&assets, &AssetBrowser::previewChanged, viewport, [viewport, &assets] {
+                viewport->setPreview(assets.preview());
+            });
+        } else {
+            qCritical("Studio viewport is unavailable");
             return EXIT_FAILURE;
         }
         window->setPersistentGraphics(false);

@@ -74,6 +74,28 @@ public:
         return setPivot({pivotMetres[0], pivotMetres[1], pivotMetres[2]});
     }
 
+    // Fits a world-space bounding sphere to the narrower viewport field of view.
+    [[nodiscard]] bool frameSphere(const std::array<float, 3>& centre, double radius, double aspect) noexcept
+    {
+        if (!std::isfinite(radius) || radius < 0.0 || !std::isfinite(aspect) || aspect <= 0.0) {
+            return false;
+        }
+        auto next = *this;
+        const Vector pivot{centre[0], centre[1], centre[2]};
+        if (pivot != pivot_ && !next.setPivot(pivot)) {
+            return false;
+        }
+        const auto vertical = static_cast<double>(fovRadians) / 2.0;
+        const auto halfFov = std::min(vertical, std::atan(std::tan(vertical) * aspect));
+        if (halfFov <= 0.0) {
+            return false;
+        }
+        next.distance_ = std::clamp(radius / std::sin(halfFov) * 1.12 + 0.1, 0.25, 400.0);
+        const bool changed = next != *this;
+        *this = next;
+        return changed;
+    }
+
     // Maps world positions directly to Vulkan clip coordinates (column-major,
     // column vectors). Throws std::invalid_argument for an invalid or
     // unrepresentable width/height aspect ratio.

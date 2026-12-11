@@ -8,10 +8,12 @@
 #include <QQuickItem>
 #include <QVector3D>
 
+#include <memory>
 #include <optional>
 #include <variant>
 
 class StudioDocument;
+namespace kinetik::forge { struct GltfModel; }
 Q_MOC_INCLUDE("studio_document.hpp")
 
 class Viewport : public QQuickItem {
@@ -34,6 +36,7 @@ public:
     void setTransformTool(TransformTool tool);
     [[nodiscard]] StudioDocument* document() const noexcept;
     void setDocument(StudioDocument* document);
+    void setPreview(std::shared_ptr<const kinetik::forge::GltfModel> model);
     [[nodiscard]] const kinetik::rendering::EditorCamera& camera() const noexcept { return camera_; }
     Q_INVOKABLE bool frameSelection();
     Q_INVOKABLE void resetCamera();
@@ -60,6 +63,7 @@ protected:
 
 private:
     void refreshSelection();
+    bool framePreview();
     void endCameraDrag();
     bool beginTransform(const QPointF& pointer);
     bool updateTransform(const QPointF& pointer);
@@ -89,6 +93,8 @@ private:
     std::optional<kinetik::studio::GizmoAxes> localAxes_;
     std::optional<TransformDrag> transformDrag_;
     kinetik::rendering::EditorCamera camera_;
+    std::shared_ptr<const kinetik::forge::GltfModel> preview_;
+    std::optional<kinetik::rendering::EditorCamera> sceneCamera_;
     QPointF lastCameraPointer_;
     Qt::MouseButton cameraButton_{Qt::NoButton};
 };

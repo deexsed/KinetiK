@@ -3,7 +3,8 @@ set(map_source "${PROJECT_SOURCE_DIR}/tests/collision/barrier.map.json")
 set(resource_directory "${KINETIK_CLIENT_SPIKE_RESOURCES}")
 set(bundle_script "${CMAKE_CURRENT_SOURCE_DIR}/package.cmake")
 set(client_assets triangle.kmesh triangle-albedo.ktx2 triangle-near.kmat triangle-far.kmat
-    triangle-lit.vs.spv triangle-lit.ps.spv debug-line.vs.spv debug-line.ps.spv)
+    triangle-lit.vs.spv triangle-lit.ps.spv triangle-solid.vs.spv triangle-solid.ps.spv
+    debug-line.vs.spv debug-line.ps.spv)
 list(TRANSFORM client_assets PREPEND "${resource_directory}/" OUTPUT_VARIABLE client_inputs)
 
 add_custom_command(

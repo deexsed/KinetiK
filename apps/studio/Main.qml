@@ -145,6 +145,23 @@ Controls.ApplicationWindow {
         font.pixelSize: 14
     }
 
+    component WorkspaceTab: Controls.TabButton {
+        id: tab
+        padding: 6
+        contentItem: Controls.Label {
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            text: tab.text
+            color: tab.checked ? studio.palette.highlight : studio.palette.windowText
+        }
+        background: Rectangle {
+            radius: 4
+            color: tab.checked ? "#254B47" : tab.hovered ? "#233F58" : "transparent"
+            border.color: studio.palette.highlight
+            border.width: tab.visualFocus ? 1 : 0
+        }
+    }
+
     component CoordinateField: Controls.TextField {
         id: field
         property bool edited: false
@@ -242,7 +259,7 @@ Controls.ApplicationWindow {
             EditorButton {
                 objectName: "frameSelectionControl"
                 text: qsTr("Frame")
-                enabled: studio.document.hasSelectedTransform
+                enabled: studio.assets.previewActive || studio.document.hasSelectedTransform
                 onClicked: {
                     viewport.forceActiveFocus()
                     viewport.frameSelection()
@@ -288,8 +305,8 @@ Controls.ApplicationWindow {
                 Controls.TabBar {
                     id: navigationTabs
                     Layout.fillWidth: true
-                    Controls.TabButton { objectName: "hierarchyTab"; text: qsTr("Hierarchy") }
-                    Controls.TabButton { objectName: "assetsTab"; text: qsTr("Assets") }
+                    WorkspaceTab { objectName: "hierarchyTab"; text: qsTr("Hierarchy") }
+                    WorkspaceTab { objectName: "assetsTab"; text: qsTr("Assets") }
                 }
                 RowLayout {
                     visible: navigationTabs.currentIndex === 0
@@ -404,9 +421,22 @@ Controls.ApplicationWindow {
                                 elide: Text.ElideMiddle
                                 verticalAlignment: Text.AlignVCenter
                             }
+                            background: Rectangle {
+                                radius: 4
+                                color: assetRow.highlighted ? "#25504D" : assetRow.hovered ? "#233F58" : "transparent"
+                                border.color: studio.palette.highlight
+                                border.width: assetRow.visualFocus ? 1 : 0
+                            }
                             Controls.ToolTip.visible: hovered
                             Controls.ToolTip.text: assetPath
                         }
+                    }
+                    EditorButton {
+                        objectName: "assetPreviewControl"
+                        text: qsTr("Preview")
+                        enabled: !studio.assets.busy &&
+                                 (assetList.currentItem?.assetPath.toLowerCase().endsWith(".gltf") ?? false)
+                        onClicked: studio.assets.previewGltf(assetList.currentItem.assetId)
                     }
                     Controls.TextField {
                         readonly property string selectedAssetId: assetList.currentItem?.assetId ?? ""
@@ -476,6 +506,17 @@ Controls.ApplicationWindow {
                 anchors.margins: 8
                 spacing: 4
                 EditorButton {
+                    objectName: "closeAssetPreviewControl"
+                    visible: studio.assets.previewActive
+                    enabled: !studio.assets.busy
+                    text: qsTr("Back to scene")
+                    onClicked: {
+                        studio.assets.clearPreview()
+                        viewport.forceActiveFocus()
+                    }
+                }
+                EditorButton {
+                    visible: !studio.assets.previewActive
                     objectName: "moveToolControl"
                     text: qsTr("Move")
                     icon.source: "qrc:/studio/icons/translate.svg"
@@ -490,6 +531,7 @@ Controls.ApplicationWindow {
                     Controls.ToolTip.text: qsTr("Move along a world axis (W)")
                 }
                 EditorButton {
+                    visible: !studio.assets.previewActive
                     objectName: "rotateToolControl"
                     text: qsTr("Rotate")
                     icon.source: "qrc:/studio/icons/rotate.svg"
@@ -504,6 +546,7 @@ Controls.ApplicationWindow {
                     Controls.ToolTip.text: qsTr("Rotate around a local axis (E)")
                 }
                 EditorButton {
+                    visible: !studio.assets.previewActive
                     objectName: "scaleToolControl"
                     text: qsTr("Scale")
                     icon.source: "qrc:/studio/icons/scale.svg"

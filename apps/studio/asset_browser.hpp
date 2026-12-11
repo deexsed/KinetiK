@@ -7,7 +7,10 @@
 #include <QUrl>
 
 #include <expected>
+#include <memory>
 #include <vector>
+
+namespace kinetik::forge { struct GltfModel; }
 
 // The model and its invokables belong to the GUI thread. The browser runs one
 // Forge operation at a time and keeps its last successful snapshot on failure.
@@ -17,6 +20,7 @@ class AssetBrowser final : public QAbstractListModel {
     Q_PROPERTY(QString rootPath READ rootPath NOTIFY rootChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(bool previewActive READ previewActive NOTIFY previewChanged)
 
 public:
     explicit AssetBrowser(QObject* parent = nullptr);
@@ -30,17 +34,22 @@ public:
     [[nodiscard]] QString rootPath() const { return root_.toLocalFile(); }
     [[nodiscard]] bool busy() const noexcept { return busy_; }
     [[nodiscard]] QString status() const { return status_; }
+    [[nodiscard]] bool previewActive() const noexcept { return static_cast<bool>(preview_); }
+    [[nodiscard]] const std::shared_ptr<const kinetik::forge::GltfModel>& preview() const { return preview_; }
 
     Q_INVOKABLE void openRoot(const QUrl& root);
     Q_INVOKABLE void refresh();
     // The source and its external buffers stay inside the selected root.
     // Forge validates the geometry before publishing the source metadata.
     Q_INVOKABLE void importGltf(const QUrl& source);
+    Q_INVOKABLE void previewGltf(const QString& id);
+    Q_INVOKABLE void clearPreview();
 
 signals:
     void rootChanged();
     void busyChanged();
     void statusChanged();
+    void previewChanged();
 
 private:
     enum Roles { AssetId = Qt::UserRole + 1, AssetPath };
@@ -53,17 +62,19 @@ private:
         QUrl root;
         std::vector<Row> rows;
         QString status;
+        std::shared_ptr<const kinetik::forge::GltfModel> preview;
     };
     using Result = std::expected<Snapshot, QString>;
 
-    static Result load(const QUrl& root, const QUrl& source);
-    void start(QUrl root, QUrl source);
+    static Result load(const QUrl& root, const QUrl& source, const QString& previewId);
+    void start(QUrl root, QUrl source, QString previewId = {});
     void finish();
     void setStatus(QString status);
 
     QUrl root_;
     std::vector<Row> rows_;
     QString status_;
+    std::shared_ptr<const kinetik::forge::GltfModel> preview_;
     bool busy_ = false;
     QFutureWatcher<Result> watcher_;
     QThreadPool worker_;

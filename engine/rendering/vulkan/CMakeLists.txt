@@ -13,28 +13,29 @@ if(NOT dxc_version MATCHES "1\\.9\\.0\\.5512" OR
 endif()
 
 set(shader_directory "${KINETIK_CLIENT_SPIKE_RESOURCES}")
-function(kinetik_compile_scene_shader name filename)
+function(kinetik_compile_scene_shader name filename stage entry)
     set(shader_source "${PROJECT_SOURCE_DIR}/shaders/${filename}")
-    foreach(stage IN ITEMS vs ps)
-        string(TOUPPER "${stage}" entry)
-        set(bytecode "${shader_directory}/${name}.${stage}.spv")
-        set(temporary_bytecode "${bytecode}.tmp")
-        add_custom_command(
-            OUTPUT "${bytecode}"
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${shader_directory}"
-            COMMAND "${shader_dxc}" -spirv -fspv-target-env=vulkan1.3 -T "${stage}_6_0"
-                    -E "${entry}Main" -Fo "${temporary_bytecode}" "${shader_source}"
-            COMMAND "${shader_spirv_val}" --target-env vulkan1.3 "${temporary_bytecode}"
-            COMMAND "${CMAKE_COMMAND}" -E rename "${temporary_bytecode}" "${bytecode}"
-            DEPENDS "${shader_source}" "${shader_dxc}" "${shader_spirv_val}"
-            VERBATIM)
-        list(APPEND shader_outputs "${bytecode}")
-    endforeach()
+    set(bytecode "${shader_directory}/${name}.${stage}.spv")
+    set(temporary_bytecode "${bytecode}.tmp")
+    add_custom_command(
+        OUTPUT "${bytecode}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${shader_directory}"
+        COMMAND "${shader_dxc}" -spirv -fspv-target-env=vulkan1.3 -T "${stage}_6_0"
+                -E "${entry}" -Fo "${temporary_bytecode}" "${shader_source}"
+        COMMAND "${shader_spirv_val}" --target-env vulkan1.3 "${temporary_bytecode}"
+        COMMAND "${CMAKE_COMMAND}" -E rename "${temporary_bytecode}" "${bytecode}"
+        DEPENDS "${shader_source}" "${shader_dxc}" "${shader_spirv_val}"
+        VERBATIM)
+    list(APPEND shader_outputs "${bytecode}")
     set(shader_outputs "${shader_outputs}" PARENT_SCOPE)
 endfunction()
 
-kinetik_compile_scene_shader(triangle-lit triangle.hlsl)
-kinetik_compile_scene_shader(debug-line debug_line.hlsl)
+kinetik_compile_scene_shader(triangle-lit triangle.hlsl vs VSMain)
+kinetik_compile_scene_shader(triangle-lit triangle.hlsl ps PSMain)
+kinetik_compile_scene_shader(triangle-solid triangle.hlsl vs VSSolid)
+kinetik_compile_scene_shader(triangle-solid triangle.hlsl ps PSSolid)
+kinetik_compile_scene_shader(debug-line debug_line.hlsl vs VSMain)
+kinetik_compile_scene_shader(debug-line debug_line.hlsl ps PSMain)
 
 add_custom_target(kinetik-triangle-shaders DEPENDS ${shader_outputs})
 add_library(kinetik-vulkan STATIC color_texture.cpp debug_line_pass.cpp triangle_renderer.cpp vulkan_validation.cpp)

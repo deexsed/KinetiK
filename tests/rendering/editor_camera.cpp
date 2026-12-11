@@ -113,6 +113,22 @@ void checkAspectValidation()
     }
 }
 
+void checkSphereFraming()
+{
+    EditorCamera camera;
+    const auto initial = camera;
+    constexpr std::array pivot{2.0f, 1.0f, -3.0f};
+    require(!camera.frameSphere(pivot, 1.0, 0.0) && camera == initial,
+            "Invalid sphere aspect changed the camera");
+    constexpr float aspect = 0.6f;
+    require(camera.frameSphere(pivot, 1.0, aspect), "Camera did not frame the preview sphere");
+    const auto matrix = camera.viewProjection(aspect);
+    const auto edge = std::array{pivot[0] + 1.0f, pivot[1], pivot[2]};
+    require(std::abs(clipCoordinate(matrix, pivot, 0)) < 1e-5 &&
+                std::abs(clipCoordinate(matrix, edge, 0)) < clipCoordinate(matrix, edge, 3),
+            "Preview sphere was not centred inside the narrow viewport");
+}
+
 } // namespace
 
 int main() try
@@ -121,6 +137,7 @@ int main() try
     checkPan();
     checkBoundsAndInvalidInput();
     checkAspectValidation();
+    checkSphereFraming();
     std::cout << "Editor camera orbit, pan, dolly and focus passed\n";
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {

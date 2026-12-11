@@ -1,5 +1,6 @@
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
+#include <kinetik/forge/gltf_mesh.hpp>
 
 #include "viewport.hpp"
 #include "studio_document.hpp"
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -160,6 +162,23 @@ public:
 
     void setRect(const QRectF& bounds) { imageNode_->setRect(bounds); }
     void setCamera(const EditorCamera& camera) { camera_ = camera; }
+    void setPreview(const std::shared_ptr<const kinetik::forge::GltfModel>& preview)
+    {
+        if (preview_ == preview) {
+            return;
+        }
+        if (preview_) {
+            device_.waitIdle();
+        }
+        if (preview) {
+            renderer_.setSolidMesh(&preview->mesh, preview->materialColors);
+            qInfo("asset_preview_uploaded vertices=%zu indices=%zu", preview->mesh.vertices.size(),
+                  preview->mesh.indices.size());
+        } else {
+            renderer_.setSolidMesh(nullptr, {});
+        }
+        preview_ = preview;
+    }
     void setGuides(bool enabled, const std::optional<QVector3D>& selection, TransformTool tool,
                    const Viewport::TranslateHandles& handles, const Viewport::RotateHandles& rings,
                    std::optional<std::size_t> activeAxis, const std::optional<WorldPoint>& spoke)
@@ -354,6 +373,7 @@ private:
     vk::Extent2D extent_;
     kinetik::rendering::DebugDraw guides_;
     EditorCamera camera_;
+    std::shared_ptr<const kinetik::forge::GltfModel> preview_;
     QMetaObject::Connection connection_;
     QMetaObject::Connection finishConnection_;
 };
@@ -430,6 +450,9 @@ void Viewport::refreshSelection()
 
 std::optional<QVector3D> Viewport::displayedSelection() const
 {
+    if (preview_) {
+        return std::nullopt;
+    }
     auto position = selectionOrigin_;
     if (position && transformDrag_ && transformTool_ == TransformTool::Move) {
         const auto axis = static_cast<int>(transformDrag_->axis());
@@ -468,7 +491,7 @@ Viewport::TranslateHandles Viewport::translationHandles() const
 Viewport::RotateHandles Viewport::rotationHandles() const
 {
     const auto projection = clipFromWorld();
-    if (transformTool_ != TransformTool::Rotate || !projection || !selectionOrigin_ || !localAxes_) {
+    if (preview_ || transformTool_ != TransformTool::Rotate || !projection || !selectionOrigin_ || !localAxes_) {
         return {};
     }
     const auto& origin = *selectionOrigin_;
@@ -544,6 +567,10 @@ bool Viewport::updateTransform(const QPointF& pointer)
 bool Viewport::frameSelection()
 {
     cancelTransform();
+    if (preview_) {
+        endCameraDrag();
+        return framePreview();
+    }
     if (!selectionOrigin_ || !camera_.frame({selectionOrigin_->x(), selectionOrigin_->y(), selectionOrigin_->z()})) {
         return false;
     }
@@ -557,7 +584,60 @@ void Viewport::resetCamera()
     cancelTransform();
     endCameraDrag();
     camera_ = EditorCamera{};
+    if (preview_) {
+        framePreview();
+    }
     update();
+}
+
+void Viewport::setPreview(std::shared_ptr<const kinetik::forge::GltfModel> model)
+{
+    if (preview_ == model) {
+        return;
+    }
+    cancelTransform();
+    endCameraDrag();
+    if (model && !preview_) {
+        sceneCamera_ = camera_;
+    }
+    preview_ = std::move(model);
+    if (preview_) {
+        camera_ = EditorCamera{};
+        static_cast<void>(camera_.orbit(120.0, 0.0));
+        framePreview();
+    } else if (sceneCamera_) {
+        camera_ = *sceneCamera_;
+        sceneCamera_.reset();
+    }
+    update();
+}
+
+bool Viewport::framePreview()
+{
+    const auto& vertices = preview_->mesh.vertices;
+    if (vertices.empty() || width() <= 0.0 || height() <= 0.0) {
+        return false;
+    }
+    auto low = vertices.front().position;
+    auto high = low;
+    for (const auto& vertex : vertices) {
+        for (std::size_t axis = 0; axis < low.size(); ++axis) {
+            low[axis] = std::min(low[axis], vertex.position[axis]);
+            high[axis] = std::max(high[axis], vertex.position[axis]);
+        }
+    }
+    std::array<float, 3> centre{};
+    std::array<double, 3> halfSize{};
+    for (std::size_t axis = 0; axis < centre.size(); ++axis) {
+        centre[axis] = std::midpoint(low[axis], high[axis]);
+        halfSize[axis] = (static_cast<double>(high[axis]) - low[axis]) / 2.0;
+    }
+    const auto radius = std::hypot(halfSize[0], halfSize[1], halfSize[2]);
+    if (!camera_.frameSphere(centre, radius, width() / height())) {
+        return false;
+    }
+    update();
+    return true;
 }
 
 void Viewport::mousePressEvent(QMouseEvent* event)
@@ -702,6 +782,7 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         }
         const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize();
         node->resize(pixels.expandedTo({1, 1}));
+        node->setPreview(preview_);
         node->setRect(boundingRect());
         auto handles = transformDrag_ ? transformDrag_->originalHandles : translationHandles();
         const auto rings = rotationHandles();

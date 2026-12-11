@@ -13,7 +13,8 @@ target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core
 qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp
     viewport.cpp viewport.hpp workspace_settings.cpp workspace_settings.hpp)
 target_link_libraries(kinetik-studio-spike PRIVATE
-    kinetik-studio-assets kinetik-studio-document kinetik-rendering-camera kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+    kinetik-studio-assets kinetik-studio-document kinetik-forge-gltf kinetik-rendering-camera
+    kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 set_target_properties(kinetik-studio-spike PROPERTIES AUTOMOC ON)
 
 set(studio_logo "${PROJECT_SOURCE_DIR}/assets/branding/studio-dark.svg")

@@ -2,7 +2,9 @@
 
 #include <kinetik/serialization/mesh.hpp>
 
+#include <array>
 #include <filesystem>
+#include <vector>
 
 namespace kinetik::forge {
 
@@ -13,5 +15,17 @@ namespace kinetik::forge {
 // operation. Invalid, unsupported, and unreadable input throws.
 [[nodiscard]] serialization::Mesh importGltfMesh(const std::filesystem::path& root,
                                                  const std::filesystem::path& relativeSource);
+
+struct GltfModel {
+    serialization::Mesh mesh;
+    std::vector<std::array<float, 4>> materialColors;
+};
+
+// Imports the same scene with its opaque solid-material base colors. Material
+// slots index the compact linear RGBA table. noMeshMaterial uses opaque white.
+// Opaque shading ignores the imported alpha factor. Unsupported materials and
+// vertex colors throw along with the geometry import errors.
+[[nodiscard]] GltfModel importSolidGltfModel(const std::filesystem::path& root,
+                                             const std::filesystem::path& relativeSource);
 
 } // namespace kinetik::forge

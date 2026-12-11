@@ -98,7 +98,23 @@ void AssetBrowser::importGltf(const QUrl& source)
     start(root_, source);
 }
 
-AssetBrowser::Result AssetBrowser::load(const QUrl& root, const QUrl& source) try
+void AssetBrowser::previewGltf(const QString& id)
+{
+    if (!busy_ && !root_.isEmpty() && !id.isEmpty()) {
+        start(root_, {}, id);
+    }
+}
+
+void AssetBrowser::clearPreview()
+{
+    if (preview_) {
+        preview_.reset();
+        setStatus(tr("Assets: %1").arg(rows_.size()));
+        emit previewChanged();
+    }
+}
+
+AssetBrowser::Result AssetBrowser::load(const QUrl& root, const QUrl& source, const QString& previewId) try
 {
     const auto nativeRoot = localPath(root);
     auto registry = kinetik::forge::AssetRegistry::scan(nativeRoot);
@@ -131,7 +147,17 @@ AssetBrowser::Result AssetBrowser::load(const QUrl& root, const QUrl& source) tr
     if (registry.assets().size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         return std::unexpected{tr("The asset folder contains too many assets.")};
     }
-    Snapshot snapshot{root, {}, std::move(status)};
+    Snapshot snapshot{root, {}, std::move(status), {}};
+    if (!previewId.isEmpty()) {
+        const kinetik::forge::AssetUuid id{kinetik::core::parseUuid(previewId.toStdString())};
+        const auto* asset = registry.find(id);
+        if (!asset) {
+            return std::unexpected{tr("The selected asset is no longer registered.")};
+        }
+        snapshot.preview = std::make_shared<const kinetik::forge::GltfModel>(
+            kinetik::forge::importSolidGltfModel(nativeRoot, asset->source));
+        snapshot.status = tr("Previewing %1").arg(QString::fromStdWString(asset->source.generic_wstring()));
+    }
     snapshot.rows.reserve(registry.assets().size());
     for (const auto& asset : registry.assets()) {
         snapshot.rows.push_back({QString::fromStdString(kinetik::core::uuidString(asset.id.value)),
@@ -146,18 +172,20 @@ AssetBrowser::Result AssetBrowser::load(const QUrl& root, const QUrl& source) tr
     return std::unexpected{QString::fromUtf8(error.what())};
 }
 
-void AssetBrowser::start(QUrl root, QUrl source)
+void AssetBrowser::start(QUrl root, QUrl source, QString previewId)
 {
     busy_ = true;
     emit busyChanged();
-    setStatus(source.isEmpty() ? tr("Scanning assets…") : tr("Importing glTF…"));
+    setStatus(!previewId.isEmpty() ? tr("Loading preview…") :
+              source.isEmpty() ? tr("Scanning assets…") : tr("Importing glTF…"));
 
     QPromise<Result> promise;
     watcher_.setFuture(promise.future());
     // The pool task owns its inputs and never accesses the model or its watcher.
-    worker_.start([promise = std::move(promise), root = std::move(root), source = std::move(source)]() mutable {
+    worker_.start([promise = std::move(promise), root = std::move(root), source = std::move(source),
+                   previewId = std::move(previewId)]() mutable {
         promise.start();
-        promise.addResult(load(root, source));
+        promise.addResult(load(root, source, previewId));
         promise.finish();
     });
 }
@@ -176,9 +204,14 @@ void AssetBrowser::finish()
             rows_ = std::move(result->rows);
             endResetModel();
             if (rootChangedValue) {
+                clearPreview();
                 emit rootChanged();
             }
             setStatus(std::move(result->status));
+            if (result->preview) {
+                preview_ = std::move(result->preview);
+                emit previewChanged();
+            }
         } else {
             setStatus(std::move(result.error()));
         }

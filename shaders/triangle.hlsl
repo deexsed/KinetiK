@@ -24,24 +24,53 @@ struct Triangle
 [[vk::binding(0, 0)]] Texture2D<float4> Albedo;
 [[vk::binding(1, 0)]] SamplerState AlbedoSampler;
 
+float4 projectPosition(float3 position)
+{
+    position += Mesh.Translation.xyz;
+    return Mesh.ProjectionColumns[0] * position.x +
+           Mesh.ProjectionColumns[1] * position.y +
+           Mesh.ProjectionColumns[2] * position.z +
+           Mesh.ProjectionColumns[3];
+}
+
 VertexOutput VSMain(VertexInput vertex)
 {
-    const float3 position = vertex.Position + Mesh.Translation.xyz;
     VertexOutput output;
-    output.Position = Mesh.ProjectionColumns[0] * position.x +
-                      Mesh.ProjectionColumns[1] * position.y +
-                      Mesh.ProjectionColumns[2] * position.z +
-                      Mesh.ProjectionColumns[3];
+    output.Position = projectPosition(vertex.Position);
     output.UV = vertex.UV;
     output.Normal = vertex.Normal;
     return output;
 }
 
-float4 PSMain(VertexOutput input) : SV_Target0
+float4 shade(float3 surfaceNormal, float4 baseColor)
 {
-    const float3 normal = input.Normal * rsqrt(max(dot(input.Normal, input.Normal), 1e-12));
+    const float3 normal = surfaceNormal * rsqrt(max(dot(surfaceNormal, surfaceNormal), 1e-12));
     const float diffuse = saturate(dot(normal, Mesh.LightDirectionAndAmbient.xyz));
     const float illumination = lerp(Mesh.LightDirectionAndAmbient.w, 1.0, diffuse);
-    const float4 baseColor = Albedo.Sample(AlbedoSampler, input.UV) * Mesh.BaseColor;
     return float4(baseColor.rgb * illumination, baseColor.a);
+}
+
+float4 PSMain(VertexOutput input) : SV_Target0
+{
+    return shade(input.Normal, Albedo.Sample(AlbedoSampler, input.UV) * Mesh.BaseColor);
+}
+
+struct SolidVertexOutput
+{
+    float4 Position : SV_Position;
+    [[vk::location(1)]] float3 Normal : NORMAL;
+};
+
+SolidVertexOutput VSSolid([[vk::location(0)]] float3 position : POSITION,
+                         [[vk::location(2)]] float3 normal : NORMAL)
+{
+    SolidVertexOutput output;
+    output.Position = projectPosition(position);
+    output.Normal = normal;
+    return output;
+}
+
+float4 PSSolid(SolidVertexOutput input) : SV_Target0
+{
+    return shade(input.Normal, float4(Mesh.BaseColor.rgb, 1.0));
 }
