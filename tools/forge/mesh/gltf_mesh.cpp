@@ -58,6 +58,9 @@ constexpr std::size_t maxBufferBytes = 128 * 1024 * 1024;
 constexpr std::size_t maxRecords = 16'384;
 constexpr std::size_t maxNodeDepth = 128;
 constexpr std::size_t maxBuffers = 256;
+constexpr std::size_t maxImages = 256;
+constexpr std::size_t maxImageBytes = 64 * 1024 * 1024;
+constexpr std::size_t maxImageSetBytes = 128 * 1024 * 1024;
 
 [[noreturn]] void invalid(std::string_view reason)
 {
@@ -132,6 +135,15 @@ fs::path resolveInput(const fs::path& root, const fs::path& relative)
     for (auto component = normal.begin(); component != normal.end(); ++component) {
         current /= *component;
         requirePathType(current, std::next(component) != normal.end());
+        WIN32_FIND_DATAW actual{};
+        const auto lookup = FindFirstFileW(current.c_str(), &actual);
+        if (lookup == INVALID_HANDLE_VALUE) {
+            fileError("Cannot resolve the glTF path component", current);
+        }
+        FindClose(lookup);
+        if (component->native() != actual.cFileName) {
+            fileError("glTF reference must match the exact filename spelling", current);
+        }
     }
     return current;
 }
@@ -148,7 +160,7 @@ constexpr int hexValue(char value)
 fs::path relativeUri(std::string_view uri)
 {
     if (uri.empty() || uri.front() == '/' || uri.find_first_of(":#?\\") != std::string_view::npos) {
-        invalid("Expected a relative glTF buffer URI without a query or fragment");
+        invalid("Expected a relative glTF file URI without a query or fragment");
     }
     std::u8string bytes;
     bytes.reserve(uri.size());
@@ -156,21 +168,21 @@ fs::path relativeUri(std::string_view uri)
         auto value = static_cast<unsigned char>(uri[i]);
         if (value == '%') {
             if (uri.size() - i < 3) {
-                invalid("Invalid percent encoding in glTF buffer URI");
+                invalid("Invalid percent encoding in glTF file URI");
             }
             const int high = hexValue(uri[i + 1]);
             const int low = hexValue(uri[i + 2]);
             if (high < 0 || low < 0) {
-                invalid("Invalid percent encoding in glTF buffer URI");
+                invalid("Invalid percent encoding in glTF file URI");
             }
             value = static_cast<unsigned char>(16 * high + low);
             if (value == '/' || value == '\\') {
-                invalid("Encoded path separator in glTF buffer URI");
+                invalid("Encoded path separator in glTF file URI");
             }
             i += 2;
         }
         if (value < 32 || value == 127) {
-            invalid("Control character in glTF buffer URI");
+            invalid("Control character in glTF file URI");
         }
         bytes.push_back(static_cast<char8_t>(value));
     }
@@ -178,11 +190,11 @@ fs::path relativeUri(std::string_view uri)
     const auto* input = reinterpret_cast<const char*>(bytes.data());
     const int wideSize = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, length, nullptr, 0);
     if (wideSize <= 0) {
-        invalid("Invalid UTF-8 in glTF buffer URI");
+        invalid("Invalid UTF-8 in glTF file URI");
     }
     std::wstring path(static_cast<std::size_t>(wideSize), L'\0');
     if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, length, path.data(), wideSize) != wideSize) {
-        invalid("Cannot decode the glTF buffer URI");
+        invalid("Cannot decode the glTF file URI");
     }
     return fs::path{path};
 }
@@ -212,7 +224,7 @@ void loadEmbedded(cgltf_buffer& buffer, std::string_view uri, const cgltf_option
 }
 
 void loadBuffers(cgltf_data& data, const Json& document, const fs::path& root, const fs::path& relativeSource,
-                 const cgltf_options& options, std::vector<std::vector<std::byte>>& external)
+                 const cgltf_options& options, std::vector<GltfSourceFile>& dependencies)
 {
     if (!document.contains("buffers") || !document["buffers"].is_array() ||
         data.buffers_count == 0 || data.buffers_count > maxBuffers ||
@@ -220,7 +232,6 @@ void loadBuffers(cgltf_data& data, const Json& document, const fs::path& root, c
         invalid("Invalid glTF buffer table");
     }
     std::size_t total = 0;
-    external.resize(data.buffers_count);
     for (std::size_t i = 0; i < data.buffers_count; ++i) {
         auto& buffer = data.buffers[i];
         const auto& descriptor = document["buffers"][i];
@@ -235,14 +246,53 @@ void loadBuffers(cgltf_data& data, const Json& document, const fs::path& root, c
         if (uri.starts_with("data:")) {
             loadEmbedded(buffer, uri, options);
         } else {
-            const auto path = resolveInput(root, relativeSource.parent_path() / relativeUri(uri));
+            const auto relative = relativeSource.parent_path() / relativeUri(uri);
+            const auto path = resolveInput(root, relative);
             auto loaded = core::readBoundedFile(path, buffer.size, buffer.size);
             if (!loaded) {
                 fileError("Cannot read a glTF buffer of the declared size", path);
             }
-            external[i] = std::move(*loaded);
-            buffer.data = external[i].data();
+            auto& file = dependencies.emplace_back(GltfSourceKind::buffer, relative.lexically_normal(),
+                                                   std::move(*loaded));
+            buffer.data = file.bytes.data();
         }
+    }
+}
+
+void loadImages(const cgltf_data& data, const Json& document, const fs::path& root, const fs::path& relativeSource,
+                std::vector<GltfSourceFile>& dependencies)
+{
+    const auto images = document.find("images");
+    if (images == document.end() && data.images_count == 0) {
+        return;
+    }
+    if (images == document.end() || !images->is_array() || images->size() != data.images_count ||
+        data.images_count > maxImages) {
+        invalid("Invalid glTF image table");
+    }
+    constexpr std::array png{std::byte{0x89}, std::byte{'P'}, std::byte{'N'}, std::byte{'G'},
+                             std::byte{0x0D}, std::byte{0x0A}, std::byte{0x1A}, std::byte{0x0A}};
+    constexpr std::array jpeg{std::byte{0xFF}, std::byte{0xD8}, std::byte{0xFF}};
+    std::size_t total = 0;
+    for (const auto& image : *images) {
+        if (!image.is_object() || !image.contains("uri") || !image["uri"].is_string() || image.contains("bufferView")) {
+            invalid("Static glTF image import requires an external PNG or JPEG URI");
+        }
+        const auto relative = relativeSource.parent_path() / relativeUri(image["uri"].get_ref<const std::string&>());
+        const auto path = resolveInput(root, relative);
+        auto bytes = core::readBoundedFile(path, png.size(), std::min(maxImageBytes, maxImageSetBytes - total));
+        if (!bytes) {
+            fileError("Cannot read the glTF image within the import size limit", path);
+        }
+        const auto mime = image.find("mimeType");
+        const auto prefix = std::span{*bytes};
+        const bool isPng = std::ranges::equal(prefix.first(png.size()), png);
+        const bool isJpeg = std::ranges::equal(prefix.first(jpeg.size()), jpeg);
+        if ((!isPng && !isJpeg) || (mime != image.end() && *mime != (isPng ? "image/png" : "image/jpeg"))) {
+            fileError("Expected a PNG or JPEG glTF image matching its declared MIME type", path);
+        }
+        total += bytes->size();
+        dependencies.emplace_back(GltfSourceKind::image, relative.lexically_normal(), std::move(*bytes));
     }
 }
 
@@ -576,22 +626,36 @@ void importSolidMaterials(GltfModel& output, const cgltf_data& data, const Json&
     }
 }
 
-GltfModel importStaticGltf(const fs::path& root, const fs::path& relativeSource, MaterialImport materials)
+} // namespace
+
+struct PreparedGltfModel::Source {
+    Source(const fs::path& root, const fs::path& relativeSource, bool snapshotImages);
+    [[nodiscard]] GltfModel compile(MaterialImport materials) const;
+
+    std::vector<GltfSourceFile> dependencies;
+    Json document;
+    std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data{nullptr, cgltf_free};
+};
+
+PreparedGltfModel::Source::Source(const fs::path& root, const fs::path& relativeSource, bool snapshotImages)
 {
     requirePathType(root, true);
     const auto source = resolveInput(root, relativeSource);
-    const auto bytes = core::readBoundedFile(source, 1, maxJsonBytes);
+    auto bytes = core::readBoundedFile(source, 1, maxJsonBytes);
     if (!bytes) {
         fileError("Cannot read glTF JSON within the import size limit", source);
     }
-    const std::string_view json{reinterpret_cast<const char*>(bytes->data()), bytes->size()};
+    dependencies.reserve(1 + maxBuffers + (snapshotImages ? maxImages : 0));
+    const auto path = relativeSource.lexically_normal();
+    const auto& documentBytes = dependencies.emplace_back(GltfSourceKind::document, path, std::move(*bytes)).bytes;
+    const std::string_view json{reinterpret_cast<const char*>(documentBytes.data()), documentBytes.size()};
     const auto checkDepth = [](int depth, Json::parse_event_t, Json&) {
         if (depth > 128) {
             invalid("glTF JSON nesting exceeds the import limit");
         }
         return true;
     };
-    const auto document = Json::parse(json, checkDepth, false);
+    document = Json::parse(json, checkDepth, false);
     if (json.contains('\0') || !document.is_object() || !document.contains("asset") ||
         !document["asset"].is_object() || !document["asset"].contains("version") || document["asset"]["version"] != "2.0") {
         invalid("Expected UTF-8 glTF 2.0 JSON");
@@ -602,9 +666,15 @@ GltfModel importStaticGltf(const fs::path& root, const fs::path& relativeSource,
     if (cgltf_parse(&options, json.data(), json.size(), &parsed) != cgltf_result_success) {
         fileError("Cannot parse glTF JSON", source);
     }
-    std::vector<std::vector<std::byte>> external;
-    const std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data{parsed, cgltf_free};
-    loadBuffers(*data, document, root, relativeSource.lexically_normal(), options, external);
+    data.reset(parsed);
+    loadBuffers(*data, document, root, path, options, dependencies);
+    if (snapshotImages) {
+        loadImages(*data, document, root, path, dependencies);
+    }
+}
+
+GltfModel PreparedGltfModel::Source::compile(MaterialImport materials) const
+{
     validateModel(*data);
     const auto* scene = data->scene ? data->scene : (data->scenes_count == 1 ? data->scenes : nullptr);
     if (!scene) {
@@ -624,16 +694,45 @@ GltfModel importStaticGltf(const fs::path& root, const fs::path& relativeSource,
     return output;
 }
 
-} // namespace
+PreparedGltfModel::PreparedGltfModel(std::unique_ptr<Source> source) : source_{std::move(source)} {}
+PreparedGltfModel::~PreparedGltfModel() = default;
+PreparedGltfModel::PreparedGltfModel(PreparedGltfModel&&) noexcept = default;
+PreparedGltfModel& PreparedGltfModel::operator=(PreparedGltfModel&&) noexcept = default;
+
+std::span<const GltfSourceFile> PreparedGltfModel::dependencies() const noexcept
+{
+    return source_ ? std::span<const GltfSourceFile>{source_->dependencies} : std::span<const GltfSourceFile>{};
+}
+
+Mesh PreparedGltfModel::compileMesh() const
+{
+    if (!source_) {
+        throw std::logic_error{"Cannot compile a moved-from glTF snapshot"};
+    }
+    return source_->compile(MaterialImport::meshOnly).mesh;
+}
+
+GltfModel PreparedGltfModel::compileSolid() const
+{
+    if (!source_) {
+        throw std::logic_error{"Cannot compile a moved-from glTF snapshot"};
+    }
+    return source_->compile(MaterialImport::solid);
+}
+
+PreparedGltfModel prepareGltfModel(const fs::path& root, const fs::path& relativeSource)
+{
+    return PreparedGltfModel{std::make_unique<PreparedGltfModel::Source>(root, relativeSource, true)};
+}
 
 Mesh importGltfMesh(const fs::path& root, const fs::path& relativeSource)
 {
-    return importStaticGltf(root, relativeSource, MaterialImport::meshOnly).mesh;
+    return PreparedGltfModel::Source{root, relativeSource, false}.compile(MaterialImport::meshOnly).mesh;
 }
 
 GltfModel importSolidGltfModel(const fs::path& root, const fs::path& relativeSource)
 {
-    return importStaticGltf(root, relativeSource, MaterialImport::solid);
+    return PreparedGltfModel::Source{root, relativeSource, false}.compile(MaterialImport::solid);
 }
 
 } // namespace kinetik::forge

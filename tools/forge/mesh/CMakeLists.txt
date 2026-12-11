@@ -21,6 +21,11 @@ if(BUILD_TESTING)
         "-DSOURCE=${PROJECT_SOURCE_DIR}/tests/assets/triangle.gltf"
         "-DTEST_DIRECTORY=${PROJECT_SOURCE_DIR}/temp/forge-mesh/${mesh_test_directory}"
         -P "${PROJECT_SOURCE_DIR}/tests/assets/forge_mesh_unicode.cmake")
+    add_executable(kinetik-gltf-snapshot-check gltf_snapshot_check.cpp)
+    target_link_libraries(kinetik-gltf-snapshot-check PRIVATE kinetik-forge-gltf)
+    add_test(NAME assets.gltf-snapshot COMMAND kinetik-gltf-snapshot-check
+        "${PROJECT_SOURCE_DIR}/tests/assets/triangle-albedo.png"
+        "${PROJECT_SOURCE_DIR}/temp/forge-mesh/${mesh_test_directory}/snapshot")
 endif()
 
 if(KINETIK_VULKAN_SPIKE)
