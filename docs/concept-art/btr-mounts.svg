@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 740" role="img" aria-labelledby="title description">
+  <title id="title">BTR · Стыки модульной техники</title>
+  <desc id="description">Вид сверху на тяжёлый корпус «Бастион» внутри габарита 4×4 и разнесённый вид турели, корпуса и шасси сбоку. Нижний ряд показывает число осей колёсных ходовых.</desc>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#ffffff" stroke-opacity=".055"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="m0 0 10 5-10 5z" fill="#ffae6b"/>
+    </marker>
+    <g id="wheel">
+      <circle r="13" fill="#11171e" stroke="#8796a6" stroke-width="2"/>
+      <circle r="5" fill="none" stroke="#ffae6b" stroke-width="2"/>
+    </g>
+    <style>
+      text { font-family: 'Segoe UI', Arial, sans-serif; fill: #f3eee4; }
+      .muted { fill: #bfccd8; }
+      .accent { fill: #ffae6b; }
+      .panel { fill: #232b35; stroke: #45515e; }
+      .axis { fill: none; stroke: #8b98a5; stroke-dasharray: 6 5; }
+      .dim { fill: none; stroke: #ffae6b; marker-start: url(#arrow); marker-end: url(#arrow); }
+      .dock { fill: #ffae6b; fill-opacity: .16; stroke: #ffae6b; stroke-width: 2; }
+      .shape { fill: #a99f90; stroke: #f3eee4; stroke-width: 2; }
+      .guide { fill: none; stroke: #8b98a5; }
+    </style>
+  </defs>
+  <rect width="1280" height="740" fill="#191f26"/>
+  <rect width="1280" height="740" fill="url(#grid)"/>
+  <text x="36" y="56" font-size="33" font-weight="700">BTR / Стыки модульной техники</text>
+  <text x="36" y="84" class="muted" font-size="16">Общие посадочные места для всех корпусов, ходовых и турелей</text>
+
+  <rect class="panel" x="36" y="110" width="532" height="448" rx="12"/>
+  <text x="58" y="144" font-size="20" font-weight="600">4×4 + «Бастион» сверху</text>
+  <text x="58" y="169" class="muted" font-size="14">Габариты и посадочные места в одном масштабе</text>
+  <g transform="translate(294 363)">
+    <rect x="-121.5" y="-164.25" width="243" height="328.5" rx="12" fill="#303b47" stroke="#8d9aa7" stroke-width="1.5"/>
+    <rect x="-111.6" y="-150.75" width="223.2" height="301.5" rx="18" fill="none" stroke="#a9ddfa" stroke-dasharray="5 5"/>
+    <path class="axis" d="M0-175V175"/>
+    <path d="M0-168v-15" stroke="#ffae6b" marker-end="url(#arrow)"/>
+    <text x="13" y="-174" class="accent" font-size="14">Нос · −Z</text>
+    <rect class="dock" x="-72" y="-108" width="144" height="216" rx="4"/>
+    <path d="m-9-108 9 10 9-10z" fill="#ffae6b"/>
+    <circle r="54" fill="#232b35" stroke="#ffae6b" stroke-width="4"/>
+    <path class="axis" d="M-46 0H46M0-46V46"/>
+    <circle r="3" fill="#ffae6b"/>
+    <path class="dim" d="M-52 0H52"/>
+    <text x="0" y="-17" text-anchor="middle" class="accent" font-size="17" font-weight="700">Ø 1,2 м</text>
+    <path class="guide" d="M-72-108h-29m29 216h-29M-72 108v29m144-29v29"/>
+    <path class="dim" d="M-94-106v212M-70 130H70"/>
+    <text x="-128" y="5" text-anchor="end" class="accent" font-size="16">2,4 м</text>
+    <text x="0" y="145" text-anchor="middle" class="accent" font-size="14">1,6 м</text>
+    <path class="guide" d="M37-41l43-39h67M72 72l22 20h53"/>
+    <text x="127" y="-91" class="muted" font-size="14">Кольцо турели</text>
+    <text x="127" y="112" class="muted" font-size="14">Площадка корпуса</text>
+  </g>
+  <path d="M62 545h14" stroke="#8d9aa7" stroke-width="2"/>
+  <text x="83" y="550" class="muted" font-size="13">4×4 · 3,65 × 2,70 м</text>
+  <path d="M283 545h14" stroke="#a9ddfa" stroke-width="2" stroke-dasharray="4 3"/>
+  <text x="304" y="550" class="muted" font-size="13">«Бастион» · 3,35 × 2,48 м</text>
+
+  <rect class="panel" x="586" y="110" width="658" height="448" rx="12"/>
+  <text x="608" y="144" font-size="20" font-weight="600">Сборка сбоку</text>
+  <text x="608" y="169" class="muted" font-size="14">Плоскости и порядок сборки показаны схематично</text>
+  <path class="axis" d="M822 187v338"/>
+  <path d="M822 258v29m0 121v28" stroke="#ffae6b" stroke-width="2" marker-end="url(#arrow)"/>
+  <path class="shape" d="M756 242l14-30 30-15h69l18 18v27z"/>
+  <path class="shape" d="M777 214H695l-12 11 12 9h72z"/>
+  <rect class="dock" x="772" y="242" width="100" height="12" rx="2"/>
+  <path class="shape" d="M657 378l24-25 64-28h55l12-16h52l11 16h57l21 25v28z"/>
+  <rect class="dock" x="772" y="297" width="100" height="12" rx="2"/>
+  <rect class="dock" x="736" y="378" width="172" height="12" rx="2"/>
+  <path class="axis" d="M648 297h309m-309 93h309"/>
+  <rect class="dock" x="736" y="447" width="172" height="12" rx="2"/>
+  <path d="M696 459h252l32 25-19 35H683l-19-35z" fill="#4e5b69" stroke="#8796a6" stroke-width="2"/>
+  <path d="M700 470h246l19 18-12 21H692l-12-21z" fill="#232b35" stroke="#8796a6" stroke-width="2"/>
+  <path d="M648 459h327" class="axis"/>
+  <g font-size="15">
+    <text x="995" y="232" font-weight="600">Турель</text>
+    <text x="995" y="253" class="muted">Вращение вокруг +Y</text>
+    <text x="995" y="315" class="accent">Кольцевой стык</text>
+    <text x="995" y="355" font-weight="600">Корпус</text>
+    <text x="995" y="396" class="accent">Плоскость стыка корпуса</text>
+    <text x="995" y="484" font-weight="600">Ходовая</text>
+    <text x="995" y="505" class="muted">Ход подвески ниже стыка</text>
+  </g>
+
+  <rect class="panel" x="36" y="574" width="1208" height="130" rx="12"/>
+  <text x="58" y="608" font-size="20" font-weight="600">Колёсные ходовые</text>
+  <text x="58" y="636" class="muted" font-size="14">Вид сбоку · крылья входят в ходовую</text>
+  <g transform="translate(430 615)">
+    <path d="M-65 10l15-17H48l17 17-5 10H-60z" fill="#4e5b69" stroke="#8796a6"/>
+    <path d="M-22-7h44" stroke="#ffae6b" stroke-width="3"/>
+    <use href="#wheel" x="-37" y="22"/><use href="#wheel" x="37" y="22"/>
+    <text y="65" text-anchor="middle" font-size="16">4×4 · 2 оси</text>
+  </g>
+  <g transform="translate(740 615)">
+    <path d="M-85 10l15-17H68l17 17-5 10H-80z" fill="#4e5b69" stroke="#8796a6"/>
+    <path d="M-22-7h44" stroke="#ffae6b" stroke-width="3"/>
+    <use href="#wheel" x="-53" y="22"/><use href="#wheel" y="22"/><use href="#wheel" x="53" y="22"/>
+    <text y="65" text-anchor="middle" font-size="16">6×6 · 3 оси</text>
+  </g>
+  <g transform="translate(1050 615)">
+    <path d="M-105 10l15-17H88l17 17-5 10H-100z" fill="#4e5b69" stroke="#8796a6"/>
+    <path d="M-22-7h44" stroke="#ffae6b" stroke-width="3"/>
+    <use href="#wheel" x="-75" y="22"/><use href="#wheel" x="-25" y="22"/>
+    <use href="#wheel" x="25" y="22"/><use href="#wheel" x="75" y="22"/>
+    <text y="65" text-anchor="middle" font-size="16">8×8 · 4 оси</text>
+  </g>
+</svg>
