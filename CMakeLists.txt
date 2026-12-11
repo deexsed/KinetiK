@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(KinetiK VERSION 0.1.0 LANGUAGES C CXX)
+include(cmake/KinetikVersion.cmake)
+project(KinetiK VERSION ${KINETIK_VERSION_NUMBER} LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "KinetiK requires a 64-bit toolchain")
