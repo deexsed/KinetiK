@@ -20,6 +20,29 @@ Qt 6.12.0 воспроизводит `VUID-VkImageCreateInfo-initialLayout-12478
 
 Изолированный QRhi-прогон загрузил собранную с патчем `Qt6Gui.dll` и завершил пять пустых кадров и пять кадров с проходом очистки. Оба прогона на втором мониторе прошли синхронизационную валидацию. Путь загруженной библиотеки и результаты сохранены в `build/qt-rhi-investigation/rhi-patched-empty.log` и `rhi-patched-pass.log`.
 
-Проверенный локальный SDK собран из QtBase, QtShaderTools, QtSvg и QtDeclarative 6.12.1 в конфигурации Release. Для модулей Qt на MSVC используйте короткий путь каталога сборки. Имена генерируемых объектов Qt Quick могут превысить предел длины пути MSVC. Сконфигурируйте KinetiK с префиксом локального SDK и повторите `kinetik-studio-spike --exercise` при `VK_LAYER_VALIDATE_SYNC=1`.
+Для воспроизведения скачайте исходные архивы `qtbase`, `qtshadertools`, `qtsvg` и `qtdeclarative` в формате `*-everywhere-src-6.12.1.tar.xz` в один каталог. Из x64 MSVC Developer PowerShell укажите Vulkan SDK и запустите сценарий. Нужны PowerShell 7.3+, Git, CMake, Ninja и RTK.
+
+```powershell
+$env:VULKAN_SDK = 'C:\VulkanSDK\1.4.363.1'
+pwsh -File tools/build-phase1-qt.ps1 -ArchiveDirectory temp/qt-archives
+```
+
+Сценарий сверяет SHA-256 всех четырёх архивов, применяет патч к QtBase и устанавливает модули Release в `builds/q/sdk`. Для длинного пути репозитория укажите короткий выделенный каталог внутри `builds/` через `-WorkDirectory`. Имена генерируемых объектов Qt Quick могут превысить предел длины пути MSVC.
+
+```powershell
+$qt = (Resolve-Path builds/q/sdk).Path
+cmake --preset windows-dev -B builds/studio-phase1 -DKINETIK_VULKAN_SPIKE=ON -DKINETIK_STUDIO_SPIKE=ON "-DCMAKE_PREFIX_PATH=$qt"
+rtk err cmake --build builds/studio-phase1 --target kinetik-studio-spike
+$env:PATH = "$qt/bin;$env:VULKAN_SDK/Bin;$env:PATH"
+$env:VK_LAYER_VALIDATE_SYNC = '1'
+$env:VK_LOADER_LAYERS_DISABLE = '~implicit~'
+foreach ($scale in '1', '1.5') {
+    $env:QT_SCALE_FACTOR = $scale
+    ./builds/studio-phase1/apps/studio/kinetik-studio-spike.exe --exercise
+    if ($LASTEXITCODE -ne 0) { throw "Studio validation failed at scale $scale" }
+}
+```
 
 Studio загрузила `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Quick.dll` и `Qt6QuickControls2.dll` из этого префикса. На втором мониторе DELL S2240L оба прогона при 1× и 1,5× подтвердили ввод и пересоздание окна и завершились с `validation_errors=0`. Пути DLL, вывод приложения и тайминги сохранены в `build/qt-rhi-investigation/studio-patched-installed-*.log`.
+
+Сценарий сборки повторно проверен на чистом рабочем каталоге. Новый SDK прошёл QRhi-прогоны по пять пустых кадров и кадров с очисткой, а также `Studio --exercise` при 1× и 1,5× на втором мониторе. В обоих прогонах Studio загрузила все четыре библиотеки из нового SDK и сообщила `validation_errors=0`. Журналы Studio сохранены в `temp/phase1-qt/studio-rebuilt-qt-*.log`.

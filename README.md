@@ -53,6 +53,8 @@ Expand-Archive -LiteralPath build/phase1-graphics/phase1-bundles/windows-client.
 
 Для сборки Studio добавьте `-DKINETIK_STUDIO_SPIKE=ON -DCMAKE_PREFIX_PATH=C:/Qt/6.12.1/msvc2022_64` к конфигурации и соберите `kinetik-studio-spike`. При запуске добавьте `bin` этого Qt SDK в PATH. Studio открывает и сохраняет исходные JSON-сцены, позволяет создавать и удалять сущности, менять позицию и родителя, выполнять Undo и Redo. Выделенная сущность показана маркером во viewport. Аргумент `--scene <файл>` открывает сцену сразу при запуске. [Состояние Phase 4](docs/roadmap/phase-4.md)
 
+Для воспроизведения прогонов Studio с нулём ошибок синхронизации соберите Qt 6.12.1 с проверенным патчем через `tools/build-phase1-qt.ps1` и передайте путь к полученному SDK в `CMAKE_PREFIX_PATH`. [Сборка SDK](docs/adr/0004-shared-vulkan-viewport.md#воспроизведение-исправления-qtbase)
+
 Команда Studio `--exercise` проверяет создание и редактирование через UI, Undo/Redo, сохранение и открытие, фокус viewport и F3. Затем она меняет размер, скрывает, показывает и пересоздаёт нативное окно. Для проверки масштабирования повторите прогон с `QT_SCALE_FACTOR=1.5`. Ошибки Khronos Validation приводят к ненулевому коду выхода. Результаты и версия Qt приведены в [проверках Phase 1](docs/roadmap/phase-1.md).
 
 В Sandbox и Studio клавиша F3 переключает отладочные оси и метровую сетку, когда viewport принимает клавиатурный ввод. В Studio сетка включена при обычном запуске. Для Sandbox её можно включить сразу флагом `--debug-draw`. Линии учитывают буфер глубины сцены.
