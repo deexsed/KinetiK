@@ -17,12 +17,14 @@
 #include <tracy/Tracy.hpp>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -31,6 +33,7 @@ using kinetik::rendering::TriangleRenderer;
 using kinetik::rendering::EditorCamera;
 using kinetik::studio::ScreenPoint;
 using kinetik::studio::WorldPoint;
+using TransformTool = Viewport::TransformTool;
 constexpr auto colorFormat = vk::Format::eR8G8B8A8Srgb;
 constexpr auto qtTextureFormat = vk::Format::eR8G8B8A8Unorm;
 constexpr auto sampleLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
@@ -157,8 +160,9 @@ public:
 
     void setRect(const QRectF& bounds) { imageNode_->setRect(bounds); }
     void setCamera(const EditorCamera& camera) { camera_ = camera; }
-    void setGuides(bool enabled, const std::optional<QVector3D>& selection, const Viewport::TranslateHandles& handles,
-                   std::optional<std::size_t> activeAxis)
+    void setGuides(bool enabled, const std::optional<QVector3D>& selection, TransformTool tool,
+                   const Viewport::TranslateHandles& handles, const Viewport::RotateHandles& rings,
+                   std::optional<std::size_t> activeAxis, const std::optional<WorldPoint>& spoke)
     {
         guides_.clear();
         const auto add = [&](const auto& start, const auto& end, const auto& color) {
@@ -202,6 +206,20 @@ public:
             const auto axis = handle->axis;
             const auto& color = activeAxis == axis ? highlight : axisColors[axis];
             addWorldLine(handle->start, handle->end, color);
+            if (tool == TransformTool::Scale) {
+                const auto& start = handle->start;
+                const auto& end = handle->end;
+                const auto radius = static_cast<float>(std::max(0.02, 0.065 * std::hypot(
+                    end[0] - start[0], end[1] - start[1], end[2] - start[2])));
+                const std::array low{static_cast<float>(end[0]) - radius, static_cast<float>(end[1]) - radius,
+                                     static_cast<float>(end[2]) - radius};
+                const std::array high{static_cast<float>(end[0]) + radius, static_cast<float>(end[1]) + radius,
+                                      static_cast<float>(end[2]) + radius};
+                if (!guides_.box(low, high, color)) {
+                    throw std::logic_error{"Invalid scale handle bounds"};
+                }
+                continue;
+            }
             auto headBase = handle->end;
             const double length = handle->end[axis] - handle->start[axis];
             headBase[axis] -= length * 0.2;
@@ -212,6 +230,20 @@ public:
                 high[crossAxis] += length * 0.07;
                 addWorldLine(low, handle->end, color);
                 addWorldLine(high, handle->end, color);
+            }
+        }
+        for (const auto& ring : rings) {
+            if (!ring) {
+                continue;
+            }
+            hasHandles = true;
+            const bool active = activeAxis == ring->axis;
+            const auto& color = active ? highlight : axisColors[ring->axis];
+            for (std::size_t index = 1; index < ring->points.size(); ++index) {
+                addWorldLine(ring->points[index - 1], ring->points[index], color);
+            }
+            if (active && spoke) {
+                addWorldLine(ring->center, *spoke, highlight);
             }
         }
         if (selection && !hasHandles) {
@@ -346,9 +378,19 @@ void Viewport::setDebugDraw(bool enabled)
 void Viewport::setGridSnap(bool enabled)
 {
     if (gridSnap_ != enabled) {
-        cancelTranslation();
+        cancelTransform();
         gridSnap_ = enabled;
         emit gridSnapChanged();
+    }
+}
+
+void Viewport::setTransformTool(TransformTool tool)
+{
+    if (transformTool_ != tool) {
+        cancelTransform();
+        transformTool_ = tool;
+        update();
+        emit transformToolChanged();
     }
 }
 
@@ -379,57 +421,121 @@ void Viewport::setDocument(StudioDocument* document)
 
 void Viewport::refreshSelection()
 {
-    cancelTranslation();
+    cancelTransform();
     selectionOrigin_ = document_ ? document_->selectedWorldPosition() : std::nullopt;
     translationAvailable_ = selectionOrigin_ && document_->canTranslateSelection();
+    localAxes_ = selectionOrigin_ ? document_->selectedLocalAxes() : std::nullopt;
     update();
 }
 
 std::optional<QVector3D> Viewport::displayedSelection() const
 {
     auto position = selectionOrigin_;
-    if (position && translation_) {
-        const auto axis = static_cast<int>(translation_->handle.axis);
-        (*position)[axis] = static_cast<float>(static_cast<double>((*position)[axis]) + translation_->delta);
+    if (position && transformDrag_ && transformTool_ == TransformTool::Move) {
+        const auto axis = static_cast<int>(transformDrag_->axis());
+        (*position)[axis] = static_cast<float>(static_cast<double>((*position)[axis]) + transformDrag_->amount);
     }
     return position;
+}
+
+std::optional<std::array<float, 16>> Viewport::clipFromWorld() const
+{
+    if (!window() || width() <= 0.0 || height() <= 0.0) {
+        return std::nullopt;
+    }
+    const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize().expandedTo({1, 1});
+    const auto aspect = static_cast<float>(pixels.width()) / static_cast<float>(pixels.height());
+    return camera_.viewProjection(aspect);
 }
 
 Viewport::TranslateHandles Viewport::translationHandles() const
 {
     const auto origin = displayedSelection();
-    if (!translationAvailable_ || !origin || !window() || width() <= 0.0 || height() <= 0.0) {
+    const auto projection = clipFromWorld();
+    if (!origin || !projection) {
         return {};
     }
-    const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize().expandedTo({1, 1});
-    const auto aspect = static_cast<float>(pixels.width()) / static_cast<float>(pixels.height());
-    return kinetik::studio::translationHandles(camera_.viewProjection(aspect),
-                                               {origin->x(), origin->y(), origin->z()}, width(), height());
+    const WorldPoint center{origin->x(), origin->y(), origin->z()};
+    if (transformTool_ == TransformTool::Move && translationAvailable_) {
+        return kinetik::studio::translationHandles(*projection, center, width(), height());
+    }
+    if (transformTool_ == TransformTool::Scale && localAxes_) {
+        return kinetik::studio::translationHandles(*projection, center, *localAxes_, width(), height());
+    }
+    return {};
 }
 
-bool Viewport::cancelTranslation()
+Viewport::RotateHandles Viewport::rotationHandles() const
 {
-    if (!translation_) {
+    const auto projection = clipFromWorld();
+    if (transformTool_ != TransformTool::Rotate || !projection || !selectionOrigin_ || !localAxes_) {
+        return {};
+    }
+    const auto& origin = *selectionOrigin_;
+    return kinetik::studio::rotationHandles(*projection, {origin.x(), origin.y(), origin.z()},
+                                            *localAxes_, width(), height());
+}
+
+bool Viewport::cancelTransform()
+{
+    if (!transformDrag_) {
         return false;
     }
-    translation_.reset();
+    transformDrag_.reset();
     unsetCursor();
     setKeepMouseGrab(false);
     update();
     return true;
 }
 
-bool Viewport::updateTranslation(const QPointF& pointer)
+bool Viewport::beginTransform(const QPointF& pointer)
 {
-    const auto delta = kinetik::studio::translationDelta(translation_->handle, translation_->start,
-        {pointer.x(), pointer.y()}, gridSnap_ ? std::optional{1.0} : std::nullopt);
-    constexpr auto limit = std::numeric_limits<float>::max();
-    if (!delta || std::abs(*delta) > limit ||
-        std::abs(translation_->handle.start[translation_->handle.axis] + *delta) > limit) {
+    const ScreenPoint point{pointer.x(), pointer.y()};
+    if (transformTool_ == TransformTool::Rotate) {
+        const auto ring = kinetik::studio::pickRotationHandle(rotationHandles(), point);
+        if (!ring) {
+            return false;
+        }
+        transformDrag_ = TransformDrag{*ring, {}, point, point, document_->selectedId()};
+    } else {
+        const auto handles = translationHandles();
+        const auto handle = kinetik::studio::pickTranslationHandle(handles, point);
+        if (!handle) {
+            return false;
+        }
+        transformDrag_ = TransformDrag{*handle, handles, point, point, document_->selectedId()};
+    }
+    return true;
+}
+
+bool Viewport::updateTransform(const QPointF& pointer)
+{
+    auto& drag = *transformDrag_;
+    const ScreenPoint point{pointer.x(), pointer.y()};
+    std::optional<double> amount;
+    if (const auto* ring = std::get_if<kinetik::studio::RotateHandle>(&drag.handle)) {
+        amount = kinetik::studio::rotationDelta(*ring, drag.start, point);
+    } else {
+        const auto& handle = std::get<kinetik::studio::TranslateHandle>(drag.handle);
+        if (transformTool_ == TransformTool::Scale) {
+            if (const auto factor = kinetik::studio::scaleFactor(handle, drag.start, point)) {
+                amount = *factor - 1.0;
+            }
+        } else {
+            amount = kinetik::studio::translationDelta(handle, drag.start, point,
+                gridSnap_ ? std::optional{1.0} : std::nullopt);
+            constexpr auto limit = std::numeric_limits<float>::max();
+            if (amount && (std::abs(*amount) > limit || std::abs(handle.start[handle.axis] + *amount) > limit)) {
+                return false;
+            }
+        }
+    }
+    if (!amount) {
         return false;
     }
-    if (*delta != translation_->delta) {
-        translation_->delta = *delta;
+    if (*amount != drag.amount || (transformTool_ == TransformTool::Rotate && point != drag.current)) {
+        drag.amount = *amount;
+        drag.current = point;
         update();
     }
     return true;
@@ -437,7 +543,7 @@ bool Viewport::updateTranslation(const QPointF& pointer)
 
 bool Viewport::frameSelection()
 {
-    cancelTranslation();
+    cancelTransform();
     if (!selectionOrigin_ || !camera_.frame({selectionOrigin_->x(), selectionOrigin_->y(), selectionOrigin_->z()})) {
         return false;
     }
@@ -448,7 +554,7 @@ bool Viewport::frameSelection()
 
 void Viewport::resetCamera()
 {
-    cancelTranslation();
+    cancelTransform();
     endCameraDrag();
     camera_ = EditorCamera{};
     update();
@@ -456,15 +562,12 @@ void Viewport::resetCamera()
 
 void Viewport::mousePressEvent(QMouseEvent* event)
 {
-    if (cameraButton_ != Qt::NoButton || translation_) {
+    if (cameraButton_ != Qt::NoButton || transformDrag_) {
         event->ignore();
         return;
     }
     if (event->button() == Qt::LeftButton) {
-        const ScreenPoint point{event->position().x(), event->position().y()};
-        const auto handles = translationHandles();
-        if (const auto handle = kinetik::studio::pickTranslationHandle(handles, point)) {
-            translation_ = TranslationDrag{*handle, handles, point, document_->selectedId()};
+        if (beginTransform(event->position())) {
             setKeepMouseGrab(true);
             setCursor(QCursor{Qt::ClosedHandCursor});
             forceActiveFocus(Qt::MouseFocusReason);
@@ -485,12 +588,12 @@ void Viewport::mousePressEvent(QMouseEvent* event)
 
 void Viewport::mouseMoveEvent(QMouseEvent* event)
 {
-    if (translation_) {
+    if (transformDrag_) {
         if (event->buttons().testFlag(Qt::LeftButton)) {
-            updateTranslation(event->position());
+            updateTransform(event->position());
             event->accept();
         } else {
-            cancelTranslation();
+            cancelTransform();
             event->ignore();
         }
         return;
@@ -512,15 +615,26 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
 
 void Viewport::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (translation_ && event->button() == Qt::LeftButton) {
-        const bool accepted = updateTranslation(event->position());
-        const auto completed = *translation_;
-        cancelTranslation();
-        if (accepted && document_ && completed.delta != 0.0) {
-            QVector3D delta;
-            delta[static_cast<int>(completed.handle.axis)] = static_cast<float>(completed.delta);
+    if (transformDrag_ && event->button() == Qt::LeftButton) {
+        const bool accepted = updateTransform(event->position());
+        const auto completed = std::move(*transformDrag_);
+        cancelTransform();
+        if (accepted && document_ && completed.amount != 0.0) {
             // The document publishes an error message if the commit is rejected.
-            static_cast<void>(document_->translateSelectedWorld(completed.entityId, delta));
+            switch (transformTool_) {
+            case TransformTool::Move: {
+                QVector3D delta;
+                delta[static_cast<int>(completed.axis())] = static_cast<float>(completed.amount);
+                static_cast<void>(document_->translateSelectedWorld(completed.entityId, delta));
+                break;
+            }
+            case TransformTool::Rotate:
+                static_cast<void>(document_->rotateSelectedLocal(completed.entityId, completed.axis(), completed.amount));
+                break;
+            case TransformTool::Scale:
+                static_cast<void>(document_->scaleSelectedLocal(completed.entityId, completed.axis(), 1.0 + completed.amount));
+                break;
+            }
         }
         event->accept();
         return;
@@ -535,7 +649,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
 
 void Viewport::mouseUngrabEvent()
 {
-    cancelTranslation();
+    cancelTransform();
     endCameraDrag();
 }
 
@@ -550,7 +664,7 @@ void Viewport::endCameraDrag()
 
 void Viewport::wheelEvent(QWheelEvent* event)
 {
-    if (translation_) {
+    if (transformDrag_) {
         event->accept();
         return;
     }
@@ -569,7 +683,7 @@ void Viewport::geometryChange(const QRectF& geometry, const QRectF& previous)
 {
     QQuickItem::geometryChange(geometry, previous);
     if (geometry.size() != previous.size()) {
-        cancelTranslation();
+        cancelTransform();
     }
 }
 
@@ -589,19 +703,32 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize();
         node->resize(pixels.expandedTo({1, 1}));
         node->setRect(boundingRect());
-        auto handles = translation_ ? translation_->originalHandles : translationHandles();
+        auto handles = transformDrag_ ? transformDrag_->originalHandles : translationHandles();
+        const auto rings = rotationHandles();
         std::optional<std::size_t> activeAxis;
-        if (translation_) {
-            activeAxis = translation_->handle.axis;
-            // Preserve the geometry held by the pointer while its world depth changes.
-            for (auto& handle : handles) {
-                if (handle) {
-                    handle->start[*activeAxis] += translation_->delta;
-                    handle->end[*activeAxis] += translation_->delta;
+        std::optional<WorldPoint> spoke;
+        if (transformDrag_) {
+            activeAxis = transformDrag_->axis();
+            const auto amount = transformDrag_->amount;
+            if (transformTool_ == TransformTool::Move) {
+                // Preserve the geometry held by the pointer while its world depth changes.
+                for (auto& handle : handles) {
+                    if (handle) {
+                        handle->start[*activeAxis] += amount;
+                        handle->end[*activeAxis] += amount;
+                    }
                 }
+            } else if (transformTool_ == TransformTool::Scale) {
+                auto& handle = *handles[*activeAxis];
+                for (std::size_t i = 0; i < handle.end.size(); ++i) {
+                    handle.end[i] += (handle.end[i] - handle.start[i]) * amount;
+                }
+            } else {
+                spoke = kinetik::studio::rotationPoint(std::get<kinetik::studio::RotateHandle>(transformDrag_->handle),
+                                                      transformDrag_->current);
             }
         }
-        node->setGuides(debugDraw_, displayedSelection(), handles, activeAxis);
+        node->setGuides(debugDraw_, displayedSelection(), transformTool_, handles, rings, activeAxis, spoke);
         node->setCamera(camera_);
         return created ? created.release() : previous;
     } catch (const std::exception& error) {

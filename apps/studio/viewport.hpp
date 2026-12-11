@@ -1,6 +1,6 @@
 #pragma once
 
-#include "translate_gizmo.hpp"
+#include "rotate_gizmo.hpp"
 
 #include <kinetik/rendering/editor_camera.hpp>
 
@@ -9,6 +9,7 @@
 #include <QVector3D>
 
 #include <optional>
+#include <variant>
 
 class StudioDocument;
 Q_MOC_INCLUDE("studio_document.hpp")
@@ -18,25 +19,34 @@ class Viewport : public QQuickItem {
     Q_PROPERTY(bool debugDraw READ debugDraw WRITE setDebugDraw NOTIFY debugDrawChanged)
     Q_PROPERTY(bool gridSnap READ gridSnap WRITE setGridSnap NOTIFY gridSnapChanged)
     Q_PROPERTY(StudioDocument* document READ document WRITE setDocument NOTIFY documentChanged)
+    Q_PROPERTY(TransformTool transformTool READ transformTool WRITE setTransformTool NOTIFY transformToolChanged)
 
 public:
+    enum class TransformTool { Move, Rotate, Scale };
+    Q_ENUM(TransformTool)
+
     explicit Viewport(QQuickItem* parent = nullptr);
     [[nodiscard]] bool debugDraw() const noexcept { return debugDraw_; }
     void setDebugDraw(bool enabled);
     [[nodiscard]] bool gridSnap() const noexcept { return gridSnap_; }
     void setGridSnap(bool enabled);
+    [[nodiscard]] TransformTool transformTool() const noexcept { return transformTool_; }
+    void setTransformTool(TransformTool tool);
     [[nodiscard]] StudioDocument* document() const noexcept;
     void setDocument(StudioDocument* document);
     [[nodiscard]] const kinetik::rendering::EditorCamera& camera() const noexcept { return camera_; }
     Q_INVOKABLE bool frameSelection();
     Q_INVOKABLE void resetCamera();
-    Q_INVOKABLE bool cancelTranslation();
+    Q_INVOKABLE bool cancelTransform();
     using TranslateHandles = std::array<std::optional<kinetik::studio::TranslateHandle>, 3>;
+    using RotateHandles = std::array<std::optional<kinetik::studio::RotateHandle>, 3>;
     [[nodiscard]] TranslateHandles translationHandles() const;
+    [[nodiscard]] RotateHandles rotationHandles() const;
 
 signals:
     void debugDrawChanged();
     void gridSnapChanged();
+    void transformToolChanged();
     void documentChanged();
 
 protected:
@@ -51,23 +61,33 @@ protected:
 private:
     void refreshSelection();
     void endCameraDrag();
-    bool updateTranslation(const QPointF& pointer);
+    bool beginTransform(const QPointF& pointer);
+    bool updateTransform(const QPointF& pointer);
+    [[nodiscard]] std::optional<std::array<float, 16>> clipFromWorld() const;
     [[nodiscard]] std::optional<QVector3D> displayedSelection() const;
 
-    struct TranslationDrag {
-        kinetik::studio::TranslateHandle handle;
+    struct TransformDrag {
+        std::variant<kinetik::studio::TranslateHandle, kinetik::studio::RotateHandle> handle;
         TranslateHandles originalHandles;
         kinetik::studio::ScreenPoint start;
+        kinetik::studio::ScreenPoint current;
         QString entityId;
-        double delta{};
+        double amount{};
+
+        [[nodiscard]] std::size_t axis() const
+        {
+            return std::visit([](const auto& selectedHandle) { return selectedHandle.axis; }, handle);
+        }
     };
 
+    TransformTool transformTool_{TransformTool::Move};
     bool debugDraw_{};
     bool gridSnap_{};
     bool translationAvailable_{};
     QPointer<StudioDocument> document_;
     std::optional<QVector3D> selectionOrigin_;
-    std::optional<TranslationDrag> translation_;
+    std::optional<kinetik::studio::GizmoAxes> localAxes_;
+    std::optional<TransformDrag> transformDrag_;
     kinetik::rendering::EditorCamera camera_;
     QPointF lastCameraPointer_;
     Qt::MouseButton cameraButton_{Qt::NoButton};

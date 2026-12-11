@@ -19,6 +19,7 @@
 #include <QWheelEvent>
 
 #include <cmath>
+#include <numbers>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -142,6 +143,14 @@ bool exerciseCamera(QQuickWindow& window)
     return passed;
 }
 
+bool waitForPreview(QQuickWindow& window)
+{
+    unsigned frames = 0;
+    QObject observer;
+    QObject::connect(&window, &QQuickWindow::frameSwapped, &observer, [&] { ++frames; }, Qt::QueuedConnection);
+    return QTest::qWaitFor([&] { return frames >= 4; }, 2500);
+}
+
 bool exerciseTranslation(QQuickWindow& window, StudioDocument& document)
 {
     auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
@@ -169,11 +178,7 @@ bool exerciseTranslation(QQuickWindow& window, StudioDocument& document)
     const auto original = document.selectedPosition();
     beginDrag();
     QTest::mouseMove(&window, release);
-    QObject previewObserver;
-    unsigned previewFrames = 0;
-    QObject::connect(&window, &QQuickWindow::frameSwapped, &previewObserver, [&] { ++previewFrames; },
-                     Qt::QueuedConnection);
-    const bool previewOnly = QTest::qWaitFor([&] { return previewFrames >= 4; }, 2500) &&
+    const bool previewOnly = waitForPreview(window) &&
                              document.selectedPosition() == original && !document.dirty();
     QTest::keyClick(&window, Qt::Key_Escape);
     finishDrag();
@@ -208,6 +213,136 @@ bool exerciseTranslation(QQuickWindow& window, StudioDocument& document)
     return directory.isValid() && document.saveScene(QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка привязки.json"))));
 }
 
+bool chooseTransformTool(QQuickWindow& window, Viewport& viewport, const char* control, Viewport::TransformTool tool)
+{
+    auto* button = window.findChild<QQuickItem*>(QString::fromLatin1(control));
+    if (!button || !button->isEnabled()) {
+        return false;
+    }
+    clickItem(window, *button);
+    return viewport.transformTool() == tool && button->property("checked").toBool();
+}
+
+bool exerciseRotation(QQuickWindow& window, StudioDocument& document)
+{
+    auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
+    if (!viewport || !chooseTransformTool(window, *viewport, "rotateToolControl", Viewport::TransformTool::Rotate)) {
+        return false;
+    }
+    const auto toLocal = [&](const QPoint& windowPoint) {
+        const auto p = viewport->mapFromScene(windowPoint);
+        return kinetik::studio::ScreenPoint{p.x(), p.y()};
+    };
+    const auto toWindow = [&](const kinetik::studio::ScreenPoint& point) {
+        return viewport->mapToScene({point[0], point[1]}).toPoint();
+    };
+    const auto rings = viewport->rotationHandles();
+    for (const auto& ring : rings) {
+        if (!ring) {
+            continue;
+        }
+        const auto samples = ring->screenPoints.size() - 1;
+        for (std::size_t index = 0; index < samples; ++index) {
+            const auto press = toWindow(ring->screenPoints[index]);
+            const auto release = toWindow(ring->screenPoints[(index + 7) % samples]);
+            const auto hit = kinetik::studio::pickRotationHandle(rings, toLocal(press));
+            if (!hit || hit->axis != ring->axis) {
+                continue;
+            }
+            const auto angle = kinetik::studio::rotationDelta(*hit, toLocal(press), toLocal(release));
+            if (!angle || std::abs(*angle) < 0.5 || std::abs(*angle) > 1.4) {
+                continue;
+            }
+            const auto original = document.selectedRotation();
+            const auto position = document.selectedPosition();
+            const auto scale = document.selectedScale();
+            const auto drag = [&] {
+                QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, press);
+                QTest::mouseMove(&window, release);
+            };
+            const auto finish = [&] { QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, release); };
+            drag();
+            const bool preview = waitForPreview(window) && document.selectedRotation() == original && !document.dirty();
+            QTest::keyClick(&window, Qt::Key_Escape);
+            finish();
+            const bool cancelled = document.hasSelection() && document.selectedRotation() == original && !document.dirty();
+            drag();
+            finish();
+            auto axis = QVector3D{};
+            axis[static_cast<int>(hit->axis)] = 1.0f;
+            const auto expected = (original * QQuaternion::fromAxisAndAngle(axis,
+                static_cast<float>(*angle * 180.0 / std::numbers::pi))).normalized();
+            const auto rotated = document.selectedRotation();
+            const bool committed = rotated != original && document.dirty() && document.selectedPosition() == position &&
+                document.selectedScale() == scale && std::abs(QQuaternion::dotProduct(rotated, expected)) > 0.99999f;
+            const bool history = document.undo() && document.selectedRotation() == original && !document.dirty() &&
+                               document.redo() && document.selectedRotation() == rotated;
+            qInfo("rotate_preview=%d cancel=%d commit=%d undo_redo=%d", preview, cancelled, committed, history);
+            return preview && cancelled && committed && history;
+        }
+    }
+    qCritical("No rotation ring could be exercised at the current camera angle");
+    return false;
+}
+
+bool exerciseScale(QQuickWindow& window, StudioDocument& document)
+{
+    auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
+    if (!viewport || !chooseTransformTool(window, *viewport, "scaleToolControl", Viewport::TransformTool::Scale)) {
+        return false;
+    }
+    const auto toLocal = [&](const QPoint& windowPoint) {
+        const auto p = viewport->mapFromScene(windowPoint);
+        return kinetik::studio::ScreenPoint{p.x(), p.y()};
+    };
+    const auto handles = viewport->translationHandles();
+    for (const auto& handle : handles) {
+        if (!handle) {
+            continue;
+        }
+        const QPointF start{handle->screenStart[0], handle->screenStart[1]};
+        const QPointF arm{handle->screenEnd[0] - start.x(), handle->screenEnd[1] - start.y()};
+        const auto press = viewport->mapToScene(start + 0.90 * arm).toPoint();
+        const auto release = viewport->mapToScene(start + 1.55 * arm).toPoint();
+        const auto hit = kinetik::studio::pickTranslationHandle(handles, toLocal(press));
+        if (!hit || handle->axis != hit->axis) {
+            continue;
+        }
+        const auto factor = kinetik::studio::scaleFactor(*hit, toLocal(press), toLocal(release));
+        if (!factor || *factor < 1.2 || *factor > 3.0) {
+            continue;
+        }
+        const auto rotation = document.selectedRotation();
+        const auto position = document.selectedPosition();
+        const auto original = document.selectedScale();
+        const auto drag = [&] {
+            QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, press);
+            QTest::mouseMove(&window, release);
+        };
+        const auto finish = [&] { QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, release); };
+        drag();
+        const bool preview = waitForPreview(window) && document.selectedScale() == original;
+        QTest::keyClick(&window, Qt::Key_Escape);
+        finish();
+        const bool cancelled = document.hasSelection() && document.selectedScale() == original;
+        drag();
+        finish();
+        auto expected = original;
+        expected[static_cast<int>(hit->axis)] *= static_cast<float>(*factor);
+        const auto scaled = document.selectedScale();
+        const bool committed = (scaled - expected).length() < 1e-5f && document.selectedPosition() == position &&
+                               document.selectedRotation() == rotation;
+        const bool history = document.undo() && document.selectedScale() == original && document.selectedRotation() == rotation &&
+                           document.redo() && document.selectedScale() == scaled;
+        qInfo("scale_preview=%d cancel=%d commit=%d undo_redo=%d", preview, cancelled, committed, history);
+        const QTemporaryDir directory;
+        return preview && cancelled && committed && history && directory.isValid() &&
+               document.saveScene(QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка трансформации.json"))));
+    }
+    qCritical("No scale handle could be exercised at the current camera angle");
+    return false;
+}
+
 bool exerciseWindow(QQuickWindow& window, StudioDocument& document)
 {
     unsigned frames = 0;
@@ -237,7 +372,9 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document)
 
     if (!waitForFrames("startup") || !exerciseInput(window) || !exerciseDocument(window, document) ||
         !waitForFrames("document edits") || !exerciseCamera(window) || !waitForFrames("camera navigation") ||
-        !exerciseTranslation(window, document) || !waitForFrames("gizmo translation")) {
+        !exerciseTranslation(window, document) || !waitForFrames("gizmo translation") ||
+        !exerciseRotation(window, document) || !waitForFrames("gizmo rotation") ||
+        !exerciseScale(window, document) || !waitForFrames("gizmo scale")) {
         qCritical("Studio input exercise failed");
         return false;
     }

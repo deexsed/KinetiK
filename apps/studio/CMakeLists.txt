@@ -11,17 +11,16 @@ set_target_properties(kinetik-studio-spike PROPERTIES AUTOMOC ON)
 
 set(studio_logo "${PROJECT_SOURCE_DIR}/assets/branding/studio-dark.svg")
 set(studio_icon "${PROJECT_SOURCE_DIR}/assets/branding/studio-app.png")
-set(entity_icon "${PROJECT_SOURCE_DIR}/assets/studio/icons/entity.svg")
-set(grid_icon "${PROJECT_SOURCE_DIR}/assets/studio/icons/grid.svg")
-set(snap_icon "${PROJECT_SOURCE_DIR}/assets/studio/icons/snap.svg")
 set_source_files_properties("${studio_logo}" PROPERTIES QT_RESOURCE_ALIAS "studio/branding/studio-dark.svg")
 set_source_files_properties("${studio_icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/branding/studio-app.png")
-set_source_files_properties("${entity_icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/icons/entity.svg")
-set_source_files_properties("${grid_icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/icons/grid.svg")
-set_source_files_properties("${snap_icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/icons/snap.svg")
+foreach(name IN ITEMS entity grid snap translate rotate scale)
+    set(icon "${PROJECT_SOURCE_DIR}/assets/studio/icons/${name}.svg")
+    set_source_files_properties("${icon}" PROPERTIES QT_RESOURCE_ALIAS "studio/icons/${name}.svg")
+    list(APPEND studio_icons "${icon}")
+endforeach()
 qt_add_resources(kinetik-studio-spike "studio-spike"
     PREFIX "/"
-    FILES Main.qml "${studio_logo}" "${studio_icon}" "${entity_icon}" "${grid_icon}" "${snap_icon}")
+    FILES Main.qml "${studio_logo}" "${studio_icon}" ${studio_icons})
 
 if(BUILD_TESTING)
     add_executable(kinetik-scene-document-check "${PROJECT_SOURCE_DIR}/tests/studio/scene_document.cpp")
@@ -32,6 +31,11 @@ if(BUILD_TESTING)
     target_include_directories(kinetik-translate-gizmo-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(kinetik-translate-gizmo-check PRIVATE kinetik-rendering-camera)
     add_test(NAME studio.translate-gizmo COMMAND kinetik-translate-gizmo-check)
+
+    add_executable(kinetik-rotate-gizmo-check "${PROJECT_SOURCE_DIR}/tests/studio/rotate_gizmo.cpp")
+    target_include_directories(kinetik-rotate-gizmo-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(kinetik-rotate-gizmo-check PRIVATE kinetik-rendering-camera)
+    add_test(NAME studio.rotate-gizmo COMMAND kinetik-rotate-gizmo-check)
 
     qt_add_executable(kinetik-studio-document-check
         "${PROJECT_SOURCE_DIR}/tests/studio/studio_document.cpp" studio_document.cpp studio_document.hpp)

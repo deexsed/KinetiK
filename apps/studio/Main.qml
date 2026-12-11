@@ -243,6 +243,7 @@ Controls.ApplicationWindow {
                 text: qsTr("Snap 1 m")
                 icon.source: "qrc:/studio/icons/snap.svg"
                 checkable: true
+                enabled: viewport.transformTool === VulkanViewport.Move
                 checked: viewport.gridSnap
                 onClicked: viewport.gridSnap = checked
                 Controls.ToolTip.visible: hovered
@@ -330,7 +331,7 @@ Controls.ApplicationWindow {
             Layout.fillHeight: true
             focus: true
             Keys.onEscapePressed: {
-                if (!viewport.cancelTranslation())
+                if (!viewport.cancelTransform())
                     studio.document.selectedId = ""
             }
             Keys.onPressed: event => {
@@ -345,9 +346,68 @@ Controls.ApplicationWindow {
                 } else if (event.key === Qt.Key_Home) {
                     viewport.resetCamera()
                     event.accepted = true
+                } else if (event.modifiers === Qt.NoModifier) {
+                    if (event.key === Qt.Key_W)
+                        viewport.transformTool = VulkanViewport.Move
+                    else if (event.key === Qt.Key_E)
+                        viewport.transformTool = VulkanViewport.Rotate
+                    else if (event.key === Qt.Key_R)
+                        viewport.transformTool = VulkanViewport.Scale
+                    else
+                        return
+                    event.accepted = true
                 }
             }
             TapHandler { onTapped: viewport.forceActiveFocus() }
+            Controls.ButtonGroup { id: transformTools }
+            Row {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.margins: 8
+                spacing: 4
+                EditorButton {
+                    objectName: "moveToolControl"
+                    text: qsTr("Move")
+                    icon.source: "qrc:/studio/icons/translate.svg"
+                    checkable: true
+                    Controls.ButtonGroup.group: transformTools
+                    checked: viewport.transformTool === VulkanViewport.Move
+                    onClicked: {
+                        viewport.transformTool = VulkanViewport.Move
+                        viewport.forceActiveFocus()
+                    }
+                    Controls.ToolTip.visible: hovered
+                    Controls.ToolTip.text: qsTr("Move along a world axis (W)")
+                }
+                EditorButton {
+                    objectName: "rotateToolControl"
+                    text: qsTr("Rotate")
+                    icon.source: "qrc:/studio/icons/rotate.svg"
+                    checkable: true
+                    Controls.ButtonGroup.group: transformTools
+                    checked: viewport.transformTool === VulkanViewport.Rotate
+                    onClicked: {
+                        viewport.transformTool = VulkanViewport.Rotate
+                        viewport.forceActiveFocus()
+                    }
+                    Controls.ToolTip.visible: hovered
+                    Controls.ToolTip.text: qsTr("Rotate around a local axis (E)")
+                }
+                EditorButton {
+                    objectName: "scaleToolControl"
+                    text: qsTr("Scale")
+                    icon.source: "qrc:/studio/icons/scale.svg"
+                    checkable: true
+                    Controls.ButtonGroup.group: transformTools
+                    checked: viewport.transformTool === VulkanViewport.Scale
+                    onClicked: {
+                        viewport.transformTool = VulkanViewport.Scale
+                        viewport.forceActiveFocus()
+                    }
+                    Controls.ToolTip.visible: hovered
+                    Controls.ToolTip.text: qsTr("Scale along a local axis (R)")
+                }
+            }
         }
 
         Rectangle {
@@ -407,6 +467,17 @@ Controls.ApplicationWindow {
                                  && (positionX.edited || positionY.edited || positionZ.edited)
                         text: qsTr("Apply position")
                         onClicked: studio.applyPosition()
+                    }
+                    Controls.Label {
+                        visible: studio.document.hasSelectedTransform && viewport.transformTool !== VulkanViewport.Move
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        text: {
+                            const rotating = viewport.transformTool === VulkanViewport.Rotate
+                            const values = rotating ? studio.document.selectedRotationDegrees : studio.document.selectedScale
+                            return (rotating ? qsTr("Local rotation (°)") : qsTr("Local scale")) + "\n"
+                                + qsTr("X %1   Y %2   Z %3").arg(values.x.toFixed(2)).arg(values.y.toFixed(2)).arg(values.z.toFixed(2))
+                        }
                     }
                     Rectangle { visible: studio.document.hasSelectedTransform; Layout.fillWidth: true; Layout.preferredHeight: 1; color: studio.edgeColor }
                     Controls.Label {
