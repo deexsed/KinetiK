@@ -1,6 +1,9 @@
 #include "scene_document.hpp"
 
+#include <algorithm>
 #include <expected>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -38,6 +41,23 @@ T checked(std::expected<T, world::WorldError> result, std::string_view operation
     return std::move(result).value();
 }
 
+world::EntityHandle findEntity(const world::World& source, const core::Uuid& id)
+{
+    if (auto handle = source.find(id)) {
+        return *handle;
+    }
+    throw std::runtime_error{"Unknown scene entity " + core::uuidString(id)};
+}
+
+std::optional<core::Uuid> readParent(const world::World& source, const world::EntityHandle& child)
+{
+    const auto parent = checked(source.parent(child), "Read scene parent");
+    if (!parent) {
+        return std::nullopt;
+    }
+    return checked(source.uuid(*parent), "Read scene parent UUID");
+}
+
 } // namespace
 
 SceneDocument::SceneDocument(core::Uuid sceneId)
@@ -64,19 +84,12 @@ SceneDocument::SceneDocument(serialization::LoadedScene scene)
 
 world::EntityHandle SceneDocument::entity(const core::Uuid& id) const
 {
-    if (auto handle = world_->find(id)) {
-        return *handle;
-    }
-    throw std::runtime_error{"Unknown scene entity " + core::uuidString(id)};
+    return findEntity(*world_, id);
 }
 
 std::optional<core::Uuid> SceneDocument::parentOf(const world::EntityHandle& child) const
 {
-    const auto parent = checked(world_->parent(child), "Read scene parent");
-    if (!parent) {
-        return std::nullopt;
-    }
-    return checked(world_->uuid(*parent), "Read scene parent UUID");
+    return readParent(*world_, child);
 }
 
 bool SceneDocument::create(const core::Uuid& id, std::optional<core::Uuid> parent)
@@ -121,31 +134,130 @@ bool SceneDocument::reparent(const core::Uuid& id, std::optional<core::Uuid> par
     return record(Reparent{id, previous, parent});
 }
 
+std::vector<SceneDocument::EntityState> SceneDocument::prefabSubtree(const world::World& source,
+                                                                   std::optional<core::Uuid> root)
+{
+    std::map<std::optional<core::Uuid>, std::vector<EntityState>> children;
+    std::vector<EntityState> result;
+    std::size_t count = 0;
+    source.forEach([&](const world::EntityHandle& handle, const core::Uuid& id) {
+        if (++count > serialization::maxSceneEntities) {
+            throw std::runtime_error{"Prefab source exceeds the entity limit"};
+        }
+        auto local = checked(source.localTransform(handle), "Read prefab transform");
+        if (!local) {
+            if (!root || id == root) {
+                throw std::runtime_error{"Prefab entities require a Transform"};
+            }
+            return;
+        }
+        if (root && id == *root) {
+            result.push_back({id, local, {}});
+        } else {
+            const auto parent = readParent(source, handle);
+            children[parent].push_back({id, local, parent});
+        }
+    });
+
+    if (!root) {
+        const auto roots = children.find(std::nullopt);
+        if (roots == children.end() || roots->second.size() != 1) {
+            throw std::runtime_error{"Prefab requires exactly one root"};
+        }
+        result.push_back(roots->second.front());
+    } else if (result.empty()) {
+        throw std::runtime_error{"Unknown prefab root " + core::uuidString(*root)};
+    }
+
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        const auto branch = children.find(result[i].id);
+        if (branch != children.end()) {
+            auto& siblings = branch->second;
+            std::ranges::sort(siblings, {}, &EntityState::id);
+            result.insert(result.end(), siblings.begin(), siblings.end());
+        }
+    }
+    if (!root && result.size() != count) {
+        throw std::runtime_error{"Prefab contains entities outside its root hierarchy"};
+    }
+    return result;
+}
+
+serialization::LoadedPrefab SceneDocument::copyPrefab(const core::Uuid& root, const core::Uuid& prefabId) const
+{
+    if (prefabId == core::Uuid{}) {
+        throw std::runtime_error{"Prefab UUID must be nonzero"};
+    }
+    const auto states = prefabSubtree(*world_, root);
+    auto snapshot = std::make_unique<world::World>();
+    for (const auto& state : states) {
+        createEntity(*snapshot, state);
+    }
+    return {prefabId, std::move(snapshot)};
+}
+
+core::Uuid SceneDocument::instantiatePrefab(const serialization::LoadedPrefab& prefab,
+                                            std::span<const core::Uuid> newIds,
+                                            std::optional<core::Uuid> parent)
+{
+    if (!prefab.world || prefab.id == core::Uuid{}) {
+        throw std::runtime_error{"Prefab requires a nonzero UUID and an authoring World"};
+    }
+    auto states = prefabSubtree(*prefab.world, std::nullopt);
+    if (newIds.size() != states.size()) {
+        throw std::runtime_error{"Prefab placement requires one new UUID per entity"};
+    }
+    if (states.size() > serialization::maxSceneEntities - entityCount_) {
+        throw std::runtime_error{"Scene exceeds the entity limit"};
+    }
+    std::set<core::Uuid> used;
+    std::map<core::Uuid, core::Uuid> remapped;
+    for (std::size_t i = 0; i < states.size(); ++i) {
+        const auto& id = newIds[i];
+        if (id == core::Uuid{} || world_->find(id) || !used.insert(id).second) {
+            throw std::runtime_error{"Prefab placement UUIDs must be nonzero and unique in the scene"};
+        }
+        remapped.emplace(states[i].id, id);
+    }
+    for (auto& state : states) {
+        state.id = remapped.at(state.id);
+        state.parent = state.parent ? std::optional{remapped.at(*state.parent)} : parent;
+    }
+    const auto placedRoot = states.front().id;
+    record(PlacePrefab{std::move(states)});
+    return placedRoot;
+}
+
+void SceneDocument::createEntity(world::World& target, const EntityState& state)
+{
+    std::optional<world::EntityHandle> parent;
+    if (state.parent) {
+        parent = findEntity(target, *state.parent);
+        if (!checked(target.localTransform(*parent), "Read scene parent transform")) {
+            throw std::runtime_error{"Create scene entity: parent requires a Transform"};
+        }
+    }
+    const auto created = checked(target.create(state.id), "Create scene entity");
+    try {
+        if (state.local) {
+            checked(target.setLocalTransform(created, *state.local), "Set scene entity transform");
+        }
+        if (parent) {
+            checked(target.setParent(created, parent), "Set scene entity parent");
+        }
+    } catch (...) {
+        checked(target.requestDestroy(created), "Roll back scene entity creation");
+        checked(target.flush(), "Roll back scene entity creation");
+        throw;
+    }
+}
+
 void SceneDocument::addEntity(const EntityState& state)
 {
     if (entityCount_ >= serialization::maxSceneEntities) {
         throw std::runtime_error{"Scene exceeds the entity limit"};
     }
-    std::optional<world::EntityHandle> parent;
-    if (state.parent) {
-        parent = entity(*state.parent);
-        if (!checked(world_->localTransform(*parent), "Read scene parent transform")) {
-            throw std::runtime_error{"Create scene entity: parent requires a Transform"};
-        }
-    }
-    const auto created = checked(world_->create(state.id), "Create scene entity");
-    try {
-        if (state.local) {
-            checked(world_->setLocalTransform(created, *state.local), "Set scene entity transform");
-        }
-        if (parent) {
-            checked(world_->setParent(created, parent), "Set scene entity parent");
-        }
-    } catch (...) {
-        checked(world_->requestDestroy(created), "Roll back scene entity creation");
-        checked(world_->flush(), "Roll back scene entity creation");
-        throw;
-    }
+    createEntity(*world_, state);
     ++entityCount_;
 }
 
@@ -169,6 +281,26 @@ void SceneDocument::apply(const Command& command, bool forward)
                 addEntity(edit.entity);
             } else {
                 removeEntity(edit.entity.id);
+            }
+        } else if constexpr (std::is_same_v<Edit, PlacePrefab>) {
+            auto count = edit.entities.size();
+            if (forward) {
+                count = 0;
+                try {
+                    for (const auto& state : edit.entities) {
+                        addEntity(state);
+                        ++count;
+                    }
+                } catch (...) {
+                    while (count != 0) {
+                        removeEntity(edit.entities[--count].id);
+                    }
+                    throw;
+                }
+            } else {
+                while (count != 0) {
+                    removeEntity(edit.entities[--count].id);
+                }
             }
         } else if constexpr (std::is_same_v<Edit, Erase>) {
             if (forward) {

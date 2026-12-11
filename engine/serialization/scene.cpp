@@ -1,4 +1,5 @@
 #include <kinetik/serialization/scene.hpp>
+#include <kinetik/serialization/prefab.hpp>
 
 #include <kinetik/core/file.hpp>
 #include <kinetik/world/component_schema.hpp>
@@ -23,8 +24,16 @@ namespace kinetik::serialization {
 namespace {
 
 using Json = nlohmann::json;
-constexpr unsigned sceneVersion = 1;
 constexpr int maxJsonDepth = 16;
+
+struct DocumentSchema {
+    std::string_view name;
+    std::string_view idField;
+    unsigned version;
+};
+
+constexpr DocumentSchema sceneSchema{"scene", "sceneId", 1};
+constexpr DocumentSchema prefabSchema{"prefab", "prefabId", 1};
 
 struct TransformRecord {
     world::LocalTransform local;
@@ -44,17 +53,17 @@ void requireFields(const Json& value, std::initializer_list<std::string_view> fi
     }
 }
 
-Json parseDocument(const std::vector<std::byte>& bytes)
+Json parseDocument(const std::vector<std::byte>& bytes, std::string_view name)
 {
     if (std::ranges::contains(bytes, std::byte{0})) {
-        throw std::runtime_error{"Scene JSON contains a NUL byte"};
+        throw std::runtime_error{std::string{name} + " JSON contains a NUL byte"};
     }
     std::vector<std::set<std::string>> objectKeys;
     const auto* first = reinterpret_cast<const char*>(bytes.data());
     try {
         return Json::parse(first, first + bytes.size(), [&](int depth, Json::parse_event_t event, Json& token) {
             if (depth > maxJsonDepth) {
-                throw std::runtime_error{"Scene JSON nesting exceeds the depth limit"};
+                throw std::runtime_error{std::string{name} + " JSON nesting exceeds the depth limit"};
             }
             switch (event) {
             case Json::parse_event_t::object_start:
@@ -65,7 +74,7 @@ Json parseDocument(const std::vector<std::byte>& bytes)
                 break;
             case Json::parse_event_t::key:
                 if (!objectKeys.back().insert(token.get_ref<const std::string&>()).second) {
-                    throw std::runtime_error{"Duplicate key in scene JSON"};
+                    throw std::runtime_error{"Duplicate key in " + std::string{name} + " JSON"};
                 }
                 break;
             default:
@@ -74,7 +83,7 @@ Json parseDocument(const std::vector<std::byte>& bytes)
             return true;
         });
     } catch (const Json::exception&) {
-        throw std::runtime_error{"Invalid UTF-8 JSON in scene"};
+        throw std::runtime_error{"Invalid UTF-8 JSON in " + std::string{name}};
     }
 }
 
@@ -189,7 +198,7 @@ std::unique_ptr<world::World> makeWorld(const std::vector<EntityRecord>& records
     return result;
 }
 
-Json writeEntities(const world::World& source)
+std::vector<EntityRecord> readWorldEntities(const world::World& source)
 {
     std::vector<EntityRecord> records;
     source.forEach([&](const world::EntityHandle& entity, const core::Uuid& id) {
@@ -218,7 +227,11 @@ Json writeEntities(const world::World& source)
         records.push_back(std::move(record));
     });
     std::ranges::sort(records, {}, &EntityRecord::id);
+    return records;
+}
 
+Json writeEntities(const std::vector<EntityRecord>& records)
+{
     auto entities = Json::array();
     for (const auto& record : records) {
         auto components = Json::array();
@@ -233,38 +246,82 @@ Json writeEntities(const world::World& source)
     return entities;
 }
 
+void validatePrefabHierarchy(const std::vector<EntityRecord>& records)
+{
+    std::size_t rootCount = 0;
+    for (const auto& record : records) {
+        if (!record.transform) {
+            throw std::runtime_error{"Prefab entity requires a Transform"};
+        }
+        if (!record.transform->parent) {
+            ++rootCount;
+        }
+    }
+    if (rootCount != 1) {
+        throw std::runtime_error{"Prefab requires exactly one root entity"};
+    }
+}
+
+std::pair<core::Uuid, std::vector<EntityRecord>> readDocument(
+    const std::filesystem::path& path, const DocumentSchema& schema)
+{
+    const auto bytes = core::readBoundedFile(path, 1, maxSceneBytes);
+    if (!bytes) {
+        throw std::runtime_error{"Cannot read " + std::string{schema.name} + " file or its size is outside the limit"};
+    }
+    const auto document = parseDocument(*bytes, schema.name);
+    requireFields(document, {"schemaVersion", schema.idField, "entities"},
+                  "the " + std::string{schema.name} + " document");
+    const auto& version = document.at("schemaVersion");
+    if (!version.is_number_unsigned() || version != schema.version) {
+        throw std::runtime_error{"Unsupported " + std::string{schema.name} + " schema version"};
+    }
+    const auto id = readUuid(document.at(schema.idField));
+    return {id, readEntities(document.at("entities"))};
+}
+
+void writeDocument(std::ostream& output, const core::Uuid& id, const std::vector<EntityRecord>& records,
+                   const DocumentSchema& schema)
+{
+    if (id == core::Uuid{}) {
+        throw std::runtime_error{std::string{schema.name} + " UUID must be nonzero"};
+    }
+    const Json document{{"schemaVersion", schema.version}, {schema.idField, core::uuidString(id)},
+                        {"entities", writeEntities(records)}};
+    const auto text = document.dump(2) + '\n';
+    if (text.size() > maxSceneBytes) {
+        throw std::runtime_error{std::string{schema.name} + " JSON exceeds the byte limit"};
+    }
+    if (!output.write(text.data(), static_cast<std::streamsize>(text.size()))) {
+        throw std::runtime_error{"Cannot write " + std::string{schema.name} + " JSON"};
+    }
+}
+
 } // namespace
 
 LoadedScene loadScene(const std::filesystem::path& path)
 {
-    const auto bytes = core::readBoundedFile(path, 1, maxSceneBytes);
-    if (!bytes) {
-        throw std::runtime_error{"Cannot read scene file or its size is outside the limit"};
-    }
-    const auto document = parseDocument(*bytes);
-    requireFields(document, {"schemaVersion", "sceneId", "entities"}, "the scene document");
-    const auto& version = document.at("schemaVersion");
-    if (!version.is_number_unsigned() || version != sceneVersion) {
-        throw std::runtime_error{"Unsupported scene schema version"};
-    }
-    const auto id = readUuid(document.at("sceneId"));
-    return {id, makeWorld(readEntities(document.at("entities")))};
+    auto [id, records] = readDocument(path, sceneSchema);
+    return {id, makeWorld(records)};
 }
 
 void saveScene(std::ostream& output, const core::Uuid& id, const world::World& world)
 {
-    if (id == core::Uuid{}) {
-        throw std::runtime_error{"Scene UUID must be nonzero"};
-    }
-    const Json document{{"schemaVersion", sceneVersion}, {"sceneId", core::uuidString(id)},
-                        {"entities", writeEntities(world)}};
-    const auto text = document.dump(2) + '\n';
-    if (text.size() > maxSceneBytes) {
-        throw std::runtime_error{"Scene JSON exceeds the byte limit"};
-    }
-    if (!output.write(text.data(), static_cast<std::streamsize>(text.size()))) {
-        throw std::runtime_error{"Cannot write scene JSON"};
-    }
+    writeDocument(output, id, readWorldEntities(world), sceneSchema);
+}
+
+LoadedPrefab loadPrefab(const std::filesystem::path& path)
+{
+    auto [id, records] = readDocument(path, prefabSchema);
+    validatePrefabHierarchy(records);
+    return {id, makeWorld(records)};
+}
+
+void savePrefab(std::ostream& output, const core::Uuid& id, const world::World& world)
+{
+    const auto records = readWorldEntities(world);
+    validatePrefabHierarchy(records);
+    writeDocument(output, id, records, prefabSchema);
 }
 
 } // namespace kinetik::serialization

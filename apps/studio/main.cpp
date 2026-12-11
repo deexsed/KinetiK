@@ -469,7 +469,42 @@ bool exerciseAssetPanel(QQuickWindow& window, AssetBrowser& assets, QDeadlineTim
     return passed;
 }
 
-bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets)
+bool exercisePrefab(QQuickWindow& window, StudioDocument& document, const QTemporaryDir& directory)
+{
+    auto* control = window.findChild<QQuickItem*>(QStringLiteral("prefabControl"));
+    auto* menu = window.findChild<QObject*>(QStringLiteral("prefabMenu"));
+    if (!control || !menu || !document.hasSelectedTransform()) {
+        return false;
+    }
+    clickItem(window, *control);
+    if (!QTest::qWaitFor([menu] { return menu->property("visible").toBool(); }, QDeadlineTimer{2'000})) {
+        return false;
+    }
+    QTest::keyClick(&window, Qt::Key_Escape);
+    if (!QTest::qWaitFor([menu] { return !menu->property("visible").toBool(); }, QDeadlineTimer{2'000})) {
+        return false;
+    }
+    const auto source = document.selectedId();
+    const auto count = document.rowCount();
+    const auto file = QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка.prefab.json")));
+    if (!document.savePrefab(file) || !document.placePrefab(file)) {
+        qCritical().noquote() << document.errorMessage();
+        return false;
+    }
+    const auto placed = document.selectedId();
+    if (placed.isEmpty() || placed == source || document.rowCount() <= count || !document.undo() ||
+        document.rowCount() != count || !document.redo()) {
+        return false;
+    }
+    document.setSelectedId(placed);
+    const bool passed = document.selectedId() == placed && document.undo() && document.rowCount() == count;
+    document.setSelectedId(source);
+    qInfo("prefab_save_place_undo_redo=%d", passed);
+    return passed;
+}
+
+bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets,
+                    const QTemporaryDir& directory)
 {
     unsigned frames = 0;
     unsigned invalidations = 0;
@@ -502,6 +537,7 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser
         !exerciseRotation(window, document) || !waitForFrames("gizmo rotation") ||
         !exerciseScale(window, document) || !waitForFrames("gizmo scale") ||
         !exerciseInspector(window, document) || !waitForFrames("inspector numeric edit") ||
+        !exercisePrefab(window, document, directory) || !waitForFrames("prefab placement") ||
         !exerciseAssetPanel(window, assets, deadline)) {
         qCritical("Studio input exercise failed");
         return false;
@@ -642,7 +678,7 @@ int main(int argc, char** argv) try
                           << "primary_screen=" << QGuiApplication::primaryScreen()->name()
                           << "device_pixel_ratio=" << window->effectiveDevicePixelRatio();
         if (exercising) {
-            QTimer::singleShot(0, window, [window, &document, &assets, workspace] {
+            QTimer::singleShot(0, window, [window, &document, &assets, &exerciseDirectory, workspace] {
                 auto* viewport = window->findChild<Viewport*>(QStringLiteral("vulkanViewport"));
                 const bool restored = viewport && window->size() == workspace.windowSize &&
                     viewport->debugDraw() == workspace.guides && viewport->gridSnap() && workspace.snap;
@@ -650,7 +686,7 @@ int main(int argc, char** argv) try
                 if (restored) {
                     viewport->setGridSnap(false);
                 }
-                const bool passed = restored && exerciseWindow(*window, document, assets);
+                const bool passed = restored && exerciseWindow(*window, document, assets, *exerciseDirectory);
                 window->close();
                 QCoreApplication::exit(passed ? EXIT_SUCCESS : EXIT_FAILURE);
             });

@@ -1,10 +1,12 @@
 #pragma once
 
+#include <kinetik/serialization/prefab.hpp>
 #include <kinetik/serialization/scene.hpp>
 
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -29,6 +31,16 @@ public:
     [[nodiscard]] bool setLocalTransform(const core::Uuid& id, const world::LocalTransform& local);
     [[nodiscard]] bool reparent(const core::Uuid& id, std::optional<core::Uuid> parent);
 
+    // Returns an independent snapshot with template IDs and local TRS preserved
+    // and the selected root detached from its scene parent.
+    [[nodiscard]] serialization::LoadedPrefab copyPrefab(const core::Uuid& root, const core::Uuid& prefabId) const;
+    // Supply one new entity ID per template entity. IDs are assigned breadth-first
+    // starting at the root, sorting siblings by template UUID. Placement is one
+    // undoable command and returns the new root ID.
+    [[nodiscard]] core::Uuid instantiatePrefab(const serialization::LoadedPrefab& prefab,
+                                                std::span<const core::Uuid> newIds,
+                                                std::optional<core::Uuid> parent = {});
+
     [[nodiscard]] bool canUndo() const noexcept { return cursor_ != 0; }
     [[nodiscard]] bool canRedo() const noexcept { return cursor_ < history_.size(); }
     [[nodiscard]] bool dirty() const noexcept { return savedCursor_ != cursor_; }
@@ -43,6 +55,7 @@ private:
         std::optional<core::Uuid> parent;
     };
     struct Create { EntityState entity; };
+    struct PlacePrefab { std::vector<EntityState> entities; };
     struct Erase {
         EntityState entity;
         std::vector<core::Uuid> children;
@@ -57,10 +70,13 @@ private:
         std::optional<core::Uuid> previous;
         std::optional<core::Uuid> next;
     };
-    using Command = std::variant<Create, Erase, SetTransform, Reparent>;
+    using Command = std::variant<Create, Erase, SetTransform, Reparent, PlacePrefab>;
 
     [[nodiscard]] world::EntityHandle entity(const core::Uuid& id) const;
     [[nodiscard]] std::optional<core::Uuid> parentOf(const world::EntityHandle& child) const;
+    [[nodiscard]] static std::vector<EntityState> prefabSubtree(const world::World& source,
+                                                               std::optional<core::Uuid> root);
+    static void createEntity(world::World& target, const EntityState& state);
     void addEntity(const EntityState& state);
     void removeEntity(const core::Uuid& id);
     bool record(Command command);

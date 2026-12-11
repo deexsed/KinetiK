@@ -1,5 +1,7 @@
 #include "studio_document.hpp"
 
+#include <kinetik/serialization/prefab.hpp>
+
 #include <QAbstractItemModelTester>
 #include <QCoreApplication>
 #include <QFile>
@@ -218,6 +220,59 @@ void checkInspectorTransforms(StudioDocument& document, const QTemporaryDir& fol
             "Saved inspector transform edits did not roundtrip");
 }
 
+void checkPrefabFiles(const QTemporaryDir& folder)
+{
+    StudioDocument document;
+    const QAbstractItemModelTester modelTest{&document, QAbstractItemModelTester::FailureReportingMode::Fatal};
+    const auto prefabPath = folder.filePath(QStringLiteral("Группа моделей prefab 地図 🌍.prefab.json"));
+    const auto prefabUrl = QUrl::fromLocalFile(prefabPath);
+    const auto prefabFile = std::filesystem::path{prefabPath.toStdWString()};
+    const auto scenePath = folder.filePath(QStringLiteral("Карта с экземплярами.json"));
+    const auto sceneUrl = QUrl::fromLocalFile(scenePath);
+
+    require(document.createEntity(false), "Could not create the prefab root");
+    const auto sourceRoot = document.selectedId();
+    require(document.setSelectedPosition(2, 0, 0) && document.createEntity(true), "Could not create the prefab child");
+    const auto sourceChild = document.selectedId();
+    require(document.setSelectedPosition(1, 0, 0), "Could not set prefab child position");
+    document.setSelectedId(sourceRoot);
+    require(document.savePrefab(prefabUrl) && document.rowCount() == 2 && document.selectedId() == sourceRoot,
+            "Saving the selected subtree did not leave the source scene intact");
+
+    const auto prefab = kinetik::serialization::loadPrefab(prefabFile);
+    const auto sourceRootId = kinetik::core::parseUuid(sourceRoot.toStdString());
+    const auto sourceChildId = kinetik::core::parseUuid(sourceChild.toStdString());
+    require(prefab.world->parent(prefab.world->find(sourceChildId).value()).value() ==
+                prefab.world->find(sourceRootId),
+            "Prefab JSON did not retain the original local entity IDs and parent");
+    require(document.savePrefab(prefabUrl) && kinetik::serialization::loadPrefab(prefabFile).id == prefab.id,
+            "Overwriting the prefab changed its stable UUID");
+
+    require(document.newScene() && document.placePrefab(prefabUrl) && document.rowCount() == 2,
+            "Studio could not place a prefab in a new scene");
+    const auto firstInstance = document.selectedId();
+    require(!firstInstance.isEmpty() && firstInstance != sourceRoot && document.selectedPosition() == QVector3D{2, 0, 0},
+            "Placement did not select the new root or preserve its Transform");
+    require(document.placePrefab(prefabUrl) && document.rowCount() == 4, "Studio could not place a second instance");
+    const auto secondInstance = document.selectedId();
+    require(!secondInstance.isEmpty() && secondInstance != firstInstance && secondInstance != sourceRoot,
+            "Second placement reused an existing root UUID");
+    require(document.undo() && document.rowCount() == 2 && document.redo() && document.rowCount() == 4,
+            "Undo and redo did not replay an entire instance");
+
+    require(document.saveScene(sceneUrl) && !document.dirty(), "Could not save the scene with two instances");
+    require(!document.placePrefab(sceneUrl) && document.rowCount() == 4 && !document.dirty() &&
+                !document.errorMessage().isEmpty(),
+            "Placing a scene as a prefab changed the authoring scene");
+    require(document.openScene(sceneUrl) && document.rowCount() == 4, "Placed entities did not survive scene reload");
+    for (const auto& instance : {firstInstance, secondInstance}) {
+        document.setSelectedId(instance);
+        require(document.selectedId() == instance && document.selectedParentId().isEmpty() &&
+                    document.selectedPosition() == QVector3D{2, 0, 0},
+                "Reopened scene did not preserve a placed root's identity and Transform");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) try
@@ -263,6 +318,7 @@ int main(int argc, char** argv) try
             "Failed open modified the active document");
     checkGizmoTransforms(document, folder);
     checkInspectorTransforms(document, folder);
+    checkPrefabFiles(folder);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -21,6 +21,7 @@ Controls.ApplicationWindow {
     readonly property bool editingTransform: axisX.activeFocus || axisY.activeFocus || axisZ.activeFocus
     readonly property bool documentModalOpen: discardDialog.visible || openDialog.visible || saveDialog.visible
                                                || assetFolderDialog.visible || importAssetDialog.visible
+                                               || savePrefabDialog.visible || placePrefabDialog.visible || prefabMenu.visible
     readonly property string transformFieldPrefix: viewport.transformTool === VulkanViewport.Rotate ? "rotation"
                                                  : viewport.transformTool === VulkanViewport.Scale ? "scale" : "position"
     readonly property string transformFieldLabel: viewport.transformTool === VulkanViewport.Rotate ? qsTr("Local rotation (°)")
@@ -350,12 +351,34 @@ Controls.ApplicationWindow {
                         color: studio.mutedText
                     }
                 }
-                EditorButton {
-                    objectName: "deleteEntityControl"
+                RowLayout {
                     visible: navigationTabs.currentIndex === 0
-                    text: qsTr("Delete")
-                    enabled: studio.document.hasSelection
-                    onClicked: studio.document.deleteSelected()
+                    spacing: 5
+                    EditorButton {
+                        objectName: "deleteEntityControl"
+                        text: qsTr("Delete")
+                        enabled: studio.document.hasSelection
+                        onClicked: studio.document.deleteSelected()
+                    }
+                    EditorButton {
+                        objectName: "prefabControl"
+                        text: qsTr("Prefab")
+                        onClicked: prefabMenu.open()
+                        Controls.Menu {
+                            id: prefabMenu
+                            objectName: "prefabMenu"
+                            y: -height
+                            Controls.MenuItem {
+                                text: qsTr("Save selection as prefab…")
+                                enabled: studio.document.hasSelectedTransform
+                                onTriggered: savePrefabDialog.open()
+                            }
+                            Controls.MenuItem {
+                                text: qsTr("Place prefab…")
+                                onTriggered: placePrefabDialog.open()
+                            }
+                        }
+                    }
                 }
                 ColumnLayout {
                     objectName: "assetPanel"
@@ -723,6 +746,21 @@ Controls.ApplicationWindow {
         title: qsTr("Choose the source asset folder")
         currentFolder: studio.assets.root
         onAccepted: studio.assets.openRoot(selectedFolder)
+    }
+    Dialogs.FileDialog {
+        id: savePrefabDialog
+        title: qsTr("Save selection as prefab")
+        fileMode: Dialogs.FileDialog.SaveFile
+        defaultSuffix: "prefab.json"
+        nameFilters: [qsTr("Prefab files (*.prefab.json)")]
+        onAccepted: studio.document.savePrefab(selectedFile)
+    }
+    Dialogs.FileDialog {
+        id: placePrefabDialog
+        title: qsTr("Place prefab")
+        fileMode: Dialogs.FileDialog.OpenFile
+        nameFilters: [qsTr("Prefab files (*.prefab.json)")]
+        onAccepted: studio.document.placePrefab(selectedFile)
     }
     Dialogs.FileDialog {
         id: openDialog

@@ -1,5 +1,6 @@
 #include "scene_document.hpp"
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -38,11 +39,15 @@ void rejects(Action action, std::string_view expected)
     throw std::runtime_error{"Invalid document operation succeeded"};
 }
 
-std::optional<Uuid> parentOf(const SceneDocument& document, const Uuid& id)
+std::optional<Uuid> parentOf(const kinetik::world::World& world, const Uuid& id)
 {
-    const auto& world = document.world();
     const auto parent = world.parent(world.find(id).value()).value();
     return parent ? std::optional{world.uuid(*parent).value()} : std::nullopt;
+}
+
+std::optional<Uuid> parentOf(const SceneDocument& document, const Uuid& id)
+{
+    return parentOf(document.world(), id);
 }
 
 void editingAndHistory()
@@ -144,6 +149,54 @@ void boundedHistory()
     require(document.dirty(), "Evicting a saved state made an unrelated state appear saved");
 }
 
+void prefabSubtreeAndPlacement()
+{
+    SceneDocument source{sceneId};
+    const auto prefabId = parseUuid("01234567-89ab-cdef-1234-567890abcdee");
+    require(source.create(first) && source.create(second, first) && source.create(third, second) &&
+                source.create(fourth, third),
+            "Could not prepare nested prefab source");
+    LocalTransform changed;
+    changed.position = {2.0f, -3.0f, 7.0f};
+    changed.scale = {-1.0f, 2.0f, 0.25f};
+    require(source.setLocalTransform(third, changed), "Could not edit the template Transform");
+    source.markSaved();
+    const auto prefab = source.copyPrefab(second, prefabId);
+    require(prefab.id == prefabId && !prefab.world->find(first) && !parentOf(*prefab.world, second) &&
+                parentOf(*prefab.world, third) == second && parentOf(*prefab.world, fourth) == third &&
+                prefab.world->localTransform(prefab.world->find(third).value()).value() == changed,
+            "Prefab did not preserve the subtree and detach its root");
+    require(!source.dirty() && parentOf(source, second) == first, "Saving a prefab changed its source scene");
+
+    SceneDocument target{sceneId};
+    const std::array placed{
+        parseUuid("20000000-0000-0000-0000-000000000003"),
+        parseUuid("20000000-0000-0000-0000-000000000001"),
+        parseUuid("20000000-0000-0000-0000-000000000002"),
+    };
+    require(target.create(first), "Could not create the destination parent");
+    target.markSaved();
+    require(target.instantiatePrefab(prefab, placed, first) == placed[0] && target.dirty() &&
+                parentOf(target, placed[0]) == first && parentOf(target, placed[1]) == placed[0] &&
+                parentOf(target, placed[2]) == placed[1] &&
+                target.world().localTransform(target.world().find(placed[1]).value()).value() == changed,
+            "Placement did not remap the hierarchy and preserve the local Transform");
+    require(target.undo() && !target.dirty() && target.canRedo() && !target.world().find(placed[0]) &&
+                !target.world().find(placed[1]) && !target.world().find(placed[2]),
+            "Undo did not remove the entire placement");
+
+    const std::array duplicateId{placed[0], placed[1], placed[1]};
+    const std::array existingId{placed[0], placed[1], first};
+    rejects([&] { static_cast<void>(target.instantiatePrefab(prefab, duplicateId)); }, "");
+    rejects([&] { static_cast<void>(target.instantiatePrefab(prefab, existingId)); }, "");
+    require(!target.dirty() && !target.world().find(placed[0]) && !target.world().find(placed[1]) &&
+                target.world().find(first) && target.canRedo(),
+            "Rejected placement left partial entities or discarded the redo branch");
+    require(target.redo() && parentOf(target, placed[0]) == first && parentOf(target, placed[1]) == placed[0] &&
+                parentOf(target, placed[2]) == placed[1],
+            "Redo did not restore the same placed UUIDs");
+}
+
 } // namespace
 
 int main() try
@@ -151,6 +204,7 @@ int main() try
     editingAndHistory();
     loadedWithoutTransformAndReadScope();
     boundedHistory();
+    prefabSubtreeAndPlacement();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

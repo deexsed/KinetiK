@@ -69,6 +69,8 @@ public:
     Q_INVOKABLE bool newScene();
     Q_INVOKABLE bool openScene(const QUrl& file);
     Q_INVOKABLE bool saveScene(const QUrl& file);
+    Q_INVOKABLE bool savePrefab(const QUrl& file);
+    Q_INVOKABLE bool placePrefab(const QUrl& file);
     Q_INVOKABLE bool createEntity(bool asChild);
     Q_INVOKABLE bool deleteSelected();
     Q_INVOKABLE bool setSelectedPosition(double x, double y, double z);

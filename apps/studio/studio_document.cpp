@@ -1,7 +1,9 @@
 #include "studio_document.hpp"
 
+#include <kinetik/serialization/prefab.hpp>
 #include <kinetik/serialization/scene.hpp>
 
+#include <QFileInfo>
 #include <QSaveFile>
 #include <QUuid>
 
@@ -15,6 +17,7 @@
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -42,10 +45,19 @@ Uuid parseId(const QString& value)
 QString localFile(const QUrl& url)
 {
     const auto file = url.toLocalFile();
-    if (!url.isLocalFile() || file.isEmpty()) {
-        throw std::runtime_error{"Choose a local scene file"};
+    if (!url.isLocalFile() || file.isEmpty() || file.contains(QChar::Null) || url.hasQuery() || url.hasFragment()) {
+        throw std::runtime_error{"Choose a local file"};
     }
     return file;
+}
+
+void publishFile(const QString& path, std::string_view bytes)
+{
+    QSaveFile output{path};
+    const auto size = static_cast<qint64>(bytes.size());
+    if (!output.open(QIODevice::WriteOnly) || output.write(bytes.data(), size) != size || !output.commit()) {
+        throw std::runtime_error{output.errorString().toUtf8().toStdString()};
+    }
 }
 
 float representableValue(double value, const char* diagnostic)
@@ -461,17 +473,42 @@ bool StudioDocument::openScene(const QUrl& file)
 bool StudioDocument::saveScene(const QUrl& file)
 {
     return attempt([&] {
-        QSaveFile output{localFile(file)};
+        const auto path = localFile(file);
         std::ostringstream stream;
         kinetik::serialization::saveScene(stream, document_->id(), document_->world());
-        const auto data = stream.view();
-        const auto size = static_cast<qint64>(data.size());
-        if (!output.open(QIODevice::WriteOnly) || output.write(data.data(), size) != size || !output.commit()) {
-            throw std::runtime_error{output.errorString().toUtf8().toStdString()};
-        }
+        publishFile(path, stream.view());
         url_ = file;
         document_->markSaved();
         emit documentStateChanged();
+    });
+}
+
+bool StudioDocument::savePrefab(const QUrl& file)
+{
+    return attempt([&] {
+        if (!selected_) {
+            throw std::runtime_error{"Select an entity for the prefab"};
+        }
+        const auto path = localFile(file);
+        const auto id = QFileInfo::exists(path)
+            ? kinetik::serialization::loadPrefab(std::filesystem::path{path.toStdWString()}).id
+            : newUuid();
+        const auto prefab = document_->copyPrefab(*selected_, id);
+        std::ostringstream stream;
+        kinetik::serialization::savePrefab(stream, prefab.id, *prefab.world);
+        publishFile(path, stream.view());
+    });
+}
+
+bool StudioDocument::placePrefab(const QUrl& file)
+{
+    return attempt([&] {
+        const auto prefab = kinetik::serialization::loadPrefab(
+            std::filesystem::path{localFile(file).toStdWString()});
+        std::vector<Uuid> ids;
+        prefab.world->forEach([&ids](const auto&, const auto&) { ids.push_back(newUuid()); });
+        selected_ = document_->instantiatePrefab(prefab, ids);
+        publishEdit(true);
     });
 }
 
