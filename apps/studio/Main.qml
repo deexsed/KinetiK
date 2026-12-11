@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic as Controls
 import QtQuick.Dialogs as Dialogs
 import QtQuick.Layouts
 import KinetiK
+import KinetiK.Studio
 
 Controls.ApplicationWindow {
     id: studio
@@ -14,9 +15,9 @@ Controls.ApplicationWindow {
     property alias gridSnap: viewport.gridSnap
     property string pendingAction: ""
     property bool allowClose: false
-    readonly property color panelColor: "#162940"
-    readonly property color edgeColor: "#294258"
-    readonly property color mutedText: "#A8BED1"
+    readonly property color panelColor: StudioTheme.panelBackground
+    readonly property color edgeColor: StudioTheme.divider
+    readonly property color mutedText: StudioTheme.textSecondary
     readonly property string sceneTitle: document.fileName.length ? document.fileName : qsTr("Untitled")
     readonly property bool editingTransform: axisX.activeFocus || axisY.activeFocus || axisZ.activeFocus
                                              || boxX.activeFocus || boxY.activeFocus || boxZ.activeFocus
@@ -29,21 +30,21 @@ Controls.ApplicationWindow {
                                                 : viewport.transformTool === VulkanViewport.Scale ? qsTr("Local scale") : qsTr("Local position (m)")
     visible: false
     title: qsTr("%1 · KinetiK Studio").arg(sceneTitle)
-    color: "#101C2B"
-    font.family: "Segoe UI"
-    font.pixelSize: 13
-    palette.window: "#101C2B"
-    palette.windowText: "#EBF1F8"
-    palette.text: "#EBF1F8"
-    palette.buttonText: "#EBF1F8"
-    palette.brightText: "#EBF1F8"
-    palette.base: "#0F1F30"
-    palette.alternateBase: "#172C41"
-    palette.button: "#1E3650"
-    palette.dark: "#20463F"
-    palette.mid: "#487083"
-    palette.highlight: "#55E3D5"
-    palette.highlightedText: "#101C2B"
+    color: StudioTheme.windowBackground
+    font.family: StudioTheme.fontFamily
+    font.pixelSize: StudioTheme.bodyPixelSize
+    palette.window: StudioTheme.windowBackground
+    palette.windowText: StudioTheme.textPrimary
+    palette.text: StudioTheme.textPrimary
+    palette.buttonText: StudioTheme.textPrimary
+    palette.brightText: StudioTheme.textPrimary
+    palette.base: StudioTheme.inputBackground
+    palette.alternateBase: StudioTheme.alternateBackground
+    palette.button: StudioTheme.buttonBackground
+    palette.dark: StudioTheme.paletteDark
+    palette.mid: StudioTheme.paletteMid
+    palette.highlight: StudioTheme.accent
+    palette.highlightedText: StudioTheme.textOnAccent
     palette.placeholderText: mutedText
 
     function performAction(action: string) {
@@ -148,28 +149,42 @@ Controls.ApplicationWindow {
         focusPolicy: Qt.StrongFocus
         padding: 5
         horizontalPadding: 9
-        icon.width: 15
-        icon.height: 15
-        icon.color: button.enabled ? studio.palette.buttonText : studio.mutedText
+        icon.width: StudioTheme.iconSize
+        icon.height: StudioTheme.iconSize
+        icon.color: button.enabled ? studio.palette.buttonText : StudioTheme.textDisabled
         background: Rectangle {
             implicitWidth: 0
-            implicitHeight: 29
-            radius: 4
-            color: !button.enabled ? "transparent" : button.down ? "#36516A" : button.checked ? "#254B47"
-                   : button.hovered ? "#28445E" : studio.palette.button
-            border.color: button.visualFocus || button.checked ? studio.palette.highlight : studio.edgeColor
+            implicitHeight: StudioTheme.controlHeight
+            radius: StudioTheme.controlRadius
+            color: !button.enabled ? "transparent" : button.down ? StudioTheme.buttonPressed
+                   : button.checked ? StudioTheme.buttonSelected : button.hovered ? StudioTheme.buttonHovered : studio.palette.button
+            border.color: button.visualFocus || button.checked ? studio.palette.highlight : StudioTheme.controlBorder
             border.width: button.enabled ? (button.visualFocus ? 2 : 1) : 0
         }
     }
 
     component PanelTitle: Controls.Label {
-        font.weight: Font.DemiBold
-        font.pixelSize: 14
+        font.weight: StudioTheme.sectionWeight
+        font.pixelSize: StudioTheme.sectionPixelSize
+    }
+
+    component PlainLabel: Controls.Label {
+        textFormat: Text.PlainText
+    }
+
+    component PlainToolTip: Controls.ToolTip {
+        id: tip
+        contentItem: PlainLabel {
+            text: tip.text
+            font: tip.font
+            wrapMode: Text.Wrap
+            color: tip.palette.toolTipText
+        }
     }
 
     component WorkspaceTab: Controls.TabButton {
         id: tab
-        padding: 6
+        padding: StudioTheme.gap
         contentItem: Controls.Label {
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -177,39 +192,74 @@ Controls.ApplicationWindow {
             color: tab.checked ? studio.palette.highlight : studio.palette.windowText
         }
         background: Rectangle {
-            radius: 4
-            color: tab.checked ? "#254B47" : tab.hovered ? "#233F58" : "transparent"
+            radius: StudioTheme.controlRadius
+            color: tab.checked ? StudioTheme.buttonSelected : tab.hovered ? StudioTheme.rowHovered : "transparent"
             border.color: studio.palette.highlight
             border.width: tab.visualFocus ? 1 : 0
         }
     }
 
-    component CoordinateField: Controls.TextField {
+    component InspectorField: Controls.TextField {
+        id: field
+        selectByMouse: true
+        leftPadding: 8
+        rightPadding: 8
+        background: Rectangle {
+            implicitHeight: StudioTheme.controlHeight
+            radius: StudioTheme.controlRadius
+            color: studio.palette.base
+            border.color: field.activeFocus ? studio.palette.highlight : StudioTheme.controlBorder
+        }
+    }
+
+    component CoordinateField: InspectorField {
         id: field
         property bool edited: false
         property bool boxField: false
+        readonly property var numberLocale: Qt.locale()
+        readonly property real maximumFloat: 3.4028234663852886e38
+        readonly property bool angleField: !boxField && viewport.transformTool === VulkanViewport.Rotate
+        readonly property real parsedValue: parseValue(text, acceptableInput)
+        readonly property bool readyToApply: !edited || Number.isFinite(parsedValue)
 
         function setValue(value: real) {
-            text = studio.document.hasSelectedTransform ? Number(value.toPrecision(7)).toString() : ""
+            const available = boxField ? studio.document.hasSelectedBoxCollider : studio.document.hasSelectedTransform
+            text = available ? value.toLocaleString(numberLocale, "g", 7) : ""
             edited = false
         }
-        function editedValue(original: real): real {
-            return edited ? Number(text) : original
+
+        function parseValue(input: string, acceptable: bool): real {
+            if (!acceptable)
+                return NaN
+            try {
+                const value = Number.fromLocaleString(numberLocale, input)
+                if (!Number.isFinite(value))
+                    return NaN
+                if (angleField)
+                    return value
+                if (Math.abs(value) > maximumFloat)
+                    return NaN
+                const rounded = Math.fround(value)
+                if (boxField ? rounded <= 0 : value !== 0 && rounded === 0)
+                    return NaN
+                return value
+            } catch (_) {
+                return NaN
+            }
         }
 
-        selectByMouse: true
+        function editedValue(original: real): real {
+            return edited ? parsedValue : original
+        }
+
         inputMethodHints: Qt.ImhFormattedNumbersOnly
-        validator: DoubleValidator { locale: "C" }
-        leftPadding: 8
-        rightPadding: 8
+        validator: DoubleValidator {
+            locale: field.numberLocale.name
+            bottom: field.boxField ? 0 : field.angleField ? -Infinity : -field.maximumFloat
+            top: field.angleField ? Infinity : field.maximumFloat
+        }
         onTextEdited: edited = true
         onAccepted: boxField ? studio.applyBox() : studio.applyTransform()
-        background: Rectangle {
-            implicitHeight: 29
-            radius: 4
-            color: studio.palette.base
-            border.color: field.activeFocus ? studio.palette.highlight : studio.edgeColor
-        }
     }
 
     component HierarchyRow: Controls.ItemDelegate {
@@ -221,24 +271,25 @@ Controls.ApplicationWindow {
 
         objectName: "sceneEntityRow"
         width: hierarchy.width
-        implicitHeight: 28
+        implicitHeight: StudioTheme.rowHeight
         leftPadding: 7 + Math.min(6, depth) * 11
         rightPadding: 7
         hoverEnabled: true
         text: displayName
         highlighted: studio.document.selectedId === entityId
         onClicked: {
-            hierarchy.currentIndex = index
             studio.document.selectedId = entityId
+            hierarchy.forceActiveFocus()
         }
-        contentItem: Controls.Label {
+        contentItem: PlainLabel {
+            objectName: "hierarchyNameLabel"
             text: row.text
             elide: Text.ElideRight
             verticalAlignment: Text.AlignVCenter
         }
         background: Rectangle {
-            radius: 4
-            color: row.highlighted ? "#25504D" : row.hovered ? "#233F58" : "transparent"
+            radius: StudioTheme.controlRadius
+            color: row.highlighted ? StudioTheme.rowSelected : row.hovered ? StudioTheme.rowHovered : "transparent"
             border.width: row.visualFocus || (hierarchy.activeFocus && hierarchy.currentIndex === row.index) ? 1 : 0
             border.color: studio.palette.highlight
         }
@@ -356,12 +407,13 @@ Controls.ApplicationWindow {
                     clip: true
                     model: studio.document
                     activeFocusOnTab: true
-                    keyNavigationEnabled: true
-                    Keys.onReturnPressed: {
-                        const row = currentItem as HierarchyRow
-                        if (row)
-                            studio.document.selectedId = row.entityId
+                    keyNavigationEnabled: false
+                    currentIndex: studio.document.selectedRow
+                    Keys.onUpPressed: {
+                        const selected = studio.document.selectedRow
+                        studio.document.selectRow(selected < 0 ? count - 1 : Math.max(0, selected - 1))
                     }
+                    Keys.onDownPressed: studio.document.selectRow(Math.min(count - 1, studio.document.selectedRow + 1))
                     Keys.onDeletePressed: if (studio.document.hasSelection) studio.document.deleteSelected()
                     Controls.ScrollBar.vertical: Controls.ScrollBar {}
                     delegate: HierarchyRow {}
@@ -423,15 +475,18 @@ Controls.ApplicationWindow {
                             onClicked: studio.assets.refresh()
                         }
                     }
-                    Controls.Label {
+                    PlainLabel {
+                        id: assetFolderPath
                         Layout.fillWidth: true
                         text: studio.assets.rootPath
                         visible: text.length > 0
                         elide: Text.ElideMiddle
                         color: studio.mutedText
-                        Controls.ToolTip.visible: folderHover.hovered && truncated
-                        Controls.ToolTip.text: text
                         HoverHandler { id: folderHover }
+                        PlainToolTip {
+                            visible: folderHover.hovered && assetFolderPath.truncated
+                            text: assetFolderPath.text
+                        }
                     }
                     EditorButton {
                         objectName: "importGltfControl"
@@ -456,24 +511,71 @@ Controls.ApplicationWindow {
                             required property int index
                             required property string assetPath
                             required property string assetId
+                            required property url assetThumbnail
+                            required property string assetThumbnailError
+                            property double thumbnailSubscription: 0
+                            readonly property bool isModel: assetPath.toLowerCase().endsWith(".gltf")
+                            readonly property bool wantsThumbnail: isModel && assetList.visible &&
+                                y + height > assetList.contentY && y < assetList.contentY + assetList.height
+                            function updateSubscription() {
+                                if (wantsThumbnail && thumbnailSubscription === 0)
+                                    thumbnailSubscription = studio.assets.requestThumbnail(index, assetId)
+                                else if (!wantsThumbnail && thumbnailSubscription !== 0) {
+                                    studio.assets.releaseThumbnail(thumbnailSubscription)
+                                    thumbnailSubscription = 0
+                                }
+                            }
+                            Component.onCompleted: updateSubscription()
+                            Component.onDestruction: {
+                                if (thumbnailSubscription !== 0)
+                                    studio.assets.releaseThumbnail(thumbnailSubscription)
+                            }
+                            onWantsThumbnailChanged: updateSubscription()
                             width: assetList.width
-                            implicitHeight: 28
+                            implicitHeight: isModel ? StudioTheme.thumbnailSize + 2 * StudioTheme.compactGap
+                                                    : StudioTheme.rowHeight
                             text: assetPath
                             highlighted: ListView.isCurrentItem
                             onClicked: assetList.currentIndex = index
-                            contentItem: Controls.Label {
-                                text: assetRow.text
-                                elide: Text.ElideMiddle
-                                verticalAlignment: Text.AlignVCenter
+                            contentItem: RowLayout {
+                                spacing: StudioTheme.gap
+                                Image {
+                                    objectName: "assetThumbnailImage"
+                                    readonly property bool thumbnailReady: status === Image.Ready
+                                    visible: assetRow.isModel && !assetRow.assetThumbnailError.length
+                                    Layout.preferredWidth: StudioTheme.thumbnailSize
+                                    Layout.preferredHeight: StudioTheme.thumbnailSize
+                                    fillMode: Image.PreserveAspectFit
+                                    cache: false
+                                    source: assetRow.assetThumbnail
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: StudioTheme.compactGap
+                                    PlainLabel {
+                                        Layout.fillWidth: true
+                                        text: assetRow.text
+                                        elide: Text.ElideMiddle
+                                    }
+                                    PlainLabel {
+                                        visible: assetRow.assetThumbnailError.length > 0
+                                        text: qsTr("Preview unavailable")
+                                        font.pixelSize: StudioTheme.captionPixelSize
+                                        color: StudioTheme.textSecondary
+                                    }
+                                }
                             }
                             background: Rectangle {
                                 radius: 4
-                                color: assetRow.highlighted ? "#25504D" : assetRow.hovered ? "#233F58" : "transparent"
+                                color: assetRow.highlighted ? StudioTheme.rowSelected : assetRow.hovered ? StudioTheme.rowHovered : "transparent"
                                 border.color: studio.palette.highlight
                                 border.width: assetRow.visualFocus ? 1 : 0
                             }
-                            Controls.ToolTip.visible: hovered
-                            Controls.ToolTip.text: assetPath
+                            PlainToolTip {
+                                visible: assetRow.hovered
+                                text: assetRow.assetThumbnailError.length
+                                    ? assetRow.assetPath + "\n" + assetRow.assetThumbnailError : assetRow.assetPath
+                            }
                         }
                     }
                     EditorButton {
@@ -502,16 +604,19 @@ Controls.ApplicationWindow {
                         text: selectedAssetId
                         Accessible.name: qsTr("Selected asset UUID")
                     }
-                    Controls.Label {
+                    PlainLabel {
+                        id: assetStatusLabel
                         Layout.fillWidth: true
                         text: studio.assets.status || qsTr("Choose the folder that contains your assets.")
                         wrapMode: Text.Wrap
                         maximumLineCount: 4
                         elide: Text.ElideRight
                         color: studio.mutedText
-                        Controls.ToolTip.visible: assetStatusHover.hovered && truncated
-                        Controls.ToolTip.text: text
                         HoverHandler { id: assetStatusHover }
+                        PlainToolTip {
+                            visible: assetStatusHover.hovered && assetStatusLabel.truncated
+                            text: assetStatusLabel.text
+                        }
                     }
                 }
             }
@@ -637,10 +742,37 @@ Controls.ApplicationWindow {
                         text: qsTr("Select an entity")
                         color: studio.mutedText
                     }
+                    InspectorField {
+                        id: entityNameField
+                        objectName: "entityNameField"
+                        property string editedEntity: ""
+                        visible: studio.document.hasSelection
+                        Layout.fillWidth: true
+                        text: studio.document.selectedName
+                        placeholderText: studio.document.selectedDisplayName
+                        Accessible.name: qsTr("Object name")
+                        inputMethodHints: Qt.ImhNoAutoUppercase
+                        maximumLength: 256
+                        onTextEdited: editedEntity = studio.document.selectedId
+                        onEditingFinished: {
+                            if (editedEntity.length && editedEntity === studio.document.selectedId) {
+                                studio.document.renameSelected(editedEntity, text)
+                                text = Qt.binding(() => studio.document.selectedName)
+                            }
+                            editedEntity = ""
+                        }
+                        Keys.onEscapePressed: {
+                            editedEntity = ""
+                            text = Qt.binding(() => studio.document.selectedName)
+                            focus = false
+                        }
+                        Controls.ToolTip.visible: hovered && !activeFocus
+                        Controls.ToolTip.text: qsTr("Object name · %1").arg(studio.document.selectedId)
+                    }
                     Controls.Label {
                         visible: studio.document.selectedMeshAsset.length > 0
                         Layout.fillWidth: true
-                        text: qsTr("Mesh · %1").arg(studio.document.selectedMeshAsset)
+                        text: qsTr("Mesh assigned")
                         elide: Text.ElideMiddle
                         Controls.ToolTip.visible: meshHover.hovered
                         Controls.ToolTip.text: studio.document.selectedMeshAsset
@@ -650,17 +782,6 @@ Controls.ApplicationWindow {
                         visible: studio.document.selectedMeshAsset.length > 0
                         text: qsTr("Remove mesh")
                         onClicked: studio.document.setSelectedMeshAsset("")
-                    }
-                    Controls.Label {
-                        visible: studio.document.hasSelection
-                        Layout.fillWidth: true
-                        elide: Text.ElideMiddle
-                        text: studio.document.selectedId
-                        color: studio.mutedText
-                        font.pixelSize: 11
-                        Controls.ToolTip.visible: uuidHover.hovered
-                        Controls.ToolTip.text: text
-                        HoverHandler { id: uuidHover }
                     }
                     Controls.Label {
                         visible: studio.document.hasSelection && !studio.document.hasSelectedTransform
@@ -674,11 +795,11 @@ Controls.ApplicationWindow {
                         columns: 2
                         columnSpacing: 8
                         rowSpacing: 4
-                        Controls.Label { text: "X"; color: "#F79391" }
+                        Controls.Label { text: "X"; color: StudioTheme.axisX }
                         CoordinateField { id: axisX; objectName: studio.transformFieldPrefix + "X"; Layout.fillWidth: true; Accessible.name: qsTr("%1, X").arg(studio.transformFieldLabel) }
-                        Controls.Label { text: "Y"; color: "#86D9AB" }
+                        Controls.Label { text: "Y"; color: StudioTheme.axisY }
                         CoordinateField { id: axisY; objectName: studio.transformFieldPrefix + "Y"; Layout.fillWidth: true; Accessible.name: qsTr("%1, Y").arg(studio.transformFieldLabel) }
-                        Controls.Label { text: "Z"; color: "#91BDF2" }
+                        Controls.Label { text: "Z"; color: StudioTheme.axisZ }
                         CoordinateField { id: axisZ; objectName: studio.transformFieldPrefix + "Z"; Layout.fillWidth: true; Accessible.name: qsTr("%1, Z").arg(studio.transformFieldLabel) }
                     }
                     EditorButton {
@@ -686,18 +807,18 @@ Controls.ApplicationWindow {
                         objectName: viewport.transformTool === VulkanViewport.Rotate ? "applyRotationControl"
                                   : viewport.transformTool === VulkanViewport.Scale ? "applyScaleControl" : "applyPositionControl"
                         visible: studio.document.hasSelectedTransform
-                        enabled: visible && axisX.acceptableInput && axisY.acceptableInput && axisZ.acceptableInput
+                        enabled: visible && axisX.readyToApply && axisY.readyToApply && axisZ.readyToApply
                                  && (axisX.edited || axisY.edited || axisZ.edited)
                         text: viewport.transformTool === VulkanViewport.Rotate ? qsTr("Apply rotation")
                             : viewport.transformTool === VulkanViewport.Scale ? qsTr("Apply scale") : qsTr("Apply position")
                         onClicked: studio.applyTransform()
                     }
                     Rectangle { visible: studio.document.hasSelectedTransform; Layout.fillWidth: true; Layout.preferredHeight: 1; color: studio.edgeColor }
-                    Controls.Label {
+                    PlainLabel {
                         visible: studio.document.hasSelectedTransform
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        text: studio.document.selectedParentId.length ? qsTr("Parent · %1").arg(studio.document.selectedParentId)
+                        text: studio.document.selectedParentName.length ? qsTr("Parent · %1").arg(studio.document.selectedParentName)
                                                                      : qsTr("Parent · Scene root")
                     }
                     Controls.ComboBox {
@@ -712,6 +833,19 @@ Controls.ApplicationWindow {
                         currentIndex: -1
                         displayText: currentIndex < 0 ? qsTr("Choose parent…") : currentText
                         Accessible.name: qsTr("New parent entity")
+                        delegate: Controls.ItemDelegate {
+                            id: parentRow
+                            required property int index
+                            required property string displayName
+                            width: parentChoice.width
+                            text: displayName
+                            highlighted: parentChoice.highlightedIndex === index
+                            contentItem: PlainLabel {
+                                text: parentRow.text
+                                elide: Text.ElideRight
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
                     }
                     RowLayout {
                         visible: studio.document.hasSelectedTransform
@@ -748,11 +882,11 @@ Controls.ApplicationWindow {
                         visible: studio.document.hasSelectedBoxCollider
                         Layout.fillWidth: true
                         columns: 2
-                        Controls.Label { text: "X"; color: "#F79391" }
+                        Controls.Label { text: "X"; color: StudioTheme.axisX }
                         CoordinateField { id: boxX; boxField: true; Layout.fillWidth: true; Accessible.name: qsTr("Box half-extent, X") }
-                        Controls.Label { text: "Y"; color: "#86D9AB" }
+                        Controls.Label { text: "Y"; color: StudioTheme.axisY }
                         CoordinateField { id: boxY; boxField: true; Layout.fillWidth: true; Accessible.name: qsTr("Box half-extent, Y") }
-                        Controls.Label { text: "Z"; color: "#91BDF2" }
+                        Controls.Label { text: "Z"; color: StudioTheme.axisZ }
                         CoordinateField { id: boxZ; boxField: true; Layout.fillWidth: true; Accessible.name: qsTr("Box half-extent, Z") }
                     }
                     RowLayout {
@@ -760,7 +894,7 @@ Controls.ApplicationWindow {
                         EditorButton {
                             id: applyBoxControl
                             text: qsTr("Apply")
-                            enabled: parent.visible && boxX.acceptableInput && boxY.acceptableInput && boxZ.acceptableInput
+                            enabled: parent.visible && boxX.readyToApply && boxY.readyToApply && boxZ.readyToApply
                                      && (boxX.edited || boxY.edited || boxZ.edited)
                             onClicked: studio.applyBox()
                         }
@@ -781,21 +915,21 @@ Controls.ApplicationWindow {
         background: Rectangle { color: studio.panelColor }
         RowLayout {
             anchors.fill: parent
-            Controls.Label {
+            PlainLabel {
                 text: studio.sceneTitle + (studio.document.dirty ? qsTr(" · Unsaved") : "")
                 color: studio.document.dirty ? studio.palette.highlight : studio.mutedText
                 Layout.maximumWidth: studio.width * 0.3
                 elide: Text.ElideRight
             }
-            Controls.Label {
+            PlainLabel {
+                id: errorLabel
                 Layout.fillWidth: true
                 text: studio.document.errorMessage || studio.assets.sceneAssetError
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideRight
-                color: "#FFB2AD"
-                Controls.ToolTip.visible: errorHover.hovered && text.length > 0
-                Controls.ToolTip.text: text
+                color: StudioTheme.textError
                 HoverHandler { id: errorHover }
+                PlainToolTip { visible: errorHover.hovered && errorLabel.text.length > 0; text: errorLabel.text }
             }
         }
     }

@@ -106,6 +106,21 @@ double dot(const Vector& a, const Vector& b)
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
+Vector rotationAxis(const kinetik::world::LocalTransform& local, std::size_t axis)
+{
+    const auto& [x, y, z, w] = local.rotation;
+    const Vector quaternion{x, y, z};
+    const auto coefficient = 2.0 / (dot(quaternion, quaternion) + static_cast<double>(w) * w);
+    Vector direction{};
+    direction[axis] = 1.0;
+    const auto perpendicular = cross(quaternion, direction);
+    const auto doubleCross = cross(quaternion, perpendicular);
+    for (std::size_t component = 0; component < direction.size(); ++component) {
+        direction[component] += coefficient * (w * perpendicular[component] + doubleCross[component]);
+    }
+    return direction;
+}
+
 struct ParentBasis {
     Axes columns{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
     Axes inverseRows = columns;
@@ -225,6 +240,58 @@ QString StudioDocument::selectedId() const
     return selected_ ? uuidText(*selected_) : QString{};
 }
 
+int StudioDocument::selectedRow() const
+{
+    if (!selected_) {
+        return -1;
+    }
+    const auto row = std::ranges::find(rows_, uuidText(*selected_), &Row::id);
+    return row == rows_.end() ? -1 : static_cast<int>(row - rows_.begin());
+}
+
+void StudioDocument::selectRow(int row)
+{
+    if (row >= 0 && row < rowCount()) {
+        setSelectedId(rows_[static_cast<std::size_t>(row)].id);
+    }
+}
+
+QString StudioDocument::selectedName() const
+{
+    const auto& world = document_->world();
+    if (selected_) {
+        if (const auto entity = world.find(*selected_)) {
+            if (const auto name = world.entityName(*entity).value()) {
+                return QString::fromUtf8(name->data(), static_cast<qsizetype>(name->size()));
+            }
+        }
+    }
+    return {};
+}
+
+QString StudioDocument::selectedDisplayName() const
+{
+    const auto row = selectedRow();
+    return row < 0 ? QString{} : rows_[static_cast<std::size_t>(row)].name;
+}
+
+bool StudioDocument::renameSelected(const QString& expectedId, const QString& name)
+{
+    return attempt([&] {
+        if (!selected_ || expectedId != selectedId()) {
+            throw std::runtime_error{"The selected entity changed before renaming"};
+        }
+        const auto normalized = name.trimmed();
+        if (!normalized.isValidUtf16()) {
+            throw std::runtime_error{"Use a valid Unicode entity name"};
+        }
+        if (document_->setName(*selected_, normalized.isEmpty()
+                ? std::nullopt : std::optional{normalized.toUtf8().toStdString()})) {
+            publishEdit(true);
+        }
+    });
+}
+
 void StudioDocument::setSelectedId(const QString& value)
 {
     attempt([&] {
@@ -278,6 +345,12 @@ QString StudioDocument::selectedParentId() const
         }
     }
     return {};
+}
+
+QString StudioDocument::selectedParentName() const
+{
+    const auto row = std::ranges::find(rows_, selectedParentId(), &Row::id);
+    return row == rows_.end() ? QString{} : row->name;
 }
 
 QVector3D StudioDocument::selectedPosition() const
@@ -364,19 +437,9 @@ std::optional<Axes> StudioDocument::selectedLocalAxes() const
         return std::nullopt;
     }
 
-    const auto& [x, y, z, w] = local->rotation;
-    const Vector quaternionVector{x, y, z};
-    const auto coefficient = 2.0 / (dot(quaternionVector, quaternionVector) + static_cast<double>(w) * w);
     Axes axes;
     for (std::size_t axis = 0; axis < axes.size(); ++axis) {
-        Vector direction{};
-        direction[axis] = 1.0;
-        const auto perpendicular = cross(quaternionVector, direction);
-        const auto doubleCross = cross(quaternionVector, perpendicular);
-        for (std::size_t component = 0; component < direction.size(); ++component) {
-            direction[component] += coefficient * (w * perpendicular[component] + doubleCross[component]);
-        }
-        const auto world = worldDirection(*parent, direction);
+        const auto world = worldDirection(*parent, rotationAxis(*local, axis));
         if (!world) {
             return std::nullopt;
         }
@@ -421,27 +484,43 @@ bool StudioDocument::rotateSelectedLocal(const QString& expectedId, std::size_t 
     });
 }
 
-bool StudioDocument::scaleSelectedLocal(const QString& expectedId, std::size_t axis, double factor)
+StudioDocument::LocalTransform StudioDocument::scaledTransform(const QString& expectedId, std::size_t axis,
+                                                                double factor, double anchor) const
 {
-    return attempt([&] {
-        auto local = transformForEdit(expectedId);
-        if (axis >= local.scale.size() || !std::isfinite(factor) || factor <= 0.0) {
-            throw std::runtime_error{"Local scale requires a valid axis and a positive finite factor"};
-        }
-        if (!invertibleParentBasis(document_->world(), *selected_)) {
-            throw std::runtime_error{"The parent transform cannot be inverted for a local scale edit"};
-        }
-        const auto previous = local.scale[axis];
-        // Multiplication preserves a mirrored axis. An already collapsed axis
-        // uses the relative change so the scale handle can recover it.
-        const auto next = previous == 0.0f ? factor - 1.0 : previous * factor;
-        const auto converted = scaleComponent(next);
-        if (converted == 0.0f && previous != 0.0f) {
-            throw std::runtime_error{scaleDiagnostic};
-        }
-        local.scale[axis] = converted;
-        applySelectedTransform(local);
-    });
+    auto local = transformForEdit(expectedId);
+    if (axis >= local.scale.size() || !std::isfinite(anchor) || !std::isfinite(factor) || factor <= 0.0) {
+        throw std::runtime_error{"Local scale requires a valid axis, finite anchor and positive finite factor"};
+    }
+    if (!invertibleParentBasis(document_->world(), *selected_)) {
+        throw std::runtime_error{"The parent transform cannot be inverted for a local scale edit"};
+    }
+    const auto previous = local.scale[axis];
+    const auto next = scaleComponent(previous == 0.0f ? std::max(0.0, factor - 1.0) : previous * factor);
+    if (next == 0.0f && previous != 0.0f) {
+        throw std::runtime_error{scaleDiagnostic};
+    }
+    const auto offset = (static_cast<double>(previous) - next) * anchor;
+    const auto direction = rotationAxis(local, axis);
+    for (std::size_t component = 0; component < local.position.size(); ++component) {
+        local.position[component] = coordinate(local.position[component] + direction[component] * offset);
+    }
+    local.scale[axis] = next;
+    return local;
+}
+
+bool StudioDocument::scaleSelectedLocal(const QString& expectedId, std::size_t axis, double factor, double anchor)
+{
+    return attempt([&] { applySelectedTransform(scaledTransform(expectedId, axis, factor, anchor)); });
+}
+
+std::optional<StudioDocument::LocalTransform> StudioDocument::previewScaleSelectedLocal(
+    const QString& expectedId, std::size_t axis, double factor, double anchor) const
+{
+    try {
+        return scaledTransform(expectedId, axis, factor, anchor);
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
 }
 
 template <class Operation>
@@ -527,16 +606,74 @@ QString StudioDocument::selectedMeshAsset() const
 
 std::vector<StudioDocument::MeshInstance> StudioDocument::meshInstances() const
 {
+    return meshInstances(std::nullopt, nullptr);
+}
+
+std::vector<StudioDocument::MeshInstance> StudioDocument::meshInstances(const QString& expectedId,
+                                                                       const LocalTransform& preview) const
+{
+    const auto& world = document_->world();
+    const auto selected = selected_ && selectedId() == expectedId ? world.find(*selected_) : std::nullopt;
+    return selected ? meshInstances(selected, &preview) : std::vector<MeshInstance>{};
+}
+
+std::vector<StudioDocument::MeshInstance> StudioDocument::selectedMeshInstancesLocal(const QString& expectedId) const
+{
+    const auto& world = document_->world();
+    const auto selected = selected_ && selectedId() == expectedId ? world.find(*selected_) : std::nullopt;
+    return selected ? meshInstances(selected, nullptr) : std::vector<MeshInstance>{};
+}
+
+std::vector<StudioDocument::MeshInstance> StudioDocument::meshInstances(
+    std::optional<kinetik::world::EntityHandle> edited, const LocalTransform* preview) const
+{
     const auto& world = document_->world();
     std::vector<MeshInstance> instances;
-    world.forEach([&](const auto& entity, const auto&) {
+    const auto matrixFor = [&](const auto& entity) -> std::optional<kinetik::world::AffineMatrix> {
+        if (edited && !preview) {
+            return world.localMatrixInSubtree(entity, *edited);
+        }
+        const auto matrix = edited ? world.worldMatrixWithLocal(entity, *edited, *preview) : world.worldMatrix(entity);
+        if (matrix) {
+            return *matrix;
+        }
+        return std::nullopt;
+    };
+    world.forEach([&](const auto& entity, const auto& id) {
         if (const auto asset = world.meshAsset(entity); asset && *asset) {
-            if (const auto matrix = world.worldMatrix(entity)) {
-                instances.push_back({**asset, *matrix});
+            if (const auto matrix = matrixFor(entity)) {
+                instances.push_back({**asset, *matrix, id});
             }
         }
     });
     return instances;
+}
+
+std::optional<std::array<double, 2>> StudioDocument::selectedColliderInterval(const QString& expectedId,
+                                                                              std::size_t axis) const
+{
+    const auto& world = document_->world();
+    const auto selected = selected_ && selectedId() == expectedId ? world.find(*selected_) : std::nullopt;
+    if (!selected || axis >= 3) {
+        return std::nullopt;
+    }
+    constexpr auto infinity = std::numeric_limits<double>::infinity();
+    std::array range{infinity, -infinity};
+    world.forEach([&](const auto& entity, const auto&) {
+        if (const auto box = world.boxCollider(entity).value()) {
+            if (const auto matrix = world.localMatrixInSubtree(entity, *selected)) {
+                double radius = 0;
+                for (std::size_t column = 0; column < 3; ++column) {
+                    radius += std::abs((*matrix)[4 * column + axis]) * (*box)[column];
+                }
+                const auto middle = (*matrix)[12 + axis];
+                range[0] = std::min(range[0], middle - radius);
+                range[1] = std::max(range[1], middle + radius);
+            }
+        }
+    });
+    return std::ranges::all_of(range, [](double value) { return std::isfinite(value); })
+        ? std::optional{range} : std::nullopt;
 }
 
 bool StudioDocument::setSelectedMeshAsset(const QString& assetId)
@@ -547,7 +684,7 @@ bool StudioDocument::setSelectedMeshAsset(const QString& assetId)
         }
         const auto asset = assetId.isEmpty() ? std::nullopt : std::optional{parseId(assetId)};
         if (document_->setMeshAsset(*selected_, asset)) {
-            publishEdit(false);
+            publishEdit(true);
         }
     });
 }
@@ -582,7 +719,7 @@ void StudioDocument::applySelectedBox(std::optional<kinetik::world::BoxHalfExten
         throw std::runtime_error{"Select an entity for the box collider"};
     }
     if (document_->setBoxCollider(*selected_, box)) {
-        publishEdit(false);
+        publishEdit(true);
     }
 }
 
@@ -713,8 +850,20 @@ void StudioDocument::rebuildHierarchy()
     while (!pending.empty()) {
         const auto [id, depth] = pending.back();
         pending.pop_back();
-        const auto fullId = uuidText(id);
-        rows.push_back({fullId, tr("Entity %1").arg(fullId.left(8)), depth});
+        const auto entity = world.find(id).value();
+        const auto customName = world.entityName(entity).value();
+        const auto number = rows.size() + 1;
+        QString name;
+        if (customName) {
+            name = QString::fromUtf8(customName->data(), static_cast<qsizetype>(customName->size()));
+        } else if (world.meshAsset(entity).value()) {
+            name = tr("Mesh %1").arg(number);
+        } else if (world.boxCollider(entity).value()) {
+            name = tr("Box Collider %1").arg(number);
+        } else {
+            name = tr("Object %1").arg(number);
+        }
+        rows.push_back({uuidText(id), std::move(name), depth});
         queueChildren(id, depth + 1);
     }
     beginResetModel();

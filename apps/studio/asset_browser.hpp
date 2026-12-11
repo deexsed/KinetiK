@@ -4,17 +4,38 @@
 
 #include <QAbstractListModel>
 #include <QFutureWatcher>
+#include <QHash>
+#include <QImage>
+#include <QMutex>
 #include <QString>
 #include <QThreadPool>
 #include <QUrl>
 
+#include <cstddef>
 #include <expected>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace kinetik::forge { struct GltfModel; }
+
+// The image provider may read this store off the GUI thread. Copies retain
+// their pixels after eviction. Only AssetBrowser updates the cache.
+class AssetThumbnailImages final {
+public:
+    [[nodiscard]] QImage find(const QString& key) const;
+
+private:
+    friend class AssetBrowser;
+    void insert(const QString& key, QImage image);
+    void remove(const QString& key);
+    void clear();
+
+    mutable QMutex mutex_;
+    QHash<QString, QImage> images_;
+};
 
 // The model and its invokables belong to the GUI thread. The browser runs one
 // Forge operation at a time and keeps its last successful snapshot on failure.
@@ -46,6 +67,22 @@ public:
     [[nodiscard]] QString sceneAssetError() const { return sceneAssetError_; }
     void resolveSceneMeshes(std::vector<kinetik::core::Uuid> assets);
 
+    struct ThumbnailJob {
+        quint64 ticket;
+        std::shared_ptr<const kinetik::forge::GltfModel> model;
+    };
+    static constexpr int thumbnailEdge = 128;
+    static constexpr std::size_t thumbnailCapacity = 96;
+    [[nodiscard]] std::shared_ptr<const AssetThumbnailImages> thumbnailImages() const { return thumbnailImages_; }
+    [[nodiscard]] std::optional<ThumbnailJob> thumbnailJob() const;
+    // Return the completed pixels to the GUI thread. A null image reports that
+    // the renderer could not complete the job.
+    void completeThumbnail(quint64 ticket, QImage image);
+
+    // Subscribe while a delegate is visible. Zero indicates an invalid row,
+    // a non-glTF asset or an exhausted subscription budget.
+    Q_INVOKABLE quint64 requestThumbnail(int row, const QString& assetId);
+    Q_INVOKABLE void releaseThumbnail(quint64 subscription);
     Q_INVOKABLE void openRoot(const QUrl& root);
     Q_INVOKABLE void refresh();
     // The source and its external buffers stay inside the selected root.
@@ -60,9 +97,10 @@ signals:
     void statusChanged();
     void previewChanged();
     void sceneMeshesChanged();
+    void thumbnailRenderRequested();
 
 private:
-    enum Roles { AssetId = Qt::UserRole + 1, AssetPath };
+    enum Roles { AssetId = Qt::UserRole + 1, AssetPath, AssetThumbnail, AssetThumbnailError };
 
     struct Row {
         QString id;
@@ -80,11 +118,34 @@ private:
         SceneMeshes meshes;
         QString error;
     };
+    struct ThumbnailSource {
+        int row;
+        QString id;
+    };
+    struct LoadedThumbnail {
+        ThumbnailSource source;
+        quint64 generation;
+        quint64 ticket;
+        QString imageKey;
+        std::shared_ptr<const kinetik::forge::GltfModel> model;
+        QString error;
+    };
+    struct ThumbnailEntry {
+        QString imageKey;
+        QString error;
+        quint64 lastUsed;
+    };
 
     static Result load(const QUrl& root, const QUrl& source, const QString& previewId);
     static ResolvedScene loadSceneMeshes(const QUrl& root, std::span<const kinetik::core::Uuid> ids);
+    static LoadedThumbnail loadThumbnail(const QUrl& root, const QString& path, LoadedThumbnail thumbnail);
     void startSceneMeshes();
     void finishSceneMeshes();
+    void startThumbnail();
+    void finishThumbnail();
+    void publishThumbnail(const LoadedThumbnail& thumbnail, QImage image, QString error);
+    void resetThumbnails();
+    [[nodiscard]] bool isThumbnailSubscribed(const QString& assetId) const;
     void start(QUrl root, QUrl source, QString previewId = {});
     void finish();
     void setStatus(QString status);
@@ -100,7 +161,15 @@ private:
     std::size_t startedSceneRequest_{};
     bool sceneJobRunning_{};
     bool busy_ = false;
+    quint64 thumbnailGeneration_{};
+    quint64 thumbnailSerial_{};
+    bool thumbnailLoading_{};
+    std::map<quint64, ThumbnailSource> thumbnailSubscriptions_;
+    QHash<QString, ThumbnailEntry> thumbnails_;
+    std::optional<LoadedThumbnail> renderingThumbnail_;
+    const std::shared_ptr<AssetThumbnailImages> thumbnailImages_ = std::make_shared<AssetThumbnailImages>();
     QFutureWatcher<Result> watcher_;
     QFutureWatcher<ResolvedScene> sceneWatcher_;
+    QFutureWatcher<LoadedThumbnail> thumbnailWatcher_;
     QThreadPool worker_;
 };

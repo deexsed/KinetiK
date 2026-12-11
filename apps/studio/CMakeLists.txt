@@ -7,15 +7,21 @@ target_link_libraries(kinetik-studio-document PUBLIC kinetik-scene-format)
 add_library(kinetik-studio-assets STATIC asset_browser.cpp asset_browser.hpp)
 set_target_properties(kinetik-studio-assets PROPERTIES AUTOMOC ON)
 target_include_directories(kinetik-studio-assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core kinetik-core
+target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core Qt6::Gui kinetik-core
     PRIVATE kinetik-forge-registry kinetik-forge-gltf)
 
 qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp
-    viewport.cpp viewport.hpp workspace_settings.cpp workspace_settings.hpp)
+    viewport.cpp viewport.hpp thumbnail_renderer.cpp thumbnail_renderer.hpp workspace_settings.cpp workspace_settings.hpp)
 target_link_libraries(kinetik-studio-spike PRIVATE
     kinetik-studio-assets kinetik-studio-document kinetik-forge-gltf kinetik-rendering-camera
     kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 set_target_properties(kinetik-studio-spike PROPERTIES AUTOMOC ON)
+
+set_source_files_properties(StudioTheme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+qt_add_qml_module(kinetik-studio-spike
+    URI KinetiK.Studio
+    RESOURCE_PREFIX /qt/qml
+    QML_FILES StudioTheme.qml)
 
 set(studio_logo "${PROJECT_SOURCE_DIR}/assets/branding/studio-dark.svg")
 set(studio_icon "${PROJECT_SOURCE_DIR}/assets/branding/studio-app.png")
@@ -49,7 +55,7 @@ if(BUILD_TESTING)
 
     add_executable(kinetik-rotate-gizmo-check "${PROJECT_SOURCE_DIR}/tests/studio/rotate_gizmo.cpp")
     target_include_directories(kinetik-rotate-gizmo-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(kinetik-rotate-gizmo-check PRIVATE kinetik-rendering-camera)
+    target_link_libraries(kinetik-rotate-gizmo-check PRIVATE kinetik-rendering-camera kinetik-mesh-format kinetik-core)
     add_test(NAME studio.rotate-gizmo COMMAND kinetik-rotate-gizmo-check)
 
     qt_add_executable(kinetik-studio-document-check

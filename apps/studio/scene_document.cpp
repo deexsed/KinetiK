@@ -27,6 +27,7 @@ std::string_view describe(world::WorldError error) noexcept
     case missingTransform: return "entity requires a Transform";
     case invalidTransform: return "transform must be finite with a unit quaternion";
     case invalidCollider: return "box half-extents must be finite and positive";
+    case invalidName: return "use a single-line UTF-8 name of up to 256 bytes";
     case parentCycle: return "parenting would create a cycle";
     case transformOverflow: return "world transform overflow";
     }
@@ -95,7 +96,7 @@ std::optional<core::Uuid> SceneDocument::parentOf(const world::EntityHandle& chi
 
 bool SceneDocument::create(const core::Uuid& id, std::optional<core::Uuid> parent)
 {
-    return record(Create{{id, world::LocalTransform{}, parent, {}, {}}});
+    return record(Create{{id, world::LocalTransform{}, parent, {}, {}, {}}});
 }
 
 bool SceneDocument::erase(const core::Uuid& id)
@@ -103,7 +104,8 @@ bool SceneDocument::erase(const core::Uuid& id)
     const auto selected = entity(id);
     Erase command{{id, checked(world_->localTransform(selected), "Read scene transform"), {},
                    checked(world_->meshAsset(selected), "Read scene mesh asset"),
-                   checked(world_->boxCollider(selected), "Read scene box collider")}, {}};
+                   checked(world_->boxCollider(selected), "Read scene box collider"),
+                   checked(world_->entityName(selected), "Read scene entity name")}, {}};
     if (command.entity.local) {
         command.entity.parent = parentOf(selected);
         world_->forEach([&](const world::EntityHandle& candidate, const core::Uuid& candidateId) {
@@ -155,6 +157,15 @@ bool SceneDocument::setBoxCollider(const core::Uuid& id, std::optional<world::Bo
     return record(SetBoxCollider{id, previous, box});
 }
 
+bool SceneDocument::setName(const core::Uuid& id, std::optional<std::string> name)
+{
+    auto previous = checked(world_->entityName(entity(id)), "Read scene entity name");
+    if (previous == name) {
+        return false;
+    }
+    return record(SetName{id, std::move(previous), std::move(name)});
+}
+
 std::vector<SceneDocument::EntityState> SceneDocument::prefabSubtree(const world::World& source,
                                                                    std::optional<core::Uuid> root)
 {
@@ -174,11 +185,12 @@ std::vector<SceneDocument::EntityState> SceneDocument::prefabSubtree(const world
         }
         const auto meshAsset = checked(source.meshAsset(handle), "Read prefab mesh asset");
         const auto box = checked(source.boxCollider(handle), "Read prefab box collider");
+        auto name = checked(source.entityName(handle), "Read prefab entity name");
         if (root && id == *root) {
-            result.push_back({id, local, {}, meshAsset, box});
+            result.push_back({id, local, {}, meshAsset, box, std::move(name)});
         } else {
             const auto parent = readParent(source, handle);
-            children[parent].push_back({id, local, parent, meshAsset, box});
+            children[parent].push_back({id, local, parent, meshAsset, box, std::move(name)});
         }
     });
 
@@ -274,6 +286,9 @@ void SceneDocument::createEntity(world::World& target, const EntityState& state)
         if (state.boxCollider) {
             checked(target.setBoxCollider(created, state.boxCollider), "Set scene box collider");
         }
+        if (state.name) {
+            checked(target.setEntityName(created, state.name), "Set scene entity name");
+        }
     } catch (...) {
         checked(target.requestDestroy(created), "Roll back scene entity creation");
         checked(target.flush(), "Roll back scene entity creation");
@@ -359,6 +374,9 @@ void SceneDocument::apply(const Command& command, bool forward)
         } else if constexpr (std::is_same_v<Edit, SetBoxCollider>) {
             checked(world_->setBoxCollider(entity(edit.id), forward ? edit.next : edit.previous),
                     "Set scene box collider");
+        } else if constexpr (std::is_same_v<Edit, SetName>) {
+            checked(world_->setEntityName(entity(edit.id), forward ? edit.next : edit.previous),
+                    "Set scene entity name");
         }
     }, command);
 }

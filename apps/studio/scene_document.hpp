@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -34,6 +35,7 @@ public:
     // value removes the reference. Resource loading belongs to the caller.
     [[nodiscard]] bool setMeshAsset(const core::Uuid& id, std::optional<core::Uuid> asset);
     [[nodiscard]] bool setBoxCollider(const core::Uuid& id, std::optional<world::BoxHalfExtents> box);
+    [[nodiscard]] bool setName(const core::Uuid& id, std::optional<std::string> name);
 
     // Returns an independent snapshot with template IDs and components preserved.
     // The selected root is detached from its scene parent.
@@ -59,6 +61,7 @@ private:
         std::optional<core::Uuid> parent;
         std::optional<core::Uuid> meshAsset;
         std::optional<world::BoxHalfExtents> boxCollider;
+        std::optional<std::string> name;
     };
     struct Create { EntityState entity; };
     struct PlacePrefab { std::vector<EntityState> entities; };
@@ -86,7 +89,12 @@ private:
         std::optional<world::BoxHalfExtents> previous;
         std::optional<world::BoxHalfExtents> next;
     };
-    using Command = std::variant<Create, Erase, SetTransform, Reparent, PlacePrefab, SetMeshAsset, SetBoxCollider>;
+    struct SetName {
+        core::Uuid id;
+        std::optional<std::string> previous;
+        std::optional<std::string> next;
+    };
+    using Command = std::variant<Create, Erase, SetTransform, Reparent, PlacePrefab, SetMeshAsset, SetBoxCollider, SetName>;
 
     [[nodiscard]] world::EntityHandle entity(const core::Uuid& id) const;
     [[nodiscard]] std::optional<core::Uuid> parentOf(const world::EntityHandle& child) const;

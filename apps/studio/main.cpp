@@ -1,6 +1,8 @@
 #include <kinetik/rendering/vulkan_validation.hpp>
 
 #include "asset_browser.hpp"
+#include "asset_thumbnail_provider.hpp"
+#include "scale_gizmo.hpp"
 #include "studio_document.hpp"
 #include "viewport.hpp"
 #include "workspace_settings.hpp"
@@ -9,9 +11,13 @@
 #include <QCommandLineParser>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QInputMethodEvent>
+#include <QLocale>
 #include <QIcon>
 #include <QQmlApplicationEngine>
+#include <QQuickItemGrabResult>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QSettings>
 #include <QSignalSpy>
@@ -84,11 +90,13 @@ bool exerciseDocument(QQuickWindow& window, StudioDocument& document)
         return true;
     };
     if (!document.newScene() || !mouse("createEntityControl") || document.rowCount() != 1) {
+        qCritical("Creating a scene root through the toolbar did not create one object");
         return false;
     }
     const auto parent = document.selectedId();
     if (parent.isEmpty() || !mouse("createChildControl") || document.rowCount() != 2 ||
         document.selectedParentId() != parent) {
+        qCritical("Creating a child through the toolbar did not preserve its parent");
         return false;
     }
     const auto child = document.selectedId();
@@ -100,18 +108,76 @@ bool exerciseDocument(QQuickWindow& window, StudioDocument& document)
         qCritical("Studio did not present the selected entity inspector");
         return false;
     }
+    auto* hierarchy = window.findChild<QQuickItem*>(QStringLiteral("sceneHierarchy"));
+    if (!hierarchy || !mouse("entityNameField")) {
+        return false;
+    }
+    QInputMethodEvent nameEdit;
+    const auto name = QStringLiteral("Барьер 東 <b>контроль</b>");
+    nameEdit.setCommitString(name);
+    auto* nameField = window.activeFocusItem();
+    if (!nameField || nameField->objectName() != QStringLiteral("entityNameField")) {
+        qCritical() << "Object name field did not receive click focus, active item" << nameField;
+        return false;
+    }
+    QCoreApplication::sendEvent(nameField, &nameEdit);
+    QTest::keyClick(&window, Qt::Key_Return);
+    if (document.selectedName() != name || document.selectedDisplayName() != document.selectedName()) {
+        qCritical("The inspector name edit did not reach the hierarchy model");
+        return false;
+    }
+    hierarchy->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Up);
+    if (document.selectedId() != parent || hierarchy->property("currentIndex").toInt() != document.selectedRow()) {
+        qCritical("Hierarchy keyboard focus and document selection diverged");
+        return false;
+    }
+    QTest::keyClick(&window, Qt::Key_Down);
+    if (document.selectedId() != child) {
+        qCritical("Hierarchy Down did not select the child");
+        return false;
+    }
+    QTest::keyClick(&window, Qt::Key_Delete);
+    if (document.rowCount() != 1 || !document.undo()) {
+        qCritical("Hierarchy Delete and Undo did not change the list as expected");
+        return false;
+    }
+    document.selectRow(0);
+    if (document.selectedId() != parent) {
+        qCritical("Hierarchy Delete removed a different entity from the selected row");
+        return false;
+    }
+    document.setSelectedId(child);
+    if (document.selectedName() != name) {
+        qCritical("Undoing the object deletion did not restore its name");
+        return false;
+    }
+    QSignalSpy inspectorRestored{&window, &QQuickWindow::frameSwapped};
+    window.update();
+    if (inspectorRestored.isEmpty() && !inspectorRestored.wait(2'000)) {
+        return false;
+    }
+    const auto* selectedRow = hierarchy->property("currentItem").value<QQuickItem*>();
+    const auto* nameLabel = selectedRow ? selectedRow->findChild<QQuickItem*>(QStringLiteral("hierarchyNameLabel")) : nullptr;
+    if (!nameLabel || nameLabel->property("text").toString() != name ||
+        nameLabel->property("textFormat").toInt() != Qt::PlainText) {
+        qCritical("The hierarchy did not expose the exact object name as plain text");
+        return false;
+    }
     if (!mouse("positionX")) {
         return false;
     }
     QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
-    for (const auto key : {Qt::Key_1, Qt::Key_Period, Qt::Key_2, Qt::Key_5}) {
-        QTest::keyClick(&window, key);
-    }
+    QInputMethodEvent coordinateEdit;
+    coordinateEdit.setCommitString(QLocale{}.toString(1.25, 'f', 2));
+    QCoreApplication::sendEvent(window.activeFocusItem(), &coordinateEdit);
     if (!mouse("applyPositionControl") || document.selectedPosition().x() != 1.25f || !document.dirty()) {
+        qCritical() << "The inspector did not apply the localized X coordinate" << document.selectedPosition();
         return false;
     }
     if (!mouse("undoControl") || document.selectedPosition().x() != 0.0f || !mouse("redoControl") ||
         document.selectedPosition().x() != 1.25f) {
+        qCritical("Inspector position Undo/Redo did not restore the tested values");
         return false;
     }
     const QTemporaryDir directory;
@@ -121,6 +187,7 @@ bool exerciseDocument(QQuickWindow& window, StudioDocument& document)
     }
     document.setSelectedId(child);
     const bool passed = document.rowCount() == 2 && document.selectedParentId() == parent &&
+                        document.selectedName() == name &&
                         document.selectedPosition().x() == 1.25f && document.selectedWorldPosition().has_value();
     qInfo("document_create_edit_undo_save_open=%d", passed);
     return passed;
@@ -299,26 +366,63 @@ bool exerciseRotation(QQuickWindow& window, StudioDocument& document)
     return false;
 }
 
-bool exerciseScale(QQuickWindow& window, StudioDocument& document)
+std::optional<std::array<int, 2>> renderedRedRows(Viewport& viewport, double logicalX)
+{
+    const auto capture = viewport.grabToImage();
+    if (!capture || !QTest::qWaitFor([&] { return !capture->image().isNull(); }, 2500)) {
+        return std::nullopt;
+    }
+    const auto image = capture->image();
+    const auto pixelsPerLogical = image.width() / viewport.width();
+    const auto left = std::max(0, qRound((logicalX + 5.0) * pixelsPerLogical));
+    const auto right = std::min(image.width(), qRound((logicalX + 13.0) * pixelsPerLogical));
+    std::optional<std::array<int, 2>> rows;
+    for (int y = 0; y < image.height(); ++y) {
+        int matching = 0;
+        for (int x = left; x < right; ++x) {
+            const auto pixel = image.pixel(x, y);
+            const auto red = qRed(pixel);
+            matching += red > 80 && red > 2 * qGreen(pixel) && red > 2 * qBlue(pixel);
+        }
+        if (matching >= (right - left + 1) / 2 && right > left) {
+            if (!rows) {
+                rows = std::array{y, y};
+            }
+            (*rows)[1] = y;
+        }
+    }
+    return rows;
+}
+
+bool exerciseScale(QQuickWindow& window, StudioDocument& document, bool verifyRedBox = false)
 {
     auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
     if (!viewport || !chooseTransformTool(window, *viewport, "scaleToolControl", Viewport::TransformTool::Scale)) {
         return false;
+    }
+    const auto guides = viewport->debugDraw();
+    const auto restoreGuides = qScopeGuard([&] { viewport->setDebugDraw(guides); });
+    if (verifyRedBox) {
+        viewport->setDebugDraw(false);
     }
     const auto toLocal = [&](const QPoint& windowPoint) {
         const auto p = viewport->mapFromScene(windowPoint);
         return kinetik::studio::ScreenPoint{p.x(), p.y()};
     };
     const auto handles = viewport->translationHandles();
+    const auto pixels = (viewport->size() * window.effectiveDevicePixelRatio()).toSize().expandedTo({1, 1});
+    const auto projection = viewport->camera().viewProjection(static_cast<float>(pixels.width()) /
+                                                               static_cast<float>(pixels.height()));
     for (const auto& handle : handles) {
-        if (!handle) {
+        if (!handle || (verifyRedBox && handle->axis != 1)) {
             continue;
         }
         const QPointF start{handle->screenStart[0], handle->screenStart[1]};
         const QPointF arm{handle->screenEnd[0] - start.x(), handle->screenEnd[1] - start.y()};
-        const auto press = viewport->mapToScene(start + 0.90 * arm).toPoint();
+        const auto press = viewport->mapToScene(start + arm).toPoint();
         const auto release = viewport->mapToScene(start + 1.55 * arm).toPoint();
-        const auto hit = kinetik::studio::pickTranslationHandle(handles, toLocal(press));
+        const auto hit = kinetik::studio::pickScaleHandle(handles, projection, viewport->width(), viewport->height(),
+                                                         toLocal(press));
         if (!hit || handle->axis != hit->axis) {
             continue;
         }
@@ -329,26 +433,52 @@ bool exerciseScale(QQuickWindow& window, StudioDocument& document)
         const auto rotation = document.selectedRotation();
         const auto position = document.selectedPosition();
         const auto original = document.selectedScale();
+        const auto expected = document.previewScaleSelectedLocal(document.selectedId(), hit->axis, *factor,
+                                                                  verifyRedBox ? -0.5 : 0.0);
+        if (!expected) {
+            return false;
+        }
+        const auto beforeRows = verifyRedBox ? renderedRedRows(*viewport, start.x()) : std::nullopt;
         const auto drag = [&] {
             QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, press);
             QTest::mouseMove(&window, release);
         };
         const auto finish = [&] { QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, release); };
         drag();
-        const bool preview = waitForPreview(window) && document.selectedScale() == original;
+        const bool preview = waitForPreview(window) && document.selectedScale() == original &&
+                             document.selectedPosition() == position;
+        const auto liveRows = verifyRedBox ? renderedRedRows(*viewport, start.x()) : std::nullopt;
         QTest::keyClick(&window, Qt::Key_Escape);
         finish();
-        const bool cancelled = document.hasSelection() && document.selectedScale() == original;
+        const bool cancelled = document.hasSelection() && document.selectedScale() == original &&
+                               document.selectedPosition() == position;
+        const auto cancelledRows = verifyRedBox ? renderedRedRows(*viewport, start.x()) : std::nullopt;
         drag();
         finish();
-        auto expected = original;
-        expected[static_cast<int>(hit->axis)] *= static_cast<float>(*factor);
         const auto scaled = document.selectedScale();
-        const bool committed = (scaled - expected).length() < 1e-5f && document.selectedPosition() == position &&
-                               document.selectedRotation() == rotation;
-        const bool history = document.undo() && document.selectedScale() == original && document.selectedRotation() == rotation &&
-                           document.redo() && document.selectedScale() == scaled;
+        const QVector3D expectedScale{expected->scale[0], expected->scale[1], expected->scale[2]};
+        const QVector3D expectedPosition{expected->position[0], expected->position[1], expected->position[2]};
+        const bool committed = (scaled - expectedScale).length() < 1e-5f &&
+                               (document.selectedPosition() - expectedPosition).length() < 1e-5f &&
+                                document.selectedRotation() == rotation;
+        const auto committedRows = verifyRedBox ? renderedRedRows(*viewport, start.x()) : std::nullopt;
+        const bool history = document.undo() && document.selectedScale() == original &&
+                             document.selectedPosition() == position && document.selectedRotation() == rotation &&
+                             document.redo() && document.selectedScale() == scaled;
         qInfo("scale_preview=%d cancel=%d commit=%d undo_redo=%d", preview, cancelled, committed, history);
+        if (verifyRedBox) {
+            const bool restored = history && document.undo() && document.selectedScale() == original &&
+                                  document.selectedPosition() == position;
+            if (!beforeRows || !liveRows || !cancelledRows || !committedRows) {
+                qCritical("Could not measure the Box in each Scale frame");
+                return false;
+            }
+            const auto topTravel = (*beforeRows)[0] - (*liveRows)[0];
+            const auto bottomTravel = (*liveRows)[1] - (*beforeRows)[1];
+            qInfo("scale_box_top_travel_px=%d bottom_travel_px=%d", topTravel, bottomTravel);
+            return preview && cancelled && committed && restored && topTravel >= 5 && std::abs(bottomTravel) <= 3 &&
+                   *beforeRows == *cancelledRows && *liveRows == *committedRows;
+        }
         const QTemporaryDir directory;
         return preview && cancelled && committed && history && directory.isValid() &&
                document.saveScene(QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка трансформации.json"))));
@@ -363,7 +493,7 @@ bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
     if (!viewport) {
         return false;
     }
-    const auto edit = [&](const char* fieldName, const char* actionName, std::initializer_list<Qt::Key> keys) {
+    const auto edit = [&](const char* fieldName, const char* actionName, const QString& text) {
         auto* field = window.findChild<QQuickItem*>(QString::fromLatin1(fieldName));
         auto* action = window.findChild<QQuickItem*>(QString::fromLatin1(actionName));
         if (!field || !action || !field->isVisible() || !field->isEnabled()) {
@@ -371,10 +501,10 @@ bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
         }
         clickItem(window, *field);
         QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
-        for (const auto key : keys) {
-            QTest::keyClick(&window, key);
-        }
-        if (!action->isEnabled()) {
+        QInputMethodEvent input;
+        input.setCommitString(text);
+        QCoreApplication::sendEvent(field, &input);
+        if (!field->hasActiveFocus() || !action->isEnabled()) {
             return false;
         }
         clickItem(window, *action);
@@ -383,13 +513,13 @@ bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
     const auto originalRotation = document.selectedRotation();
     const auto originalScale = document.selectedScale();
     const bool rotated = chooseTransformTool(window, *viewport, "rotateToolControl", Viewport::TransformTool::Rotate) &&
-        edit("rotationZ", "applyRotationControl", {Qt::Key_4, Qt::Key_5}) &&
+        edit("rotationZ", "applyRotationControl", QLocale{}.toString(45)) &&
         std::abs(document.selectedRotationDegrees().z() - 45.0f) < 0.01f && document.selectedScale() == originalScale;
     const auto rotation = document.selectedRotation();
     const bool rotationHistory = rotated && document.undo() && document.selectedRotation() == originalRotation &&
                                  document.redo() && document.selectedRotation() == rotation;
     const bool scaled = chooseTransformTool(window, *viewport, "scaleToolControl", Viewport::TransformTool::Scale) &&
-        edit("scaleY", "applyScaleControl", {Qt::Key_Minus, Qt::Key_2, Qt::Key_Period, Qt::Key_5}) &&
+        edit("scaleY", "applyScaleControl", QLocale{}.toString(-2.5, 'f', 1)) &&
         document.selectedScale() == QVector3D{originalScale.x(), -2.5f, originalScale.z()} &&
         document.selectedRotation() == rotation;
     const auto scale = document.selectedScale();
@@ -436,13 +566,42 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
             return false;
         }
         if (count == 1) {
-            auto* preview = find("assetPreviewControl");
-            auto* back = find("closeAssetPreviewControl");
-            if (!preview || !back ||
-                !QTest::qWaitFor([list] { return list->height() >= 28.0; }, deadline)) {
+            const auto sourceName = QFileInfo{assets.data(assets.index(0), Qt::DisplayRole).toString()}.fileName();
+            const bool verifyRedBox = sourceName == QStringLiteral("Box.gltf") || sourceName == QStringLiteral("Коробка.gltf");
+            if (!QTest::qWaitFor([list] { return list->height() >= 28.0; }, deadline)) {
                 return false;
             }
             QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, list->mapToScene({12, 14}).toPoint());
+            if (verifyRedBox) {
+                QQuickItem* imageItem = nullptr;
+                if (!QTest::qWaitFor([&] {
+                    const auto* row = list->property("currentItem").value<QQuickItem*>();
+                    imageItem = row ? row->findChild<QQuickItem*>(QStringLiteral("assetThumbnailImage")) : nullptr;
+                    return imageItem && imageItem->property("thumbnailReady").toBool();
+                }, deadline)) {
+                    const auto roles = assets.roleNames();
+                    const auto index = assets.index(0);
+                    qCritical() << "The visible asset row did not display its thumbnail"
+                                << imageItem << list->property("currentIndex")
+                                << assets.data(index, roles.key(QByteArrayLiteral("assetThumbnail")))
+                                << assets.data(index, roles.key(QByteArrayLiteral("assetThumbnailError")));
+                    return false;
+                }
+                const auto url = imageItem->property("source").toUrl();
+                const auto image = assets.thumbnailImages()->find(url.path().mid(1));
+                const auto pixel = image.isNull() ? QRgb{} : image.pixel(image.width() / 2, image.height() / 2);
+                if (image.size() != QSize{128, 128} || qRed(pixel) < 70 || qRed(pixel) < 2 * qGreen(pixel) ||
+                    qRed(pixel) < 2 * qBlue(pixel)) {
+                    qCritical("The thumbnail does not contain the Box model's red material");
+                    return false;
+                }
+                qInfo("asset_thumbnail_rendered=1 width=%d height=%d", image.width(), image.height());
+            }
+            auto* preview = find("assetPreviewControl");
+            auto* back = find("closeAssetPreviewControl");
+            if (!preview || !back) {
+                return false;
+            }
             if (!preview->isEnabled()) {
                 return false;
             }
@@ -499,8 +658,37 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
             if (document.selectedMeshAsset() != asset || !document.hasSelectedBoxCollider()) {
                 return false;
             }
-            if (auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"))) {
-                viewport->resetCamera();
+            auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
+            if (!viewport) {
+                return false;
+            }
+            viewport->resetCamera();
+            if (verifyRedBox) {
+                if (!QTest::qWaitFor([&] { return assets.sceneMeshes().size() == 1; }, deadline)) {
+                    return false;
+                }
+                const auto pixels = (viewport->size() * window.effectiveDevicePixelRatio()).toSize().expandedTo({1, 1});
+                const auto projection = viewport->camera().viewProjection(static_cast<float>(pixels.width()) /
+                                                                           static_cast<float>(pixels.height()));
+                using namespace kinetik::studio;
+                const auto point = detail::screenPoint(detail::clipPoint(projection, {1.8, 0.15, 0.25}),
+                                                        {viewport->width() * 0.5, viewport->height() * 0.5});
+                const auto clickViewport = [&](const QPointF& value) {
+                    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, viewport->mapToScene(value).toPoint());
+                };
+                document.setSelectedId({});
+                clickViewport({point[0], point[1]});
+                const bool selected = document.selectedId() == placed;
+                clickViewport({viewport->width() * 0.1, viewport->height() * 0.12});
+                const bool cleared = !document.hasSelection();
+                qInfo("mesh_click_select=%d empty_click_clears=%d", selected, cleared);
+                if (!selected || !cleared) {
+                    return false;
+                }
+                document.setSelectedId(placed);
+                if (!exerciseScale(window, document, true)) {
+                    return false;
+                }
             }
             qInfo("asset_scene_assign_place_reload=1 instances=2");
         }
@@ -678,6 +866,7 @@ int main(int argc, char** argv) try
     {
         QSize windowedSize;
         QQmlApplicationEngine engine;
+        engine.addImageProvider(QStringLiteral("kinetik-asset"), new AssetThumbnailProvider(assets.thumbnailImages()));
         constexpr auto minimum = kinetik::studio::minimumWorkspaceWindowSize;
         engine.setInitialProperties({{QStringLiteral("width"), workspace.windowSize.width()},
                                      {QStringLiteral("height"), workspace.windowSize.height()},
@@ -694,6 +883,14 @@ int main(int argc, char** argv) try
             return EXIT_FAILURE;
         }
         if (auto* viewport = window->findChild<Viewport*>(QStringLiteral("vulkanViewport"))) {
+            const auto renderThumbnail = [viewport, &assets] {
+                if (const auto job = assets.thumbnailJob()) {
+                    viewport->renderThumbnail(job->ticket, job->model);
+                }
+            };
+            QObject::connect(&assets, &AssetBrowser::thumbnailRenderRequested, viewport, renderThumbnail);
+            QObject::connect(viewport, &Viewport::thumbnailRendered, &assets, &AssetBrowser::completeThumbnail);
+            renderThumbnail();
             QObject::connect(&assets, &AssetBrowser::previewChanged, viewport, [viewport, &assets] {
                 viewport->setPreview(assets.preview());
             });
@@ -703,7 +900,7 @@ int main(int argc, char** argv) try
                 for (const auto& instance : document.meshInstances()) {
                     ids.push_back(instance.asset);
                     if (const auto mesh = assets.sceneMeshes().find(instance.asset); mesh != assets.sceneMeshes().end()) {
-                        visuals.push_back({mesh->second, instance.worldFromModel});
+                        visuals.push_back({mesh->second, instance.worldFromModel, instance.entityId});
                     }
                 }
                 viewport->setSceneVisuals(std::move(visuals));

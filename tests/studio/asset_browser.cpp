@@ -49,6 +49,116 @@ QString rowValue(const AssetBrowser& browser, int role)
     return browser.data(browser.index(0, 0), role).toString();
 }
 
+AssetBrowser::ThumbnailJob waitForThumbnail(const AssetBrowser& browser)
+{
+    require(QTest::qWaitFor([&] { return browser.thumbnailJob().has_value(); }, 10'000),
+            "Asset Browser did not prepare a thumbnail render job");
+    auto job = browser.thumbnailJob().value();
+    require(static_cast<bool>(job.model), "Thumbnail request did not carry imported geometry");
+    return job;
+}
+
+QImage pixels(Qt::GlobalColor color, int edge = AssetBrowser::thumbnailEdge)
+{
+    QImage image{edge, edge, QImage::Format_RGBA8888};
+    image.fill(color);
+    return image;
+}
+
+QString providerKey(const QUrl& url)
+{
+    require(url.scheme() == QStringLiteral("image") && url.host() == QStringLiteral("kinetik-asset"),
+            "Thumbnail did not expose a URL for the Studio image provider");
+    return url.path().mid(1);
+}
+
+void checkThumbnails(AssetBrowser& browser, const QString& fixture, const QString& directory)
+{
+    const int idRole = browser.roleNames().key(QByteArrayLiteral("assetId"), -1);
+    const int sourceRole = browser.roleNames().key(QByteArrayLiteral("assetThumbnail"), -1);
+    const int errorRole = browser.roleNames().key(QByteArrayLiteral("assetThumbnailError"), -1);
+    require(sourceRole >= Qt::UserRole && errorRole >= Qt::UserRole && sourceRole != errorRole,
+            "Thumbnail model roles are missing");
+    const auto modelCount = static_cast<int>(AssetBrowser::thumbnailCapacity) + 1;
+    for (int i = 0; i < modelCount; ++i) {
+        const auto modelPath = QDir{directory}.filePath(QStringLiteral("Модель %1.gltf").arg(i, 3, 10, QLatin1Char('0')));
+        require(QFile::copy(fixture, modelPath), "Cannot copy a thumbnail model fixture");
+        const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto meta = QJsonDocument{QJsonObject{{QStringLiteral("schemaVersion"), 1}, {QStringLiteral("id"), id}}};
+        writeFixture(modelPath + QStringLiteral(".asset.meta"), meta.toJson(QJsonDocument::Compact));
+    }
+
+    browser.openRoot(QUrl::fromLocalFile(directory));
+    waitForIdle(browser);
+    require(browser.rowCount() == modelCount && !browser.thumbnailJob(),
+            "Catalogue load eagerly requested thumbnails or lost a fixture row");
+    const auto assets = browser.thumbnailImages();
+    const auto assetId = [&](int row) { return browser.data(browser.index(row, 0), idRole).toString(); };
+    const auto assetUrl = [&](int row) { return browser.data(browser.index(row, 0), sourceRole).toUrl(); };
+    require(browser.requestThumbnail(0, assetId(1)) == 0 && browser.requestThumbnail(-1, assetId(0)) == 0,
+            "Thumbnail request accepted a mismatched or invalid row");
+    const auto first = browser.requestThumbnail(0, assetId(0));
+    const auto second = browser.requestThumbnail(1, assetId(1));
+    require(first != 0 && second != 0 && first != second, "Visible assets did not receive unique subscriptions");
+    const auto firstJob = waitForThumbnail(browser);
+    browser.completeThumbnail(firstJob.ticket + 1, pixels(Qt::blue));
+    require(assetUrl(0).isEmpty() && assetUrl(1).isEmpty(), "Stale thumbnail completion changed the catalogue");
+    browser.completeThumbnail(firstJob.ticket, pixels(Qt::red));
+    const auto firstSource = assetUrl(0);
+    require(assets->find(providerKey(firstSource)).pixelColor(0, 0) == QColor{Qt::red},
+            "Image store did not expose the pixels supplied by the renderer");
+    const auto secondJob = waitForThumbnail(browser);
+    require(secondJob.ticket != firstJob.ticket, "Distinct visible assets shared a render ticket");
+    browser.completeThumbnail(secondJob.ticket, pixels(Qt::green));
+    const auto secondSource = assetUrl(1);
+    require(secondSource != firstSource && assets->find(providerKey(secondSource)).pixelColor(0, 0) == QColor{Qt::green},
+            "Two registered IDs did not resolve to their own images");
+    browser.releaseThumbnail(second);
+
+    for (int row = 2; row < modelCount; ++row) {
+        const auto subscription = browser.requestThumbnail(row, assetId(row));
+        require(subscription != 0, "Could not request the next thumbnail in the catalogue");
+        browser.completeThumbnail(waitForThumbnail(browser).ticket, pixels(Qt::yellow));
+        browser.releaseThumbnail(subscription);
+    }
+    require(assetUrl(0) == firstSource && !assets->find(providerKey(firstSource)).isNull(),
+            "Cache eviction removed a thumbnail for a subscribed delegate");
+    require(assetUrl(1).isEmpty() && assets->find(providerKey(secondSource)).isNull(),
+            "Image store retained an evicted thumbnail past its capacity");
+    browser.releaseThumbnail(first);
+
+    const auto third = browser.requestThumbnail(1, assetId(1));
+    require(third != 0, "Could not schedule an evicted entry");
+    const auto staleJob = waitForThumbnail(browser);
+    browser.refresh();
+    waitForIdle(browser);
+    require(assetUrl(0).isEmpty() && assets->find(providerKey(firstSource)).isNull(),
+            "Catalogue refresh did not invalidate its image store");
+    const auto current = browser.requestThumbnail(1, assetId(1));
+    require(current != 0, "Cannot subscribe to a refreshed catalogue row");
+    browser.releaseThumbnail(third);
+    browser.completeThumbnail(staleJob.ticket, pixels(Qt::blue));
+    require(assetUrl(1).isEmpty(), "An old catalogue generation repopulated the refreshed model");
+    browser.completeThumbnail(waitForThumbnail(browser).ticket, pixels(Qt::white, AssetBrowser::thumbnailEdge + 1));
+    require(assetUrl(1).isEmpty() && !browser.data(browser.index(1, 0), errorRole).toString().isEmpty(),
+            "The image store accepted an oversized thumbnail");
+
+    const auto path = QDir{directory}.filePath(QStringLiteral("Модель 001.gltf"));
+    QFile modified{path};
+    require(modified.open(QIODevice::Append) && modified.write("\n") == 1, "Cannot modify thumbnail source fixture");
+    modified.close();
+    browser.refresh();
+    waitForIdle(browser);
+    const auto cancelled = browser.requestThumbnail(2, assetId(2));
+    require(cancelled != 0, "Could not request a thumbnail before scrolling it offscreen");
+    browser.releaseThumbnail(cancelled);
+    require(browser.requestThumbnail(1, assetId(1)) != 0, "Could not request the modified thumbnail");
+    browser.completeThumbnail(waitForThumbnail(browser).ticket, pixels(Qt::blue));
+    require(assetUrl(2).isEmpty() && assetUrl(1) != secondSource &&
+                assets->find(providerKey(assetUrl(1))).pixelColor(0, 0) == QColor{Qt::blue},
+            "A hidden request reached the renderer or changing the source did not publish a new image URL");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -139,6 +249,10 @@ try {
             !browser.status().isEmpty() && browser.status() != refreshStatus &&
             rowValue(browser, idRole) == id && rowValue(browser, pathRole) == movedName,
             "Opening a corrupt registry did not retain the last successful snapshot");
+
+    const auto thumbnails = temporary.filePath(QStringLiteral("Каталог миниатюр"));
+    require(QDir{}.mkdir(thumbnails), "Cannot create a thumbnail fixture directory");
+    checkThumbnails(browser, arguments.at(1), thumbnails);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

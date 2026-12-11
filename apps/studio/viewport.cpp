@@ -2,6 +2,9 @@
 #include <kinetik/rendering/timings.hpp>
 #include <kinetik/forge/gltf_mesh.hpp>
 
+#include "scale_gizmo.hpp"
+#include "scene_picking.hpp"
+#include "thumbnail_renderer.hpp"
 #include "viewport.hpp"
 #include "studio_document.hpp"
 
@@ -22,6 +25,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -94,6 +98,7 @@ public:
           adapter_{sceneGraphHandle<VkPhysicalDevice>(window, QSGRendererInterface::PhysicalDeviceResource)},
           device_{sceneGraphHandle<VkDevice>(window, QSGRendererInterface::DeviceResource)},
           queueFamily_{graphicsQueueFamily(window)},
+          resourceDirectory_{resourceDirectory},
           renderer_{adapter_, device_, colorFormat, sampleLayout, resourceDirectory},
           imageNode_{window.createImageNode()}
     {
@@ -163,6 +168,15 @@ public:
 
     void setRect(const QRectF& bounds) { imageNode_->setRect(bounds); }
     void setCamera(const EditorCamera& camera) { camera_ = camera; }
+    void setThumbnail(QPointer<Viewport> viewport, quint64 ticket,
+                      const std::shared_ptr<const kinetik::forge::GltfModel>& model)
+    {
+        if (model && !thumbnailModel_ && ticket != lastThumbnail_) {
+            thumbnailViewport_ = std::move(viewport);
+            thumbnailTicket_ = ticket;
+            thumbnailModel_ = model;
+        }
+    }
     void setPreview(const std::shared_ptr<const kinetik::forge::GltfModel>& preview)
     {
         if (preview_ == preview) {
@@ -213,7 +227,8 @@ public:
     }
     void setGuides(bool enabled, const std::optional<QVector3D>& selection, TransformTool tool,
                    const Viewport::TranslateHandles& handles, const Viewport::RotateHandles& rings,
-                   std::optional<std::size_t> activeAxis, const std::optional<WorldPoint>& spoke)
+                   std::optional<std::size_t> activeAxis, const std::optional<WorldPoint>& spoke,
+                   std::optional<double> activeScaleRadius)
     {
         guides_.clear();
         const auto add = [&](const auto& start, const auto& end, const auto& color) {
@@ -258,14 +273,13 @@ public:
             const auto& color = activeAxis == axis ? highlight : axisColors[axis];
             addWorldLine(handle->start, handle->end, color);
             if (tool == TransformTool::Scale) {
-                const auto& start = handle->start;
-                const auto& end = handle->end;
-                const auto radius = static_cast<float>(std::max(0.02, 0.065 * std::hypot(
-                    end[0] - start[0], end[1] - start[1], end[2] - start[2])));
-                const std::array low{static_cast<float>(end[0]) - radius, static_cast<float>(end[1]) - radius,
-                                     static_cast<float>(end[2]) - radius};
-                const std::array high{static_cast<float>(end[0]) + radius, static_cast<float>(end[1]) + radius,
-                                      static_cast<float>(end[2]) + radius};
+                const auto radius = activeAxis == axis && activeScaleRadius
+                    ? *activeScaleRadius : kinetik::studio::scaleHandleRadius(*handle);
+                const auto box = kinetik::studio::scaleHandleBox(*handle, radius);
+                const auto& [xMin, yMin, zMin] = box.minimum;
+                const auto& [xMax, yMax, zMax] = box.maximum;
+                const std::array low{static_cast<float>(xMin), static_cast<float>(yMin), static_cast<float>(zMin)};
+                const std::array high{static_cast<float>(xMax), static_cast<float>(yMax), static_cast<float>(zMax)};
                 if (!guides_.box(low, high, color)) {
                     throw std::logic_error{"Invalid scale handle bounds"};
                 }
@@ -340,12 +354,57 @@ private:
         compositionTimings_.add(duration(values[1], values[2]));
     }
 
+    void renderThumbnail()
+    {
+        if (!thumbnailModel_) {
+            return;
+        }
+        const auto complete = [&](QImage image) {
+            lastThumbnail_ = thumbnailTicket_;
+            thumbnailModel_.reset();
+            QMetaObject::invokeMethod(&window_, [viewport = thumbnailViewport_, ticket = lastThumbnail_,
+                                                image = std::move(image)]() mutable {
+                if (viewport) {
+                    viewport->finishThumbnail(ticket, std::move(image));
+                }
+            }, Qt::QueuedConnection);
+        };
+        if (thumbnailRenderer_ && thumbnailRenderer_->busy()) {
+            if (auto image = thumbnailRenderer_->poll()) {
+                complete(std::move(*image));
+                return;
+            }
+        } else {
+            try {
+                if (!thumbnailRenderer_) {
+                    const auto* index = static_cast<const std::uint32_t*>(window_.rendererInterface()->getResource(
+                        &window_, QSGRendererInterface::GraphicsQueueIndexResource));
+                    if (!index) {
+                        throw std::runtime_error{"Qt Quick Vulkan graphics queue index is unavailable"};
+                    }
+                    thumbnailRenderer_ = std::make_unique<ThumbnailRenderer>(
+                        adapter_, device_, device_.getQueue(queueFamily_, *index), queueFamily_, resourceDirectory_);
+                }
+                if (!thumbnailRenderer_->start(*thumbnailModel_)) {
+                    complete({});
+                    return;
+                }
+            } catch (const std::exception& error) {
+                qWarning("Asset thumbnail: %s", error.what());
+                complete({});
+                return;
+            }
+        }
+        QMetaObject::invokeMethod(&window_, &QQuickWindow::update, Qt::QueuedConnection);
+    }
+
     void render() noexcept
     {
         try {
 #ifdef TRACY_ENABLE
             ZoneScopedN("Studio offscreen record");
 #endif
+            renderThumbnail();
             const ExternalCommands external{window_};
             const vk::CommandBuffer commandBuffer{sceneGraphHandle<VkCommandBuffer>(
                 window_, QSGRendererInterface::CommandListResource)};
@@ -392,6 +451,7 @@ private:
     vk::PhysicalDevice adapter_;
     vk::Device device_;
     std::uint32_t queueFamily_;
+    std::filesystem::path resourceDirectory_;
     TriangleRenderer renderer_;
     std::unique_ptr<OffscreenTarget> target_;
     std::unique_ptr<QSGImageNode> imageNode_;
@@ -408,6 +468,11 @@ private:
     std::shared_ptr<const kinetik::forge::GltfModel> preview_;
     std::vector<std::shared_ptr<const kinetik::forge::GltfModel>> sceneMeshes_;
     std::vector<kinetik::rendering::SolidMeshInstance> sceneInstances_;
+    std::unique_ptr<ThumbnailRenderer> thumbnailRenderer_;
+    QPointer<Viewport> thumbnailViewport_;
+    quint64 thumbnailTicket_{};
+    quint64 lastThumbnail_{};
+    std::shared_ptr<const kinetik::forge::GltfModel> thumbnailModel_;
     QMetaObject::Connection connection_;
     QMetaObject::Connection finishConnection_;
 };
@@ -418,6 +483,21 @@ Viewport::Viewport(QQuickItem* parent) : QQuickItem{parent}
 {
     setFlag(ItemHasContents);
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
+}
+
+void Viewport::renderThumbnail(quint64 ticket, std::shared_ptr<const kinetik::forge::GltfModel> model)
+{
+    thumbnailTicket_ = ticket;
+    thumbnailModel_ = std::move(model);
+    update();
+}
+
+void Viewport::finishThumbnail(quint64 ticket, QImage image)
+{
+    if (thumbnailTicket_ == ticket && thumbnailModel_) {
+        thumbnailModel_.reset();
+        emit thumbnailRendered(ticket, std::move(image));
+    }
 }
 
 void Viewport::setDebugDraw(bool enabled)
@@ -539,6 +619,7 @@ bool Viewport::cancelTransform()
         return false;
     }
     transformDrag_.reset();
+    scalePreviewVisuals_.reset();
     unsetCursor();
     setKeepMouseGrab(false);
     update();
@@ -547,21 +628,101 @@ bool Viewport::cancelTransform()
 
 bool Viewport::beginTransform(const QPointF& pointer)
 {
+    if (!document_) {
+        return false;
+    }
     const ScreenPoint point{pointer.x(), pointer.y()};
+    const auto entityId = document_->selectedId();
     if (transformTool_ == TransformTool::Rotate) {
         const auto ring = kinetik::studio::pickRotationHandle(rotationHandles(), point);
         if (!ring) {
             return false;
         }
-        transformDrag_ = TransformDrag{*ring, {}, point, point, document_->selectedId()};
+        transformDrag_ = TransformDrag{*ring, {}, point, point, entityId};
+    } else if (transformTool_ == TransformTool::Scale) {
+        const auto projection = clipFromWorld();
+        if (!projection) {
+            return false;
+        }
+        const auto handles = translationHandles();
+        const auto handle = kinetik::studio::pickScaleHandle(handles, *projection, width(), height(), point);
+        if (!handle) {
+            return false;
+        }
+        const auto anchor = selectedScaleAnchor(entityId, handle->axis);
+        if (!anchor) {
+            return false;
+        }
+        transformDrag_ = TransformDrag{*handle, handles, point, point, entityId, 0.0, *anchor};
     } else {
         const auto handles = translationHandles();
         const auto handle = kinetik::studio::pickTranslationHandle(handles, point);
         if (!handle) {
             return false;
         }
-        transformDrag_ = TransformDrag{*handle, handles, point, point, document_->selectedId()};
+        transformDrag_ = TransformDrag{*handle, handles, point, point, entityId};
     }
+    return true;
+}
+
+std::optional<double> Viewport::selectedScaleAnchor(const QString& entityId, std::size_t axis) const
+{
+    auto bounds = document_->selectedColliderInterval(entityId, axis);
+    std::map<kinetik::core::Uuid, const kinetik::forge::GltfModel*> models;
+    for (const auto& visual : sceneVisuals_) {
+        models.emplace(visual.entityId, visual.model.get());
+    }
+    for (const auto& instance : document_->selectedMeshInstancesLocal(entityId)) {
+        const auto model = models.find(instance.entityId);
+        if (model == models.end()) {
+            return std::nullopt;
+        }
+        const auto& mesh = model->second->mesh;
+        const auto& matrix = instance.worldFromModel;
+        for (const auto index : mesh.indices) {
+            const auto& point = mesh.vertices[index].position;
+            const auto coordinate = matrix[axis] * point[0] + matrix[4 + axis] * point[1] +
+                                    matrix[8 + axis] * point[2] + matrix[12 + axis];
+            if (!std::isfinite(coordinate)) {
+                return std::nullopt;
+            }
+            if (!bounds) {
+                bounds = std::array{coordinate, coordinate};
+            } else {
+                (*bounds)[0] = std::min((*bounds)[0], coordinate);
+                (*bounds)[1] = std::max((*bounds)[1], coordinate);
+            }
+        }
+    }
+    return kinetik::studio::scaleAnchor(bounds, document_->selectedScale()[static_cast<int>(axis)]);
+}
+
+bool Viewport::updateScalePreview(const QString& entityId, std::size_t axis, double factor, double anchor)
+{
+    if (factor == 1.0) {
+        scalePreviewVisuals_.reset();
+        return true;
+    }
+    if (!document_) {
+        return false;
+    }
+    const auto proposed = document_->previewScaleSelectedLocal(entityId, axis, factor, anchor);
+    if (!proposed) {
+        return false;
+    }
+    std::map<kinetik::core::Uuid, std::array<double, 16>> matrices;
+    for (const auto& instance : document_->meshInstances(entityId, *proposed)) {
+        matrices.emplace(instance.entityId, instance.worldFromModel);
+    }
+    auto visuals = sceneVisuals_;
+    for (auto& visual : visuals) {
+        const auto matrix = matrices.find(visual.entityId);
+        if (matrix == matrices.end()) {
+            return false;
+        }
+        visual.worldFromModel = matrix->second;
+    }
+    scalePreviewVisuals_ = std::move(visuals);
     return true;
 }
 
@@ -591,6 +752,10 @@ bool Viewport::updateTransform(const QPointF& pointer)
         return false;
     }
     if (*amount != drag.amount || (transformTool_ == TransformTool::Rotate && point != drag.current)) {
+        if (transformTool_ == TransformTool::Scale &&
+            !updateScalePreview(drag.entityId, drag.axis(), 1.0 + *amount, drag.scaleAnchor)) {
+            return false;
+        }
         drag.amount = *amount;
         drag.current = point;
         update();
@@ -648,6 +813,9 @@ void Viewport::setPreview(std::shared_ptr<const kinetik::forge::GltfModel> model
 
 void Viewport::setSceneVisuals(std::vector<SceneVisual> visuals)
 {
+    if (transformTool_ == TransformTool::Scale) {
+        cancelTransform();
+    }
     sceneVisuals_ = std::move(visuals);
     update();
 }
@@ -692,6 +860,18 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             setCursor(QCursor{Qt::ClosedHandCursor});
             forceActiveFocus(Qt::MouseFocusReason);
             update();
+            event->accept();
+        } else if (const auto projection = clipFromWorld(); document_ && !preview_ && projection) {
+            std::vector<kinetik::studio::ScenePickInstance> candidates;
+            candidates.reserve(sceneVisuals_.size());
+            for (const auto& visual : sceneVisuals_) {
+                candidates.push_back({visual.model->mesh, visual.worldFromModel, visual.entityId});
+            }
+            const auto point = event->position();
+            const auto entity = kinetik::studio::pickSceneMesh(candidates, *projection, width(), height(),
+                                                               {point.x(), point.y()});
+            document_->setSelectedId(entity ? QString::fromStdString(kinetik::core::uuidString(*entity)) : QString{});
+            forceActiveFocus(Qt::MouseFocusReason);
             event->accept();
         } else {
             event->ignore();
@@ -752,7 +932,8 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
                 static_cast<void>(document_->rotateSelectedLocal(completed.entityId, completed.axis(), completed.amount));
                 break;
             case TransformTool::Scale:
-                static_cast<void>(document_->scaleSelectedLocal(completed.entityId, completed.axis(), 1.0 + completed.amount));
+                static_cast<void>(document_->scaleSelectedLocal(completed.entityId, completed.axis(),
+                                                                1.0 + completed.amount, completed.scaleAnchor));
                 break;
             }
         }
@@ -823,12 +1004,14 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize();
         node->resize(pixels.expandedTo({1, 1}));
         node->setPreview(preview_);
-        node->setSceneVisuals(sceneVisuals_);
+        node->setThumbnail(this, thumbnailTicket_, thumbnailModel_);
+        node->setSceneVisuals(scalePreviewVisuals_ ? *scalePreviewVisuals_ : sceneVisuals_);
         node->setRect(boundingRect());
         auto handles = transformDrag_ ? transformDrag_->originalHandles : translationHandles();
         const auto rings = rotationHandles();
         std::optional<std::size_t> activeAxis;
         std::optional<WorldPoint> spoke;
+        std::optional<double> activeScaleRadius;
         if (transformDrag_) {
             activeAxis = transformDrag_->axis();
             const auto amount = transformDrag_->amount;
@@ -842,6 +1025,7 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
                 }
             } else if (transformTool_ == TransformTool::Scale) {
                 auto& handle = *handles[*activeAxis];
+                activeScaleRadius = kinetik::studio::scaleHandleRadius(handle);
                 for (std::size_t i = 0; i < handle.end.size(); ++i) {
                     handle.end[i] += (handle.end[i] - handle.start[i]) * amount;
                 }
@@ -850,7 +1034,8 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
                                                       transformDrag_->current);
             }
         }
-        node->setGuides(debugDraw_, displayedSelection(), transformTool_, handles, rings, activeAxis, spoke);
+        node->setGuides(debugDraw_, displayedSelection(), transformTool_, handles, rings, activeAxis, spoke,
+                        activeScaleRadius);
         node->setCamera(camera_);
         return created ? created.release() : previous;
     } catch (const std::exception& error) {

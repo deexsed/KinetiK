@@ -2,9 +2,11 @@
 
 #include "rotate_gizmo.hpp"
 
+#include <kinetik/core/uuid.hpp>
 #include <kinetik/rendering/editor_camera.hpp>
 
 #include <QPointer>
+#include <QImage>
 #include <QQuickItem>
 #include <QVector3D>
 
@@ -38,9 +40,12 @@ public:
     [[nodiscard]] StudioDocument* document() const noexcept;
     void setDocument(StudioDocument* document);
     void setPreview(std::shared_ptr<const kinetik::forge::GltfModel> model);
+    void renderThumbnail(quint64 ticket, std::shared_ptr<const kinetik::forge::GltfModel> model);
+    void finishThumbnail(quint64 ticket, QImage image);
     struct SceneVisual {
         std::shared_ptr<const kinetik::forge::GltfModel> model;
         std::array<double, 16> worldFromModel;
+        kinetik::core::Uuid entityId;
     };
     void setSceneVisuals(std::vector<SceneVisual> visuals);
     [[nodiscard]] const kinetik::rendering::EditorCamera& camera() const noexcept { return camera_; }
@@ -57,6 +62,7 @@ signals:
     void gridSnapChanged();
     void transformToolChanged();
     void documentChanged();
+    void thumbnailRendered(quint64 ticket, QImage image);
 
 protected:
     QSGNode* updatePaintNode(QSGNode* previous, UpdatePaintNodeData*) override;
@@ -73,6 +79,8 @@ private:
     void endCameraDrag();
     bool beginTransform(const QPointF& pointer);
     bool updateTransform(const QPointF& pointer);
+    [[nodiscard]] std::optional<double> selectedScaleAnchor(const QString& entityId, std::size_t axis) const;
+    [[nodiscard]] bool updateScalePreview(const QString& entityId, std::size_t axis, double factor, double anchor);
     [[nodiscard]] std::optional<std::array<float, 16>> clipFromWorld() const;
     [[nodiscard]] std::optional<QVector3D> displayedSelection() const;
 
@@ -83,6 +91,7 @@ private:
         kinetik::studio::ScreenPoint current;
         QString entityId;
         double amount{};
+        double scaleAnchor{};
 
         [[nodiscard]] std::size_t axis() const
         {
@@ -100,7 +109,10 @@ private:
     std::optional<TransformDrag> transformDrag_;
     kinetik::rendering::EditorCamera camera_;
     std::shared_ptr<const kinetik::forge::GltfModel> preview_;
+    quint64 thumbnailTicket_{};
+    std::shared_ptr<const kinetik::forge::GltfModel> thumbnailModel_;
     std::vector<SceneVisual> sceneVisuals_;
+    std::optional<std::vector<SceneVisual>> scalePreviewVisuals_;
     std::optional<kinetik::rendering::EditorCamera> sceneCamera_;
     QPointF lastCameraPointer_;
     Qt::MouseButton cameraButton_{Qt::NoButton};

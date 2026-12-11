@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -24,6 +25,53 @@ void require(bool condition, const char* message)
     if (!condition) {
         throw std::runtime_error{message};
     }
+}
+
+void checkAnchoredScale()
+{
+    StudioDocument document;
+    constexpr auto mesh = "3ffca77a-34e9-49db-9689-6f2c557429c9";
+    require(document.createEntity(false) && document.setSelectedScale(-2, 3, 4) &&
+            document.setSelectedRotationDegrees(10, 35, 20) && document.createEntity(true), "Set up transformed parent");
+    const auto selected = document.selectedId();
+    require(document.setSelectedScale(1, -1, 1) && document.setSelectedRotationDegrees(0, 0, 30) &&
+            document.setSelectedMeshAsset(QString::fromLatin1(mesh)) && document.setSelectedBoxCollider(0.5, 0.5, 0.5) &&
+            document.createEntity(true), "Set up mirrored selection and its mesh child");
+    const auto child = document.selectedId();
+    require(document.setSelectedPosition(0, -0.25, 0) && document.setSelectedMeshAsset(QString::fromLatin1(mesh)),
+            "Set up a visible child below the local origin");
+    document.setSelectedId(selected);
+    require(document.selectedColliderInterval(selected, 1) == std::optional{std::array{-0.5, 0.5}} &&
+            document.selectedMeshInstancesLocal(selected).size() == 2, "Scale bounds missed the selected subtree");
+    const auto oldScale = document.selectedScale();
+    const auto oldPosition = document.selectedPosition();
+    const auto before = document.meshInstances();
+    const auto proposed = document.previewScaleSelectedLocal(selected, 1, 2, 0.5);
+    require(proposed && document.selectedScale() == oldScale && document.selectedPosition() == oldPosition,
+            "Drag preview edited the committed document");
+    const auto preview = document.meshInstances(selected, *proposed);
+    require(preview.size() == 2 && document.meshInstances(child, *proposed).empty(), "Preview accepted a stale selection");
+
+    const auto pose = [&](const auto& instances, const QString& id) {
+        const auto uuid = kinetik::core::parseUuid(id.toStdString());
+        const auto instance = std::ranges::find(instances, uuid, &StudioDocument::MeshInstance::entityId);
+        require(instance != instances.end(), "Expected a rendered mesh instance");
+        return instance->worldFromModel;
+    };
+    const auto previous = pose(before, selected);
+    const auto expected = pose(preview, selected);
+    for (std::size_t component = 0; component < 3; ++component) {
+        require(std::abs(previous[12 + component] + 0.5 * previous[4 + component] -
+                         expected[12 + component] - 0.5 * expected[4 + component]) < 1e-6,
+                "Mirrored scale moved the anchored face under a rotated, nonuniform parent");
+    }
+    require(pose(preview, child) != pose(before, child), "The child mesh did not scale in preview");
+    require(document.scaleSelectedLocal(selected, 1, 2, 0.5) && document.selectedScale().y() == -2 &&
+            pose(document.meshInstances(), selected) == expected &&
+            pose(document.meshInstances(), child) == pose(preview, child), "Commit differs from drag preview");
+    require(document.undo() && document.selectedPosition() == oldPosition && document.selectedScale() == oldScale &&
+            pose(document.meshInstances(), child) == pose(before, child), "Scale undo did not restore the subtree");
+    require(document.redo() && pose(document.meshInstances(), selected) == expected, "Scale redo did not restore the anchor");
 }
 
 int role(const StudioDocument& model, const QByteArray& name)
@@ -306,6 +354,13 @@ int main(int argc, char** argv) try
     require(document.createEntity(true), "Failed to create a child");
     const auto child = document.selectedId();
     require(document.selectedParentId() == root && document.rowCount() == 2, "Missing child or parent");
+    require(document.selectedRow() == 1 && document.selectedDisplayName() == QStringLiteral("Object 2"),
+            "Unnamed objects need a readable hierarchy label");
+    require(!document.renameSelected(root, QStringLiteral("Wrong object")) &&
+            document.renameSelected(child, QStringLiteral(" Барьер 東 ")) &&
+            document.selectedName() == QStringLiteral("Барьер 東") && document.undo() && document.selectedName().isEmpty() &&
+            document.redo() && document.selectedDisplayName() == QStringLiteral("Барьер 東"),
+            "Name edit and its undo/redo did not update the hierarchy");
     const auto row = document.index(1, 0);
     require(document.data(row, role(document, "entityId")).toString() == child &&
             document.data(row, role(document, "depth")).toInt() == 1, "Incorrect hierarchy roles");
@@ -323,7 +378,8 @@ int main(int argc, char** argv) try
             "Failed save changed the document's revision or file");
     require(document.openScene(file) && !document.dirty() && !document.canUndo(), "Open did not replace the document and history");
     document.setSelectedId(child);
-    require(document.selectedParentId() == root && document.selectedPosition() == QVector3D{1, 0, 0},
+    require(document.selectedParentId() == root && document.selectedPosition() == QVector3D{1, 0, 0} &&
+            document.selectedName() == QStringLiteral("Барьер 東"),
             "Saved file did not preserve hierarchy and transform");
 
     const auto corruptFile = folder.filePath(QStringLiteral("Повреждённая сцена.json"));
@@ -336,6 +392,7 @@ int main(int argc, char** argv) try
     require(document.rowCount() == 2 && document.url() == file && document.selectedId() == child,
             "Failed open modified the active document");
     checkGizmoTransforms(document, folder);
+    checkAnchoredScale();
     checkInspectorTransforms(document, folder);
     checkPrefabFiles(folder);
     return EXIT_SUCCESS;
