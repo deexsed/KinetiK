@@ -1,6 +1,7 @@
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
 #include <kinetik/forge/gltf_visual.hpp>
+#include <kinetik/physics/box_geometry.hpp>
 
 #include "scale_gizmo.hpp"
 #include "scene_picking.hpp"
@@ -209,6 +210,16 @@ public:
 
     void setSceneVisuals(std::span<const Viewport::SceneVisual> visuals)
     {
+        // Simulation and gizmo previews change transforms while retaining mesh bindings.
+        if (visuals.size() == sceneInstances_.size() &&
+            std::ranges::equal(visuals, sceneInstances_, [this](const auto& visual, const auto& instance) {
+                return visual.model == sceneMeshes_[instance.meshIndex];
+            })) {
+            for (std::size_t i = 0; i < visuals.size(); ++i) {
+                sceneInstances_[i].worldFromModel = visuals[i].worldFromModel;
+            }
+            return;
+        }
         std::unordered_map<const kinetik::forge::CompiledGltfModel*, std::size_t> meshIndices;
         std::vector<std::shared_ptr<const kinetik::forge::CompiledGltfModel>> models;
         std::vector<kinetik::rendering::SolidMeshInstance> instances;
@@ -237,12 +248,23 @@ public:
         }
         sceneInstances_ = std::move(instances);
     }
-    void setGuides(bool enabled, const std::optional<QVector3D>& selection, TransformTool tool,
+    void setGuides(bool enabled, std::span<const Viewport::SceneCollider> colliders,
+                   const std::optional<QVector3D>& selection, TransformTool tool,
                    const Viewport::TranslateHandles& handles, const Viewport::RotateHandles& rings,
                    std::optional<std::size_t> activeAxis, const std::optional<WorldPoint>& spoke,
                    std::optional<double> activeScaleRadius)
     {
         guides_.clear();
+        for (const auto& [box, motion] : colliders) {
+            using enum kinetik::world::MotionType;
+            constexpr std::array fixedColor{0.08f, 1.0f, 0.52f, 1.0f};
+            constexpr std::array dynamicColor{1.0f, 0.54f, 0.08f, 1.0f};
+            constexpr std::array kinematicColor{0.18f, 0.56f, 1.0f, 1.0f};
+            const auto& color = motion == dynamic ? dynamicColor : motion == kinematic ? kinematicColor : fixedColor;
+            if (!guides_.orientedBox(box.center, box.halfExtents, box.rotation, color)) {
+                throw std::logic_error{"Studio colliders do not fit the debug draw batch"};
+            }
+        }
         const auto add = [&](const auto& start, const auto& end, const auto& color) {
             if (!guides_.line(start, end, color)) {
                 throw std::logic_error{"Studio guides do not fit the debug draw batch"};
@@ -552,27 +574,102 @@ void Viewport::setDocument(StudioDocument* document)
     document_ = document;
     if (document_) {
         connect(document_, &StudioDocument::selectionChanged, this, &Viewport::refreshSelection);
+        connect(document_, &StudioDocument::simulationChanged, this, &Viewport::refreshSimulation);
+        connect(document_, &StudioDocument::worldChanged, this, [this] { refreshColliders(); });
         connect(document_, &QObject::destroyed, this, [this] {
-            refreshSelection();
+            refreshSimulation();
             emit documentChanged();
         });
     }
-    refreshSelection();
+    refreshSimulation();
     emit documentChanged();
+}
+
+void Viewport::refreshSimulation()
+{
+    playing_ = document_ && document_->playing();
+    if (playing_ && preview_) {
+        setPreview({});
+    }
+    refreshSelection();
+    refreshSimulationVisuals();
+    refreshColliders();
+}
+
+void Viewport::refreshSimulationVisuals()
+{
+    simulationVisuals_.clear();
+    if (!playing_) {
+        return;
+    }
+    const auto& world = document_->displayWorld();
+    simulationVisuals_.reserve(sceneVisuals_.size());
+    for (const auto& visual : sceneVisuals_) {
+        if (const auto entity = world.find(visual.entityId)) {
+            if (const auto transform = world.worldMatrix(*entity)) {
+                simulationVisuals_.push_back({visual.model, *transform, visual.entityId});
+            }
+        }
+    }
+}
+
+const std::vector<Viewport::SceneVisual>& Viewport::displayedVisuals() const
+{
+    if (playing_) {
+        return simulationVisuals_;
+    }
+    return scalePreviewVisuals_ ? *scalePreviewVisuals_ : sceneVisuals_;
+}
+
+void Viewport::refreshColliders(const kinetik::world::LocalTransform* preview)
+{
+    // Only the GUI thread reads the World. The scene graph sees copied poses during sync.
+    colliders_.clear();
+    QString error;
+    if (document_) {
+        const auto& world = document_->displayWorld();
+        const auto edited = preview ? world.find(kinetik::core::parseUuid(document_->selectedId().toStdString()))
+                                    : std::nullopt;
+        world.forEach([&](const auto& entity, const auto& id) {
+            const auto collider = world.boxCollider(entity);
+            if (!collider || !*collider) {
+                return;
+            }
+            try {
+                const auto matrix = edited ? world.worldMatrixWithLocal(entity, *edited, *preview) : world.worldMatrix(entity);
+                if (!matrix) {
+                    throw std::runtime_error{"Cannot resolve the collider transform"};
+                }
+                const auto body = world.rigidBody(entity);
+                const auto motion = body && *body ? (**body).motion : kinetik::world::MotionType::staticBody;
+                colliders_.push_back({kinetik::physics::worldBox(id, **collider, *matrix), motion});
+            } catch (const std::runtime_error& failure) {
+                if (error.isEmpty()) {
+                    error = tr("Box collider %1: %2").arg(QString::fromStdString(kinetik::core::uuidString(id)),
+                                                        QString::fromUtf8(failure.what()));
+                }
+            }
+        });
+    }
+    if (colliderError_ != error) {
+        colliderError_ = std::move(error);
+        emit colliderErrorChanged();
+    }
+    update();
 }
 
 void Viewport::refreshSelection()
 {
     cancelTransform();
     selectionOrigin_ = document_ ? document_->selectedWorldPosition() : std::nullopt;
-    translationAvailable_ = selectionOrigin_ && document_->canTranslateSelection();
-    localAxes_ = selectionOrigin_ ? document_->selectedLocalAxes() : std::nullopt;
+    translationAvailable_ = !playing_ && selectionOrigin_ && document_->canTranslateSelection();
+    localAxes_ = !playing_ && selectionOrigin_ ? document_->selectedLocalAxes() : std::nullopt;
     update();
 }
 
 std::optional<QVector3D> Viewport::displayedSelection() const
 {
-    if (preview_) {
+    if (preview_ || playing_) {
         return std::nullopt;
     }
     auto position = selectionOrigin_;
@@ -627,7 +724,10 @@ bool Viewport::cancelTransform()
         return false;
     }
     transformDrag_.reset();
-    scalePreviewVisuals_.reset();
+    if (scalePreviewVisuals_) {
+        scalePreviewVisuals_.reset();
+        refreshColliders();
+    }
     unsetCursor();
     setKeepMouseGrab(false);
     update();
@@ -636,7 +736,7 @@ bool Viewport::cancelTransform()
 
 bool Viewport::beginTransform(const QPointF& pointer)
 {
-    if (!document_) {
+    if (!document_ || playing_) {
         return false;
     }
     const ScreenPoint point{pointer.x(), pointer.y()};
@@ -709,6 +809,7 @@ bool Viewport::updateScalePreview(const QString& entityId, std::size_t axis, dou
 {
     if (factor == 1.0) {
         scalePreviewVisuals_.reset();
+        refreshColliders();
         return true;
     }
     if (!document_) {
@@ -731,6 +832,7 @@ bool Viewport::updateScalePreview(const QString& entityId, std::size_t axis, dou
         visual.worldFromModel = matrix->second;
     }
     scalePreviewVisuals_ = std::move(visuals);
+    refreshColliders(&*proposed);
     return true;
 }
 
@@ -799,7 +901,7 @@ void Viewport::resetCamera()
 
 void Viewport::setPreview(std::shared_ptr<const kinetik::forge::CompiledGltfModel> model)
 {
-    if (preview_ == model) {
+    if (preview_ == model || (playing_ && model)) {
         return;
     }
     cancelTransform();
@@ -825,6 +927,7 @@ void Viewport::setSceneVisuals(std::vector<SceneVisual> visuals)
         cancelTransform();
     }
     sceneVisuals_ = std::move(visuals);
+    refreshSimulationVisuals();
     update();
 }
 
@@ -871,8 +974,9 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             event->accept();
         } else if (const auto projection = clipFromWorld(); document_ && !preview_ && projection) {
             std::vector<kinetik::studio::ScenePickInstance> candidates;
-            candidates.reserve(sceneVisuals_.size());
-            for (const auto& visual : sceneVisuals_) {
+            const auto& visuals = displayedVisuals();
+            candidates.reserve(visuals.size());
+            for (const auto& visual : visuals) {
                 candidates.push_back({visual.model->mesh, visual.worldFromModel, visual.entityId});
             }
             const auto point = event->position();
@@ -927,7 +1031,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         const bool accepted = updateTransform(event->position());
         const auto completed = std::move(*transformDrag_);
         cancelTransform();
-        if (accepted && document_ && completed.amount != 0.0) {
+        if (accepted && document_ && !playing_ && completed.amount != 0.0) {
             // The document publishes an error message if the commit is rejected.
             switch (transformTool_) {
             case TransformTool::Move: {
@@ -1013,7 +1117,7 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         node->resize(pixels.expandedTo({1, 1}));
         node->setPreview(preview_);
         node->setThumbnail(this, thumbnailTicket_, thumbnailModel_);
-        node->setSceneVisuals(scalePreviewVisuals_ ? *scalePreviewVisuals_ : sceneVisuals_);
+        node->setSceneVisuals(displayedVisuals());
         node->setRect(boundingRect());
         auto handles = transformDrag_ ? transformDrag_->originalHandles : translationHandles();
         const auto rings = rotationHandles();
@@ -1042,7 +1146,9 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
                                                       transformDrag_->current);
             }
         }
-        node->setGuides(debugDraw_, displayedSelection(), transformTool_, handles, rings, activeAxis, spoke,
+        const auto colliders = !preview_ && (debugDraw_ || playing_)
+            ? std::span<const SceneCollider>{colliders_} : std::span<const SceneCollider>{};
+        node->setGuides(debugDraw_, colliders, displayedSelection(), transformTool_, handles, rings, activeAxis, spoke,
                         activeScaleRadius);
         node->setCamera(camera_);
         return created ? created.release() : previous;

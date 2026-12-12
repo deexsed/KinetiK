@@ -4,6 +4,8 @@
 
 #include <kinetik/core/uuid.hpp>
 #include <kinetik/rendering/editor_camera.hpp>
+#include <kinetik/serialization/collision_asset.hpp>
+#include <kinetik/world/world.hpp>
 
 #include <QPointer>
 #include <QImage>
@@ -22,6 +24,7 @@ Q_MOC_INCLUDE("studio_document.hpp")
 class Viewport : public QQuickItem {
     Q_OBJECT
     Q_PROPERTY(bool debugDraw READ debugDraw WRITE setDebugDraw NOTIFY debugDrawChanged)
+    Q_PROPERTY(QString colliderError READ colliderError NOTIFY colliderErrorChanged)
     Q_PROPERTY(bool gridSnap READ gridSnap WRITE setGridSnap NOTIFY gridSnapChanged)
     Q_PROPERTY(StudioDocument* document READ document WRITE setDocument NOTIFY documentChanged)
     Q_PROPERTY(TransformTool transformTool READ transformTool WRITE setTransformTool NOTIFY transformToolChanged)
@@ -33,6 +36,7 @@ public:
     explicit Viewport(QQuickItem* parent = nullptr);
     [[nodiscard]] bool debugDraw() const noexcept { return debugDraw_; }
     void setDebugDraw(bool enabled);
+    [[nodiscard]] QString colliderError() const { return colliderError_; }
     [[nodiscard]] bool gridSnap() const noexcept { return gridSnap_; }
     void setGridSnap(bool enabled);
     [[nodiscard]] TransformTool transformTool() const noexcept { return transformTool_; }
@@ -47,6 +51,10 @@ public:
         std::array<double, 16> worldFromModel;
         kinetik::core::Uuid entityId;
     };
+    struct SceneCollider {
+        kinetik::serialization::StaticBox box;
+        kinetik::world::MotionType motion;
+    };
     void setSceneVisuals(std::vector<SceneVisual> visuals);
     [[nodiscard]] const kinetik::rendering::EditorCamera& camera() const noexcept { return camera_; }
     Q_INVOKABLE bool frameSelection();
@@ -59,6 +67,7 @@ public:
 
 signals:
     void debugDrawChanged();
+    void colliderErrorChanged();
     void gridSnapChanged();
     void transformToolChanged();
     void documentChanged();
@@ -75,6 +84,10 @@ protected:
 
 private:
     void refreshSelection();
+    void refreshSimulation();
+    void refreshSimulationVisuals();
+    void refreshColliders(const kinetik::world::LocalTransform* preview = nullptr);
+    [[nodiscard]] const std::vector<SceneVisual>& displayedVisuals() const;
     bool framePreview();
     void endCameraDrag();
     bool beginTransform(const QPointF& pointer);
@@ -101,6 +114,7 @@ private:
 
     TransformTool transformTool_{TransformTool::Move};
     bool debugDraw_{};
+    bool playing_{};
     bool gridSnap_{};
     bool translationAvailable_{};
     QPointer<StudioDocument> document_;
@@ -112,6 +126,9 @@ private:
     quint64 thumbnailTicket_{};
     std::shared_ptr<const kinetik::forge::CompiledGltfModel> thumbnailModel_;
     std::vector<SceneVisual> sceneVisuals_;
+    std::vector<SceneVisual> simulationVisuals_;
+    std::vector<SceneCollider> colliders_;
+    QString colliderError_;
     std::optional<std::vector<SceneVisual>> scalePreviewVisuals_;
     std::optional<kinetik::rendering::EditorCamera> sceneCamera_;
     QPointF lastCameraPointer_;

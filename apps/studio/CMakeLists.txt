@@ -13,7 +13,7 @@ target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core Qt6::Gui kinetik-co
 qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp
     viewport.cpp viewport.hpp thumbnail_renderer.cpp thumbnail_renderer.hpp workspace_settings.cpp workspace_settings.hpp)
 target_link_libraries(kinetik-studio-spike PRIVATE
-    kinetik-studio-assets kinetik-studio-document kinetik-forge-texture kinetik-rendering-camera
+    kinetik-studio-assets kinetik-studio-document kinetik-physics kinetik-box-geometry kinetik-forge-texture kinetik-rendering-camera
     kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 set_target_properties(kinetik-studio-spike PROPERTIES AUTOMOC ON)
 
@@ -34,7 +34,7 @@ foreach(name IN ITEMS entity grid snap translate rotate scale)
 endforeach()
 qt_add_resources(kinetik-studio-spike "studio-spike"
     PREFIX "/"
-    FILES Main.qml EditorButton.qml InspectorField.qml NumericField.qml RigidBodyInspector.qml
+    FILES Main.qml PlayControls.qml EditorButton.qml InspectorField.qml NumericField.qml RigidBodyInspector.qml
           "${studio_logo}" "${studio_icon}" ${studio_icons})
 
 if(BUILD_TESTING)
@@ -62,7 +62,7 @@ if(BUILD_TESTING)
     qt_add_executable(kinetik-studio-document-check
         "${PROJECT_SOURCE_DIR}/tests/studio/studio_document.cpp" studio_document.cpp studio_document.hpp)
     set_target_properties(kinetik-studio-document-check PROPERTIES AUTOMOC ON)
-    target_link_libraries(kinetik-studio-document-check PRIVATE kinetik-studio-document Qt6::Gui Qt6::Test)
+    target_link_libraries(kinetik-studio-document-check PRIVATE kinetik-studio-document kinetik-physics Qt6::Gui Qt6::Test)
     add_test(NAME studio.document-model COMMAND kinetik-studio-document-check)
 
     add_executable(kinetik-workspace-check "${PROJECT_SOURCE_DIR}/tests/studio/workspace_settings.cpp" workspace_settings.cpp)

@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QTest>
 
 #include <array>
 #include <algorithm>
@@ -304,6 +305,109 @@ void checkBodyEdits()
                 document.hasSelectedBoxCollider(), "Child or stale selection changed an unintended body");
 }
 
+QByteArray readSavedFile(const QUrl& file)
+{
+    QFile input{file.toLocalFile()};
+    require(input.open(QIODevice::ReadOnly), "Could not inspect the saved scene or prefab");
+    const auto bytes = input.readAll();
+    require(!bytes.isEmpty() && input.error() == QFileDevice::NoError, "Could not read all saved bytes");
+    return bytes;
+}
+
+void checkPlayInEditor(const QTemporaryDir& folder)
+{
+    StudioDocument document;
+    const QAbstractItemModelTester modelTest{&document, QAbstractItemModelTester::FailureReportingMode::Fatal};
+    const auto map = QUrl::fromLocalFile(folder.filePath(QStringLiteral("Свободное падение.json")));
+    const auto prefab = QUrl::fromLocalFile(folder.filePath(QStringLiteral("Ящик.prefab.json")));
+    const auto copy = QUrl::fromLocalFile(folder.filePath(QStringLiteral("Копия симуляции.json")));
+    const auto mesh = QStringLiteral("3ffca77a-34e9-49db-9689-6f2c557429c9");
+    require(document.createEntity(false) && document.setSelectedPosition(0, -0.5, 0) &&
+                document.setSelectedBoxCollider(5, 0.5, 5), "Could not create the static floor");
+    const auto floorId = document.selectedId();
+    require(document.createEntity(false) && document.setSelectedPosition(0, 2, 0) &&
+                document.setSelectedMeshAsset(mesh) && document.setSelectedBoxCollider(0.5, 0.5, 0.5),
+            "Could not create the visible box");
+    const auto boxId = document.selectedId();
+    const auto boxUuid = kinetik::core::parseUuid(boxId.toStdString());
+    require(document.setSelectedRigidBody(boxId, StudioDocument::DynamicBody, 1, 0.5, 0, false) &&
+                document.saveScene(map) && document.savePrefab(prefab), "Could not save the physical scene");
+    const auto mapBytes = readSavedFile(map);
+    const auto prefabBytes = readSavedFile(prefab);
+    require(document.setSelectedPosition(0, 3, 0) && document.setSelectedPosition(0, 4, 0) && document.undo() &&
+                document.dirty() && document.canUndo() && document.canRedo(), "Could not prepare unsaved history");
+    const auto& editor = document.displayWorld();
+    const auto original = editor.find(boxUuid).value();
+    const auto initial = editor.localTransform(original).value().value();
+    require(initial.position[1] == 3 && !document.playing() && !document.paused() && !document.singleStep(),
+            "Editor advanced without Play");
+    require(document.play() && document.playing() && !document.paused() && document.simulationTick() == 0 &&
+                &document.displayWorld() != &editor && !document.displayWorld().isAlive(original) &&
+                document.selectedId() == boxId && !document.runtimeSelection().isEmpty(),
+            "Play did not create an isolated world from the current selection");
+    require(!document.singleStep() && !document.setSelectedPosition(0, 10, 0) && !document.saveScene(map),
+            "Running simulation accepted a manual step, edit or save");
+    require(document.pause() && document.playing() && document.paused() && !document.canUndo() && !document.canRedo(),
+            "Pause left Play mode or exposed editor history");
+    const auto pausedTick = document.simulationTick();
+    QTest::qWait(60);
+    require(document.simulationTick() == pausedTick, "Paused simulation kept advancing");
+    const auto height = [&] {
+        const auto& world = document.displayWorld();
+        return world.localTransform(world.find(boxUuid).value()).value().value().position[1];
+    };
+    require(height() == 3 && document.singleStep() && document.paused() &&
+                document.simulationTick() == pausedTick + 1 && height() < 3 && height() > 2.99f,
+            "Single-step did not advance one falling tick from the unsaved position");
+    const auto meshes = document.meshInstances();
+    require(meshes.size() == 1 && meshes.front().entityId == boxUuid && meshes.front().worldFromModel[13] == height(),
+            "Viewport received the editor pose instead of the simulation pose");
+    require(editor.localTransform(original).value() == initial && document.dirty(), "Play changed the editor source");
+    require(!document.createEntity(false) && !document.deleteSelected() && !document.undo() && !document.redo() &&
+                !document.renameSelected(boxId, QStringLiteral("Изменено")) && !document.setSelectedMeshAsset({}) &&
+                !document.setSelectedPosition(1, 2, 3) && !document.setSelectedRotationDegrees(1, 2, 3) &&
+                !document.setSelectedScale(2, 2, 2) && !document.setSelectedBoxCollider(1, 1, 1) &&
+                !document.removeSelectedRigidBody(boxId) &&
+                !document.setSelectedRigidBody(boxId, StudioDocument::StaticBody, 2, 1, 0.5, true),
+            "Paused simulation accepted a document edit");
+    require(!document.translateSelectedWorld(boxId, {0, 1, 0}) && !document.rotateSelectedLocal(boxId, 0, 1) &&
+                !document.scaleSelectedLocal(boxId, 0, 2), "Paused simulation accepted a gizmo edit");
+    require(!document.newScene() && !document.openScene(map) && !document.placePrefab(prefab) &&
+                !document.savePrefab(prefab) && !document.saveScene(copy) && !QFile::exists(copy.toLocalFile()) &&
+                readSavedFile(map) == mapBytes && readSavedFile(prefab) == prefabBytes,
+            "Play allowed file operations or changed saved data");
+    bool contacted = false;
+    for (int tick = 0; tick < 120; ++tick) {
+        require(document.singleStep(), "Paused simulation rejected a step");
+        contacted = contacted || document.contactCount() > 0;
+    }
+    require(contacted && std::abs(height() - 0.5f) < 0.04f, "Box missed the floor or contact inspection failed");
+    require(document.restart() && document.playing() && !document.paused() && document.simulationTick() == 0 &&
+                document.contactCount() == 0 && height() == 3, "Restart retained a previous pose, clock or contacts");
+    require(document.pause() && document.singleStep() && document.play() && !document.paused() &&
+                document.simulationTick() == 1, "Resume reset the simulation");
+    require(QTest::qWaitFor([&] { return document.simulationTick() > 1 && height() < 2.995f; }, 2000),
+            "Resuming Play did not restart the simulation timer");
+    const auto boxInspection = document.runtimeSelection();
+    document.setSelectedId(floorId);
+    require(document.selectedId() == floorId && !document.runtimeSelection().isEmpty() &&
+                document.runtimeSelection() != boxInspection && !document.removeSelectedBoxCollider() &&
+                !document.reparentSelected(boxId), "Runtime selection failed or allowed editing the floor");
+    require(document.stop() && !document.playing() && !document.paused() && &document.displayWorld() == &editor &&
+                document.rowCount() == 2 && document.selectedId() == boxId && document.url() == map &&
+                document.dirty() && document.canUndo() && document.canRedo() && height() == 3,
+            "Stop lost document identity, selection, dirty state or history");
+    QTest::qWait(60);
+    require(document.simulationTick() == 0 && document.contactCount() == 0 && height() == 3,
+            "Simulation timer or contact state survived Stop");
+    require(document.redo() && height() == 4 && document.undo() && height() == 3 && document.undo() &&
+                height() == 2 && !document.dirty() && document.redo() && height() == 3,
+            "Play changed the editor history or saved revision");
+    require(document.play() && document.simulationTick() == 0 && height() == 3 && document.stop() &&
+                document.undo() && document.saveScene(map) && readSavedFile(map) == mapBytes,
+            "Second Play or save after Stop changed the authored scene");
+}
+
 void checkPrefabFiles(const QTemporaryDir& folder)
 {
     StudioDocument document;
@@ -439,6 +543,7 @@ int main(int argc, char** argv) try
     checkAnchoredScale();
     checkInspectorTransforms(document, folder);
     checkBodyEdits();
+    checkPlayInEditor(folder);
     checkPrefabFiles(folder);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {

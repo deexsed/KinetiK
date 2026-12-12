@@ -5,6 +5,7 @@
 #include <QAbstractListModel>
 #include <QQuaternion>
 #include <QString>
+#include <QTimer>
 #include <QUrl>
 #include <QVector3D>
 
@@ -16,6 +17,11 @@
 
 class StudioDocument final : public QAbstractListModel {
     Q_OBJECT
+    Q_PROPERTY(bool playing READ playing NOTIFY playStateChanged)
+    Q_PROPERTY(bool paused READ paused NOTIFY playStateChanged)
+    Q_PROPERTY(qulonglong simulationTick READ simulationTick NOTIFY simulationChanged)
+    Q_PROPERTY(int contactCount READ contactCount NOTIFY simulationChanged)
+    Q_PROPERTY(QString runtimeSelection READ runtimeSelection NOTIFY simulationChanged)
     Q_PROPERTY(QUrl url READ url NOTIFY documentStateChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY documentStateChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY documentStateChanged)
@@ -55,6 +61,18 @@ public:
     };
     Q_ENUM(BodyMotion)
     explicit StudioDocument(QObject* parent = nullptr);
+    ~StudioDocument() override;
+    [[nodiscard]] bool playing() const noexcept { return play_ != nullptr; }
+    [[nodiscard]] bool paused() const noexcept { return playing() && !timer_.isActive(); }
+    [[nodiscard]] qulonglong simulationTick() const noexcept;
+    [[nodiscard]] int contactCount() const noexcept;
+    [[nodiscard]] QString runtimeSelection() const;
+    [[nodiscard]] const kinetik::world::World& displayWorld() const noexcept;
+    Q_INVOKABLE bool play();
+    Q_INVOKABLE bool pause();
+    Q_INVOKABLE bool restart();
+    Q_INVOKABLE bool singleStep();
+    Q_INVOKABLE bool stop();
 
     [[nodiscard]] int rowCount(const QModelIndex& parent = {}) const override;
     [[nodiscard]] QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
@@ -63,8 +81,8 @@ public:
     [[nodiscard]] QUrl url() const { return url_; }
     [[nodiscard]] QString fileName() const { return url_.fileName(); }
     [[nodiscard]] bool dirty() const noexcept { return document_->dirty(); }
-    [[nodiscard]] bool canUndo() const noexcept { return document_->canUndo(); }
-    [[nodiscard]] bool canRedo() const noexcept { return document_->canRedo(); }
+    [[nodiscard]] bool canUndo() const noexcept { return !playing() && document_->canUndo(); }
+    [[nodiscard]] bool canRedo() const noexcept { return !playing() && document_->canRedo(); }
     [[nodiscard]] QString selectedId() const;
     void setSelectedId(const QString& value);
     [[nodiscard]] int selectedRow() const;
@@ -142,6 +160,8 @@ public:
     Q_INVOKABLE bool redo();
 
 signals:
+    void playStateChanged();
+    void simulationChanged();
     void documentStateChanged();
     void worldChanged();
     void selectionChanged();
@@ -158,7 +178,11 @@ private:
         int depth;
     };
 
-    template <class Operation> bool attempt(Operation&& operation);
+    template <class Operation> bool attempt(Operation&& operation, bool selectionOnly = false);
+    void publishPlayState();
+    void runSimulation();
+    bool advanceSimulation(int steps);
+    struct PlaySession;
     [[nodiscard]] std::optional<LocalTransform> selectedTransform() const;
     [[nodiscard]] std::optional<kinetik::world::BoxHalfExtents> selectedBox() const;
     void applySelectedBox(std::optional<kinetik::world::BoxHalfExtents> box);
@@ -184,4 +208,6 @@ private:
     std::optional<Uuid> selected_;
     QUrl url_;
     QString error_;
+    std::unique_ptr<PlaySession> play_;
+    QTimer timer_;
 };

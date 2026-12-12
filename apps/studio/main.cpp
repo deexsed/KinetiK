@@ -918,6 +918,77 @@ bool exercisePrefab(QQuickWindow& window, StudioDocument& document, const QTempo
     return passed;
 }
 
+bool exercisePlay(QQuickWindow& window, StudioDocument& document)
+{
+    auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
+    if (!viewport || !document.newScene() || !document.createEntity(false) ||
+        !document.setSelectedPosition(0, -0.25, 0) || !document.setSelectedBoxCollider(2, 0.25, 2) ||
+        !document.createEntity(false) || !document.setSelectedPosition(0, 1.5, 0) ||
+        !document.setSelectedBoxCollider(0.35, 0.35, 0.35) ||
+        !document.setSelectedRigidBody(document.selectedId(), StudioDocument::DynamicBody, 1, 0.5, 0, false)) {
+        return false;
+    }
+    viewport->resetCamera();
+    const auto click = [&](const char* name) {
+        auto* button = window.findChild<QQuickItem*>(QString::fromLatin1(name));
+        if (!button || !button->isVisible() || !button->isEnabled()) {
+            qCritical("Unavailable simulation control: %s", name);
+            return false;
+        }
+        clickItem(window, *button);
+        return true;
+    };
+    const auto bodyY = [&]() -> double {
+        if (!waitForPreview(window)) {
+            return -1;
+        }
+        const auto frame = viewport->grabToImage();
+        if (!frame || !QTest::qWaitFor([&] { return !frame->image().isNull(); }, 2500)) {
+            return -1;
+        }
+        const auto image = frame->image();
+        double sum = 0;
+        int count = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const auto pixel = image.pixel(x, y);
+                if (qRed(pixel) > 135 && qRed(pixel) > qGreen(pixel) + 20 && qGreen(pixel) > qBlue(pixel) + 30) {
+                    sum += y;
+                    ++count;
+                }
+            }
+        }
+        return count >= 32 ? sum / count : -1;
+    };
+    const auto initial = document.selectedPosition();
+    if (!waitForPreview(window) || !click("playControl") || !document.playing() ||
+        !QTest::qWaitFor([&] { return document.simulationTick() >= 3; }, 2000) ||
+        !click("pauseControl") || !document.paused()) {
+        return false;
+    }
+    const auto tick = document.simulationTick();
+    const auto before = bodyY();
+    auto* label = window.findChild<QQuickItem*>(QStringLiteral("runtimeSelectionLabel"));
+    if (!label || !label->isVisible() || label->property("text").toString().isEmpty() ||
+        document.simulationTick() != tick || !click("singleStepControl") ||
+        document.simulationTick() != tick + 1 || !document.paused() ||
+        !click("playControl") || !QTest::qWaitFor([&] { return document.simulationTick() >= 65; }, 3000) ||
+        !click("pauseControl")) {
+        return false;
+    }
+    const auto after = bodyY();
+    const auto height = document.selectedPosition().y();
+    qInfo("runtime_box_y_px=%.1f settled_y_px=%.1f height_m=%.3f", before, after, height);
+    if (before < 0 || after < before + 10 || std::abs(height - 0.35f) > 0.025f ||
+        !click("restartControl") || document.paused() || document.simulationTick() != 0 ||
+        document.selectedPosition() != initial || !click("stopControl") || document.playing() ||
+        document.selectedPosition() != initial || !document.canUndo()) {
+        return false;
+    }
+    qInfo("play_pause_step_resume_restart_stop=1 editor_restored=1");
+    return true;
+}
+
 bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets,
                     const QTemporaryDir& directory, const QUrl& mapOutput, const QUrl& importSource)
 {
@@ -954,7 +1025,8 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser
         !exerciseInspector(window, document) || !waitForFrames("inspector numeric edit") ||
         !exercisePrefab(window, document, directory) || !waitForFrames("prefab placement") ||
         !exerciseBodyInspector(window, document) || !waitForFrames("body inspector") ||
-        !exerciseAssetPanel(window, document, assets, directory, mapOutput, importSource, deadline)) {
+        !exerciseAssetPanel(window, document, assets, directory, mapOutput, importSource, deadline) ||
+        !exercisePlay(window, document)) {
         qCritical("Studio input exercise failed");
         return false;
     }
@@ -1050,6 +1122,11 @@ int main(int argc, char** argv) try
     qmlRegisterUncreatableType<AssetBrowser>("KinetiK", 1, 0, "AssetBrowser", QStringLiteral("Owned by Studio"));
     StudioDocument document;
     AssetBrowser assets;
+    QObject::connect(&document, &StudioDocument::playStateChanged, &assets, [&] {
+        if (document.playing()) {
+            assets.clearPreview();
+        }
+    });
     if (parser.isSet(assetsOption)) {
         assets.openRoot(QUrl::fromLocalFile(QFileInfo{parser.value(assetsOption)}.absoluteFilePath()));
     }

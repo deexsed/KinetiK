@@ -25,6 +25,8 @@ Controls.ApplicationWindow {
     readonly property bool documentModalOpen: discardDialog.visible || openDialog.visible || saveDialog.visible
                                                || assetFolderDialog.visible || importAssetDialog.visible
                                                || savePrefabDialog.visible || placePrefabDialog.visible || prefabMenu.visible
+    readonly property bool playing: document.playing
+    readonly property bool editShortcutsEnabled: !playing && !documentModalOpen
     readonly property string transformFieldPrefix: viewport.transformTool === VulkanViewport.Rotate ? "rotation"
                                                  : viewport.transformTool === VulkanViewport.Scale ? "scale" : "position"
     readonly property string transformFieldLabel: viewport.transformTool === VulkanViewport.Rotate ? qsTr("Local rotation (°)")
@@ -125,10 +127,19 @@ Controls.ApplicationWindow {
     }
 
     onClosing: function(event) {
+        if (playing && !document.stop()) {
+            event.accepted = false
+            return
+        }
         if (document.dirty && !allowClose) {
             event.accepted = false
             requestAction("close")
         }
+    }
+    onPlayingChanged: {
+        if (playing)
+            viewport.cancelTransform()
+        viewport.forceActiveFocus()
     }
     Component.onCompleted: {
         syncTransform()
@@ -233,6 +244,7 @@ Controls.ApplicationWindow {
             anchors.fill: parent
             spacing: 6
             Image {
+                visible: studio.width >= 800
                 source: "qrc:/studio/branding/studio-dark.svg"
                 fillMode: Image.PreserveAspectFit
                 sourceSize.width: 108
@@ -241,19 +253,30 @@ Controls.ApplicationWindow {
                 Layout.preferredHeight: 35
                 Layout.rightMargin: 6
             }
-            EditorButton { objectName: "newSceneControl"; text: qsTr("New"); onClicked: studio.requestAction("new") }
-            EditorButton { objectName: "openSceneControl"; text: qsTr("Open…"); onClicked: studio.requestAction("open") }
-            EditorButton { objectName: "saveSceneControl"; text: qsTr("Save"); onClicked: studio.requestSave("", false) }
-            Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 20; color: studio.edgeColor }
-            EditorButton {
-                objectName: "undoControl"; text: qsTr("Undo")
-                enabled: studio.document.canUndo
-                onClicked: studio.document.undo()
+            RowLayout {
+                visible: !studio.playing
+                enabled: visible
+                spacing: StudioTheme.gap
+                EditorButton { objectName: "newSceneControl"; text: qsTr("New"); onClicked: studio.requestAction("new") }
+                EditorButton { objectName: "openSceneControl"; text: qsTr("Open…"); onClicked: studio.requestAction("open") }
+                EditorButton { objectName: "saveSceneControl"; text: qsTr("Save"); onClicked: studio.requestSave("", false) }
+                Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 20; color: studio.edgeColor }
+                EditorButton {
+                    objectName: "undoControl"; text: qsTr("Undo")
+                    enabled: studio.document.canUndo
+                    onClicked: studio.document.undo()
+                }
+                EditorButton {
+                    objectName: "redoControl"; text: qsTr("Redo")
+                    enabled: studio.document.canRedo
+                    onClicked: studio.document.redo()
+                }
             }
-            EditorButton {
-                objectName: "redoControl"; text: qsTr("Redo")
-                enabled: studio.document.canRedo
-                onClicked: studio.document.redo()
+            Item { Layout.fillWidth: true }
+            PlayControls {
+                document: studio.document
+                enabled: !studio.documentModalOpen
+                canStart: !studio.assets.busy && !studio.assets.previewActive
             }
             Item { Layout.fillWidth: true }
             EditorButton {
@@ -272,7 +295,8 @@ Controls.ApplicationWindow {
                 text: qsTr("Snap 1 m")
                 icon.source: "qrc:/studio/icons/snap.svg"
                 checkable: true
-                enabled: viewport.transformTool === VulkanViewport.Move
+                visible: !studio.playing
+                enabled: visible && viewport.transformTool === VulkanViewport.Move
                 checked: viewport.gridSnap
                 onClicked: viewport.gridSnap = checked
                 Controls.ToolTip.visible: hovered
@@ -304,12 +328,16 @@ Controls.ApplicationWindow {
                 spacing: 8
                 Controls.TabBar {
                     id: navigationTabs
+                    visible: !studio.playing
+                    enabled: visible
                     Layout.fillWidth: true
                     WorkspaceTab { objectName: "hierarchyTab"; text: qsTr("Hierarchy") }
                     WorkspaceTab { objectName: "assetsTab"; text: qsTr("Assets") }
                 }
+                PanelTitle { visible: studio.playing; text: qsTr("Hierarchy") }
                 RowLayout {
-                    visible: navigationTabs.currentIndex === 0
+                    visible: !studio.playing && navigationTabs.currentIndex === 0
+                    enabled: visible
                     spacing: 5
                     EditorButton {
                         objectName: "createEntityControl"
@@ -327,7 +355,7 @@ Controls.ApplicationWindow {
                 ListView {
                     id: hierarchy
                     objectName: "sceneHierarchy"
-                    visible: navigationTabs.currentIndex === 0
+                    visible: studio.playing || navigationTabs.currentIndex === 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
@@ -340,7 +368,7 @@ Controls.ApplicationWindow {
                         studio.document.selectRow(selected < 0 ? count - 1 : Math.max(0, selected - 1))
                     }
                     Keys.onDownPressed: studio.document.selectRow(Math.min(count - 1, studio.document.selectedRow + 1))
-                    Keys.onDeletePressed: if (studio.document.hasSelection) studio.document.deleteSelected()
+                    Keys.onDeletePressed: if (!studio.playing && studio.document.hasSelection) studio.document.deleteSelected()
                     Controls.ScrollBar.vertical: Controls.ScrollBar {}
                     delegate: HierarchyRow {}
                     Controls.Label {
@@ -352,7 +380,8 @@ Controls.ApplicationWindow {
                     }
                 }
                 RowLayout {
-                    visible: navigationTabs.currentIndex === 0
+                    visible: !studio.playing && navigationTabs.currentIndex === 0
+                    enabled: visible
                     spacing: 5
                     EditorButton {
                         objectName: "deleteEntityControl"
@@ -382,7 +411,8 @@ Controls.ApplicationWindow {
                 }
                 ColumnLayout {
                     objectName: "assetPanel"
-                    visible: navigationTabs.currentIndex === 1
+                    visible: !studio.playing && navigationTabs.currentIndex === 1
+                    enabled: visible
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     spacing: 6
@@ -572,7 +602,7 @@ Controls.ApplicationWindow {
                 } else if (event.key === Qt.Key_Home) {
                     viewport.resetCamera()
                     event.accepted = true
-                } else if (event.modifiers === Qt.NoModifier) {
+                } else if (!studio.playing && event.modifiers === Qt.NoModifier) {
                     if (event.key === Qt.Key_W)
                         viewport.transformTool = VulkanViewport.Move
                     else if (event.key === Qt.Key_E)
@@ -587,6 +617,8 @@ Controls.ApplicationWindow {
             TapHandler { onTapped: viewport.forceActiveFocus() }
             Controls.ButtonGroup { id: transformTools }
             Row {
+                visible: !studio.playing
+                enabled: visible
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.margins: 8
@@ -654,8 +686,55 @@ Controls.ApplicationWindow {
             Layout.fillHeight: true
             color: studio.panelColor
             Controls.ScrollView {
+                id: runtimeInspector
+                objectName: "runtimeInspector"
+                anchors.fill: parent
+                anchors.margins: StudioTheme.panelPadding
+                visible: studio.playing
+                enabled: visible
+                contentWidth: availableWidth
+                clip: true
+                ColumnLayout {
+                    width: runtimeInspector.availableWidth
+                    spacing: StudioTheme.gap
+                    PanelTitle {
+                        objectName: "simulationStateLabel"
+                        text: studio.document.paused ? qsTr("Paused") : qsTr("Simulating")
+                        color: StudioTheme.accent
+                    }
+                    PlainLabel {
+                        objectName: "simulationTickLabel"
+                        text: qsTr("Tick %1").arg(studio.document.simulationTick)
+                    }
+                    PlainLabel {
+                        objectName: "contactCountLabel"
+                        text: qsTr("Contact events %1").arg(studio.document.contactCount)
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: StudioTheme.divider
+                    }
+                    PlainLabel {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        font.weight: StudioTheme.sectionWeight
+                        text: studio.document.hasSelection ? studio.document.selectedDisplayName : qsTr("Select an entity")
+                    }
+                    PlainLabel {
+                        objectName: "runtimeSelectionLabel"
+                        Layout.fillWidth: true
+                        visible: studio.document.hasSelection
+                        wrapMode: Text.Wrap
+                        text: studio.document.runtimeSelection
+                    }
+                }
+            }
+            Controls.ScrollView {
                 id: inspector
                 objectName: "inspectorScroll"
+                visible: !studio.playing
+                enabled: visible
                 anchors.fill: parent
                 anchors.margins: 10
                 contentWidth: availableWidth
@@ -860,7 +939,7 @@ Controls.ApplicationWindow {
             PlainLabel {
                 id: errorLabel
                 Layout.fillWidth: true
-                text: studio.document.errorMessage || studio.assets.sceneAssetError
+                text: studio.document.errorMessage || viewport.colliderError || studio.assets.sceneAssetError
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideRight
                 color: StudioTheme.textError
@@ -870,18 +949,18 @@ Controls.ApplicationWindow {
         }
     }
 
-    Shortcut { sequences: [StandardKey.New]; enabled: !studio.documentModalOpen; onActivated: studio.requestAction("new") }
-    Shortcut { sequences: [StandardKey.Open]; enabled: !studio.documentModalOpen; onActivated: studio.requestAction("open") }
-    Shortcut { sequences: [StandardKey.Save]; enabled: !studio.documentModalOpen; onActivated: studio.requestSave("", false) }
-    Shortcut { sequences: [StandardKey.SaveAs]; enabled: !studio.documentModalOpen; onActivated: studio.requestSave("", true) }
+    Shortcut { sequences: [StandardKey.New]; enabled: studio.editShortcutsEnabled; onActivated: studio.requestAction("new") }
+    Shortcut { sequences: [StandardKey.Open]; enabled: studio.editShortcutsEnabled; onActivated: studio.requestAction("open") }
+    Shortcut { sequences: [StandardKey.Save]; enabled: studio.editShortcutsEnabled; onActivated: studio.requestSave("", false) }
+    Shortcut { sequences: [StandardKey.SaveAs]; enabled: studio.editShortcutsEnabled; onActivated: studio.requestSave("", true) }
     Shortcut {
         sequences: [StandardKey.Undo]
-        enabled: studio.document.canUndo && !studio.editingField && !studio.documentModalOpen
+        enabled: studio.document.canUndo && !studio.editingField && studio.editShortcutsEnabled
         onActivated: studio.document.undo()
     }
     Shortcut {
         sequences: [StandardKey.Redo]
-        enabled: studio.document.canRedo && !studio.editingField && !studio.documentModalOpen
+        enabled: studio.document.canRedo && !studio.editingField && studio.editShortcutsEnabled
         onActivated: studio.document.redo()
     }
 

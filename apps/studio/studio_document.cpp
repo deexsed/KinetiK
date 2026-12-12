@@ -1,5 +1,7 @@
 #include "studio_document.hpp"
 
+#include <kinetik/physics/jolt_runtime.hpp>
+#include <kinetik/physics/simulation_world.hpp>
 #include <kinetik/serialization/prefab.hpp>
 #include <kinetik/serialization/scene.hpp>
 
@@ -206,9 +208,174 @@ std::optional<Vector> worldDirection(const ParentBasis& parent, const Vector& di
 
 } // namespace
 
+struct StudioDocument::PlaySession {
+    using Clock = kinetik::core::MonotonicClock;
+    using SignedTicks = std::chrono::duration<std::int64_t, kinetik::core::SimulationTicks::period>;
+    using Duration = std::common_type_t<Clock::duration, SignedTicks>;
+    kinetik::physics::JoltRuntime runtime;
+    std::unique_ptr<kinetik::physics::SimulationWorld> simulation;
+    std::optional<Uuid> editorSelection;
+    Clock::time_point lastFrame;
+    Duration remainder{};
+
+    PlaySession(const kinetik::world::World& source, std::optional<Uuid> selection)
+        : simulation{std::make_unique<kinetik::physics::SimulationWorld>(runtime, source)}, editorSelection{selection}
+    {}
+};
+
 StudioDocument::StudioDocument(QObject* parent)
     : QAbstractListModel{parent}, document_{std::make_unique<SceneDocument>(newUuid())}
-{}
+{
+    timer_.setTimerType(Qt::PreciseTimer);
+    connect(&timer_, &QTimer::timeout, this, [this] {
+        if (!playing() || paused()) {
+            return;
+        }
+        const auto now = PlaySession::Clock::now();
+        constexpr PlaySession::Duration tick = kinetik::core::simulationStep;
+        // Ignore long stalls instead of monopolizing the event loop with catch-up work.
+        play_->remainder += std::min<PlaySession::Duration>(now - play_->lastFrame, tick * 4);
+        play_->lastFrame = now;
+        const int steps = static_cast<int>(play_->remainder / tick);
+        play_->remainder %= tick;
+        if (steps > 0) {
+            advanceSimulation(steps);
+        }
+    });
+}
+
+StudioDocument::~StudioDocument() = default;
+
+const kinetik::world::World& StudioDocument::displayWorld() const noexcept
+{
+    return play_ ? play_->simulation->world() : document_->world();
+}
+
+qulonglong StudioDocument::simulationTick() const noexcept
+{
+    return play_ ? play_->simulation->elapsed().count() : 0;
+}
+
+int StudioDocument::contactCount() const noexcept
+{
+    return play_ ? static_cast<int>(play_->simulation->contacts().size()) : 0;
+}
+
+QString StudioDocument::runtimeSelection() const
+{
+    if (!play_ || !selected_) {
+        return {};
+    }
+    const auto position = selectedWorldPosition();
+    if (!position) {
+        return {};
+    }
+    const auto components = [](float x, float y, float z) {
+        const auto rounded = [](float value) { return std::abs(value) < 0.0005f ? 0.0f : value; };
+        return QStringLiteral("\nX   %L1\nY   %L2\nZ   %L3")
+            .arg(rounded(x), 0, 'f', 3).arg(rounded(y), 0, 'f', 3).arg(rounded(z), 0, 'f', 3);
+    };
+    auto result = tr("Position (m)") + components(position->x(), position->y(), position->z());
+    const auto states = play_->simulation->bodies();
+    const auto body = std::ranges::find(states, *selected_, &kinetik::physics::BodyState::id);
+    if (body != states.end()) {
+        const auto& v = body->velocityMps;
+        result += tr("\n\nVelocity (m/s)") + components(v[0], v[1], v[2]);
+    }
+    return result;
+}
+
+void StudioDocument::publishPlayState()
+{
+    emit playStateChanged();
+    emit documentStateChanged();
+    emit selectionChanged();
+    emit simulationChanged();
+}
+
+void StudioDocument::runSimulation()
+{
+    play_->lastFrame = PlaySession::Clock::now();
+    timer_.start(16);
+    setError({});
+    publishPlayState();
+}
+
+bool StudioDocument::play()
+{
+    if (playing() && !paused()) {
+        return false;
+    }
+    try {
+        if (!playing()) {
+            play_ = std::make_unique<PlaySession>(document_->world(), selected_);
+        }
+    } catch (const std::exception& error) {
+        setError(QString::fromUtf8(error.what()));
+        return false;
+    }
+    runSimulation();
+    return true;
+}
+
+bool StudioDocument::pause()
+{
+    if (!playing() || paused()) {
+        return false;
+    }
+    timer_.stop();
+    publishPlayState();
+    return true;
+}
+
+bool StudioDocument::restart()
+{
+    if (!playing()) {
+        return false;
+    }
+    try {
+        play_->simulation = std::make_unique<kinetik::physics::SimulationWorld>(play_->runtime, document_->world());
+    } catch (const std::exception& error) {
+        setError(QString::fromUtf8(error.what()));
+        return false;
+    }
+    play_->remainder = {};
+    runSimulation();
+    return true;
+}
+
+bool StudioDocument::advanceSimulation(int steps)
+{
+    try {
+        for (int i = 0; i < steps; ++i) {
+            play_->simulation->step();
+        }
+    } catch (const std::exception& error) {
+        stop();
+        setError(QString::fromUtf8(error.what()));
+        return false;
+    }
+    emit simulationChanged();
+    return true;
+}
+
+bool StudioDocument::singleStep()
+{
+    return paused() && advanceSimulation(1);
+}
+
+bool StudioDocument::stop()
+{
+    if (!playing()) {
+        return false;
+    }
+    timer_.stop();
+    selected_ = play_->editorSelection;
+    play_.reset();
+    setError({});
+    publishPlayState();
+    return true;
+}
 
 int StudioDocument::rowCount(const QModelIndex& parent) const
 {
@@ -258,7 +425,7 @@ void StudioDocument::selectRow(int row)
 
 QString StudioDocument::selectedName() const
 {
-    const auto& world = document_->world();
+    const auto& world = displayWorld();
     if (selected_) {
         if (const auto entity = world.find(*selected_)) {
             if (const auto name = world.entityName(*entity).value()) {
@@ -302,14 +469,17 @@ void StudioDocument::setSelectedId(const QString& value)
         if (selected_ != id) {
             selected_ = id;
             emit selectionChanged();
+            if (playing()) {
+                emit simulationChanged();
+            }
         }
-    });
+    }, true);
 }
 
 std::optional<StudioDocument::LocalTransform> StudioDocument::selectedTransform() const
 {
     if (selected_) {
-        const auto& world = document_->world();
+        const auto& world = displayWorld();
         if (const auto handle = world.find(*selected_)) {
             return world.localTransform(*handle).value_or(std::nullopt);
         }
@@ -337,7 +507,7 @@ bool StudioDocument::hasSelectedTransform() const
 QString StudioDocument::selectedParentId() const
 {
     if (selected_) {
-        const auto& world = document_->world();
+        const auto& world = displayWorld();
         if (const auto handle = world.find(*selected_)) {
             if (const auto parent = world.parent(*handle).value_or(std::nullopt)) {
                 return uuidText(world.uuid(*parent).value());
@@ -387,7 +557,7 @@ std::optional<QVector3D> StudioDocument::selectedWorldPosition() const
     if (!selected_) {
         return std::nullopt;
     }
-    const auto& world = document_->world();
+    const auto& world = displayWorld();
     const auto entity = world.find(*selected_);
     if (!entity) {
         return std::nullopt;
@@ -524,8 +694,12 @@ std::optional<StudioDocument::LocalTransform> StudioDocument::previewScaleSelect
 }
 
 template <class Operation>
-bool StudioDocument::attempt(Operation&& operation)
+bool StudioDocument::attempt(Operation&& operation, bool selectionOnly)
 {
+    if (playing() && !selectionOnly) {
+        setError(tr("Stop playback before editing the scene."));
+        return false;
+    }
     try {
         operation();
         setError({});
@@ -594,7 +768,7 @@ bool StudioDocument::placePrefab(const QUrl& file)
 QString StudioDocument::selectedMeshAsset() const
 {
     if (selected_) {
-        const auto& world = document_->world();
+        const auto& world = displayWorld();
         if (const auto entity = world.find(*selected_)) {
             if (const auto asset = world.meshAsset(*entity); asset && *asset) {
                 return uuidText(**asset);
@@ -612,14 +786,14 @@ std::vector<StudioDocument::MeshInstance> StudioDocument::meshInstances() const
 std::vector<StudioDocument::MeshInstance> StudioDocument::meshInstances(const QString& expectedId,
                                                                        const LocalTransform& preview) const
 {
-    const auto& world = document_->world();
+    const auto& world = displayWorld();
     const auto selected = selected_ && selectedId() == expectedId ? world.find(*selected_) : std::nullopt;
     return selected ? meshInstances(selected, &preview) : std::vector<MeshInstance>{};
 }
 
 std::vector<StudioDocument::MeshInstance> StudioDocument::selectedMeshInstancesLocal(const QString& expectedId) const
 {
-    const auto& world = document_->world();
+    const auto& world = displayWorld();
     const auto selected = selected_ && selectedId() == expectedId ? world.find(*selected_) : std::nullopt;
     return selected ? meshInstances(selected, nullptr) : std::vector<MeshInstance>{};
 }
@@ -627,7 +801,7 @@ std::vector<StudioDocument::MeshInstance> StudioDocument::selectedMeshInstancesL
 std::vector<StudioDocument::MeshInstance> StudioDocument::meshInstances(
     std::optional<kinetik::world::EntityHandle> edited, const LocalTransform* preview) const
 {
-    const auto& world = document_->world();
+    const auto& world = displayWorld();
     std::vector<MeshInstance> instances;
     const auto matrixFor = [&](const auto& entity) -> std::optional<kinetik::world::AffineMatrix> {
         if (edited && !preview) {
@@ -652,7 +826,7 @@ std::vector<StudioDocument::MeshInstance> StudioDocument::meshInstances(
 std::optional<std::array<double, 2>> StudioDocument::selectedColliderInterval(const QString& expectedId,
                                                                               std::size_t axis) const
 {
-    const auto& world = document_->world();
+    const auto& world = displayWorld();
     const auto selected = selected_ && selectedId() == expectedId ? world.find(*selected_) : std::nullopt;
     if (!selected || axis >= 3) {
         return std::nullopt;
@@ -691,7 +865,7 @@ bool StudioDocument::setSelectedMeshAsset(const QString& assetId)
 
 std::optional<kinetik::world::BoxHalfExtents> StudioDocument::selectedBox() const
 {
-    const auto& world = document_->world();
+    const auto& world = displayWorld();
     if (selected_) {
         if (const auto entity = world.find(*selected_)) {
             return world.boxCollider(*entity).value_or(std::nullopt);
@@ -739,7 +913,7 @@ bool StudioDocument::removeSelectedBoxCollider()
 
 std::optional<kinetik::world::RigidBody> StudioDocument::selectedBody() const
 {
-    const auto& world = document_->world();
+    const auto& world = displayWorld();
     const auto entity = selected_ ? world.find(*selected_) : std::nullopt;
     return entity ? world.rigidBody(*entity).value_or(std::nullopt) : std::nullopt;
 }
@@ -862,7 +1036,7 @@ bool StudioDocument::redo()
 
 void StudioDocument::rebuildHierarchy()
 {
-    const auto& world = document_->world();
+    const auto& world = displayWorld();
     std::map<std::optional<Uuid>, std::vector<Uuid>> children;
     world.forEach([&](const auto& entity, const auto& id) {
         const auto parent = world.parent(entity).value_or(std::nullopt);
