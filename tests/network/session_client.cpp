@@ -42,6 +42,8 @@ void run(const std::filesystem::path& directory, const char* endpoint, std::stri
         test::enableImpairment();
     }
     const auto timeout = Clock::now() + 20s;
+    // Keep all peers present across the first 5 s GNS rate sample on the load map.
+    const auto interactionDelay = roster.actors.size() == maxActors ? 6500ms : 2500ms;
     std::optional<Clock::time_point> started;
     std::optional<std::uint64_t> blockedSince;
     std::optional<std::uint64_t> stoppedSince;
@@ -50,7 +52,7 @@ void run(const std::filesystem::path& directory, const char* endpoint, std::stri
     bool braking = false;
     std::uint64_t previous = 0;
     while (Clock::now() < timeout) {
-        const bool interact = driver && !reconnect && !interacted && started && Clock::now() - *started >= 2500ms;
+        const bool interact = driver && !reconnect && !interacted && started && Clock::now() - *started >= interactionDelay;
         if (interact && !blocked) {
             throw std::runtime_error{"Driver did not stop against the intact barrier before interaction"};
         }

@@ -6,6 +6,8 @@ param(
     [string] $PackageDirectory,
     [ValidateRange(1, 65535)]
     [int] $Port = 28820,
+    [ValidateRange(2, 16)]
+    [int] $Participants = 2,
     [ValidateNotNullOrEmpty()]
     [string] $RemoteServer,
     [switch] $Impaired,
@@ -49,6 +51,7 @@ $summary = [ordered]@{
     Endpoint = $endpoint
     Remote = [bool] $RemoteServer
     Profile = $profileName
+    Participants = $Participants
     Negative = [bool] $Negative
     ManifestSha256 = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
     ClientSha256 = (Get-FileHash -LiteralPath $client -Algorithm SHA256).Hash
@@ -61,10 +64,10 @@ function Start-SessionChild([string] $Role, [string] $Executable, [string[]] $Ar
     return $child
 }
 
-function Start-SessionClient([string] $Role) {
+function Start-SessionClient([string] $Role, [string] $LogName = $Role) {
     $arguments = @($clientPackage, $endpoint, $Role)
     if ($Impaired) { $arguments += 'impaired' }
-    return Start-SessionChild $Role $client $arguments
+    return Start-SessionChild $LogName $client $arguments
 }
 
 function Wait-SessionStage([object[]] $Peers, [int] $TimeoutSeconds, [string] $ReadyMarker) {
@@ -102,8 +105,11 @@ try {
             Wait-SessionStage $probe 15
         }
     }
-    $observer = Start-SessionClient 'observer'
-    Wait-SessionStage $observer 12 'role=observer ready=1 generation=0'
+    $observers = @(for ($i = 1; $i -lt $Participants; ++$i) {
+        $name = if ($i -eq 1) { 'observer' } else { "observer-$i" }
+        Start-SessionClient 'observer' $name
+    })
+    Wait-SessionStage $observers 12 'role=observer ready=1 generation=0'
     $driver = Start-SessionClient 'driver'
     if ($Negative) {
         Wait-SessionStage $driver 12 'role=driver ready=1 generation=0'
@@ -111,14 +117,14 @@ try {
         Wait-SessionStage $occupied 15
         if ($driver.Process.HasExited) { throw 'The original driver left during the occupied-seat probe' }
     }
-    Wait-SessionStage @($observer, $driver) 25
+    Wait-SessionStage ($observers + $driver) 25
     $late = Start-SessionClient 'late'
     Wait-SessionStage $late 25
     $reconnect = Start-SessionClient 'reconnect'
     Wait-SessionStage $reconnect 25
     # Compare the authoritative stop with every view, including the first
     # snapshot received by the returning driver before reverse input.
-    foreach ($peer in $driver, $observer, $late, $reconnect) {
+    foreach ($peer in (@($driver) + $observers + @($late, $reconnect))) {
         if (-not $peer.CopyOut.Wait(5000)) { throw "Timed out reading $($peer.Role) position" }
         $output = Read-NetworkLog (Join-Path $logs "$($peer.Role).out")
         $field = if ($peer.Role -eq 'reconnect') { ' x=' } else { ' stopped_x=' }
