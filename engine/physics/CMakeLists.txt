@@ -33,3 +33,7 @@ FetchContent_MakeAvailable(jolt)
 add_library(kinetik-physics STATIC jolt_runtime.cpp)
 target_include_directories(kinetik-physics PUBLIC include)
 target_link_libraries(kinetik-physics PRIVATE Jolt)
+
+add_library(kinetik-box-geometry STATIC box_geometry.cpp)
+target_include_directories(kinetik-box-geometry PUBLIC include)
+target_link_libraries(kinetik-box-geometry PUBLIC kinetik-world kinetik-collision-format)

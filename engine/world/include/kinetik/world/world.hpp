@@ -44,6 +44,9 @@ enum class WorldError {
     parentCycle,
     transformOverflow,
     invalidCollider,
+    missingCollider,
+    invalidRigidBody,
+    movingBodyRequiresRoot,
     invalidName,
 };
 
@@ -58,6 +61,24 @@ struct LocalTransform {
 
 // Box half extents in local metres, centred at the entity origin.
 using BoxHalfExtents = std::array<float, 3>;
+
+enum class MotionType { staticBody, dynamic, kinematic };
+
+inline constexpr float minBodyMassKg = 0.001f;
+inline constexpr float maxBodyMassKg = 1'000'000.0f;
+inline constexpr float maxBodyFriction = 10.0f;
+
+// Authoring data only. Friction and restitution are dimensionless coefficients.
+// Mass is used by dynamic bodies. Continuous requests swept collision detection.
+struct RigidBody {
+    MotionType motion = MotionType::staticBody;
+    float massKg = 1.0f;
+    float friction = 0.5f;
+    float restitution = 0.0f;
+    bool continuous = false;
+
+    bool operator==(const RigidBody&) const = default;
+};
 
 inline constexpr std::size_t maxEntityNameBytes = 256;
 
@@ -97,10 +118,16 @@ public:
     [[nodiscard]] std::expected<void, WorldError> setMeshAsset(const EntityHandle& handle, std::optional<core::Uuid> asset);
     [[nodiscard]] std::expected<std::optional<core::Uuid>, WorldError> meshAsset(const EntityHandle& handle) const;
     // Assigns a box with finite, positive half extents, or clears it with nullopt.
-    // Assigning requires a Transform and follows the World mutation rules.
+    // Assigning requires a Transform. Remove any explicit rigid body before clearing its box.
     [[nodiscard]] std::expected<void, WorldError> setBoxCollider(const EntityHandle& handle,
                                                                 std::optional<BoxHalfExtents> halfExtents);
     [[nodiscard]] std::expected<std::optional<BoxHalfExtents>, WorldError> boxCollider(const EntityHandle& handle) const;
+    // A box without an explicit body is static. Assigning requires a collider and,
+    // for moving bodies, a root Transform. Mass and friction use the inclusive limits
+    // above, restitution is in [0, 1]. Reads return a copy. Failed writes preserve state.
+    [[nodiscard]] std::expected<void, WorldError> setRigidBody(const EntityHandle& handle,
+                                                              std::optional<RigidBody> body);
+    [[nodiscard]] std::expected<std::optional<RigidBody>, WorldError> rigidBody(const EntityHandle& handle) const;
     // Both entities need transforms. Clearing or changing the parent preserves local TRS.
     [[nodiscard]] std::expected<void, WorldError> setParent(const EntityHandle& child, std::optional<EntityHandle> parent);
     [[nodiscard]] std::expected<std::optional<EntityHandle>, WorldError> parent(const EntityHandle& child) const;

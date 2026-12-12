@@ -20,6 +20,8 @@ using kinetik::serialization::loadScene;
 using kinetik::serialization::saveScene;
 using kinetik::world::BoxHalfExtents;
 using kinetik::world::LocalTransform;
+using kinetik::world::MotionType;
+using kinetik::world::RigidBody;
 using kinetik::world::World;
 
 constexpr std::string_view sceneId = "01234567-89ab-cdef-1234-567890abcdef";
@@ -30,6 +32,8 @@ constexpr std::string_view namedId = "40000000-0000-0000-0000-000000000001";
 constexpr std::string_view assetId = "30000000-0000-0000-0000-000000000001";
 constexpr std::string_view validMesh = R"({"type":"kinetik.mesh","version":1,"asset":"30000000-0000-0000-0000-000000000001"})";
 constexpr std::string_view validBox = R"({"type":"kinetik.box_collider","version":1,"halfExtents":[1,2,3]})";
+constexpr std::string_view validBody = R"({"type":"kinetik.rigid_body","version":1,"motion":"dynamic",
+                                          "massKg":42,"friction":0.25,"restitution":0.5,"continuous":true})";
 constexpr std::string_view validName = R"({"type":"kinetik.name","version":1,"name":"Барьер 地図 🧪"})";
 constexpr std::string_view entityName = "Барьер 地図 🧪";
 constexpr BoxHalfExtents halfExtents{1, 2, 3};
@@ -98,6 +102,8 @@ void roundtrip(const std::filesystem::path& path)
     source.setParent(child, root).value();
     source.setMeshAsset(child, assetUuid).value();
     source.setBoxCollider(child, halfExtents).value();
+    constexpr RigidBody body{MotionType::staticBody, 2, 0.2f, 0.3f};
+    source.setRigidBody(child, body).value();
     source.setEntityName(child, std::string{entityName}).value();
     source.setEntityName(named, "Карта без Transform").value();
 
@@ -106,7 +112,8 @@ void roundtrip(const std::filesystem::path& path)
     const auto text = output.str();
     require(text.find("kinetik.transform") < text.find("kinetik.mesh") &&
                 text.find("kinetik.mesh") < text.find("kinetik.box_collider") &&
-                text.find("kinetik.box_collider") < text.find("kinetik.name"),
+                text.find("kinetik.box_collider") < text.find("kinetik.rigid_body") &&
+                text.find("kinetik.rigid_body") < text.find("kinetik.name"),
             "Scene components are not in canonical order");
     require(text.find("\"id\": \"" + std::string{childId}) < text.find("\"id\": \"" + std::string{emptyId}) &&
                 text.find("\"id\": \"" + std::string{emptyId}) < text.find("\"id\": \"" + std::string{parentId}),
@@ -130,6 +137,11 @@ void roundtrip(const std::filesystem::path& path)
     require(loaded.world->boxCollider(loadedChild).value() == halfExtents &&
                 !loaded.world->boxCollider(loadedEmpty).value(),
             "Scene load changed the box colliders");
+    require(loaded.world->rigidBody(loadedChild).value() == body && !loaded.world->rigidBody(loadedRoot).value(),
+            "Scene load changed body settings or attached a body implicitly");
+    loaded.world->setRigidBody(loadedChild, std::nullopt).value();
+    require(source.rigidBody(child).value() == body, "Scene copy mutated its source");
+    loaded.world->setRigidBody(loadedChild, body).value();
     require(loaded.world->entityName(loadedChild).value() == entityName &&
                 loaded.world->entityName(loadedNamed).value() == "Карта без Transform" &&
                 !loaded.world->localTransform(loadedNamed).value() && !loaded.world->entityName(loadedEmpty).value() &&
@@ -165,6 +177,7 @@ void prefabRoundtrip(const std::filesystem::path& path)
     require(!source.meshAsset(root).value(), "World did not clear the mesh");
     source.setMeshAsset(root, asset).value();
     source.setBoxCollider(root, halfExtents).value();
+    constexpr RigidBody driven{MotionType::kinematic, 13, 1.25f, 0.9f};
     source.setEntityName(root, std::string{entityName}).value();
     for (const auto invalid : {0.0f, -1.0f, std::numeric_limits<float>::infinity(),
                                std::numeric_limits<float>::quiet_NaN()}) {
@@ -176,6 +189,7 @@ void prefabRoundtrip(const std::filesystem::path& path)
     source.setBoxCollider(root, std::nullopt).value();
     require(!source.boxCollider(root).value(), "World did not clear the collider");
     source.setBoxCollider(root, halfExtents).value();
+    source.setRigidBody(root, driven).value();
     source.forEach([&](const auto& entity, const auto&) {
         const auto cleared = source.setMeshAsset(entity, std::nullopt);
         require(source.meshAsset(entity).value() == asset && !cleared && cleared.error() == WorldError::readInProgress,
@@ -195,11 +209,42 @@ void prefabRoundtrip(const std::filesystem::path& path)
             "Prefab load changed its UUID or mesh reference");
     require(loaded.world->boxCollider(loadedRoot).value() == halfExtents,
             "Prefab load changed its box collider");
+    require(loaded.world->rigidBody(loadedRoot).value() == driven,
+            "Prefab load changed its rigid body");
     require(loaded.world->entityName(loadedRoot).value() == entityName,
             "Prefab load changed its UTF-8 name");
     std::ostringstream savedAgain;
     kinetik::serialization::savePrefab(savedAgain, loaded.id, *loaded.world);
     require(savedAgain.view() == output.view(), "Prefab serialization was not canonical after roundtrip");
+}
+
+void rigidBodyInput(const std::filesystem::path& path)
+{
+    const auto bodyAndBox = std::string{validBody} + "," + std::string{validBox};
+    const auto scene = replace(validJson, R"("parent":null}])", R"("parent":null},)" + bodyAndBox + "]");
+    write(path, scene);
+    const auto loaded = loadScene(path);
+    const auto entity = loaded.world->find(parseUuid(parentId)).value();
+    constexpr RigidBody body{MotionType::dynamic, 42, 0.25f, 0.5f, true};
+    require(loaded.world->rigidBody(entity).value() == body, "Body depends on component order");
+    std::ostringstream output;
+    saveScene(output, loaded.id, *loaded.world);
+    write(path, output.view());
+    const auto copy = loadScene(path);
+    require(copy.world->rigidBody(copy.world->find(parseUuid(parentId)).value()).value() == body,
+            "Dynamic body did not survive a save and reload");
+    expectRejected(path, replace(scene, bodyAndBox, validBody), "requires a collider");
+    expectRejected(path, replace(scene, validBox, bodyAndBox), "duplicate scene component");
+    expectRejected(path, replace(scene, "dynamic", "unknown"), "Unknown rigid body motion");
+    expectRejected(path, replace(scene, "true", "1"), "continuous boolean");
+    expectRejected(path, replace(scene, "42", "false"), "must be a number");
+    expectRejected(path, replace(scene, "42", "1e40"), "float range");
+    expectRejected(path, replace(scene, "42", "0"), "Invalid rigid body");
+    expectRejected(path, replace(scene, "0.25", "-1"), "Invalid rigid body");
+    expectRejected(path, replace(scene, "0.5", "2"), "Invalid rigid body");
+    expectRejected(path, replace(scene, "friction", "drag"), "Invalid fields");
+    const auto child = replace(validJson, "}]", "}," + bodyAndBox + "]");
+    expectRejected(path, child, "requires a root Transform");
 }
 
 void nameComponent()
@@ -311,6 +356,7 @@ int main(int argc, char** argv) try
     roundtrip(directory / std::filesystem::path{u8"Проверка мира.json"});
     prefabRoundtrip(directory / std::filesystem::path{u8"Шаблон с мешем и коллизией.prefab.json"});
     nameComponent();
+    rigidBodyInput(directory / "body.json");
     rejectsInvalidInput(directory / "invalid.json");
     std::cout << "Scene roundtrip, Unicode paths and input validation passed\n";
     return EXIT_SUCCESS;

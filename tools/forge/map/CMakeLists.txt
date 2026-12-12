@@ -4,7 +4,7 @@ target_link_libraries(kinetik-forge-content-cache PRIVATE kinetik-core BLAKE3::b
 
 add_executable(kinetik-forge-map main.cpp map_collision.cpp visual_cache.cpp)
 target_link_libraries(kinetik-forge-map PRIVATE
-    kinetik-collision-format kinetik-scene-format kinetik-map-package
+    kinetik-box-geometry kinetik-collision-format kinetik-scene-format kinetik-map-package
     kinetik-forge-gltf kinetik-forge-registry kinetik-forge-texture kinetik-forge-content-cache)
 
 if(BUILD_TESTING)

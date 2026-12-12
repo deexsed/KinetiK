@@ -362,6 +362,9 @@ std::expected<void, WorldError> World::setBoxCollider(const EntityHandle& handle
         }
         registry.emplace_or_replace<BoxColliderComponent>(entity, BoxColliderComponent{*halfExtents});
     } else if (registry.all_of<BoxColliderComponent>(entity)) {
+        if (registry.all_of<RigidBody>(entity)) {
+            return std::unexpected{WorldError::missingCollider};
+        }
         registry.remove<BoxColliderComponent>(entity);
     }
     return {};
@@ -375,6 +378,49 @@ std::expected<std::optional<BoxHalfExtents>, WorldError> World::boxCollider(cons
     const auto& registry = std::as_const(impl_->registry);
     if (const auto* box = registry.try_get<BoxColliderComponent>(static_cast<entt::entity>(handle.key_))) {
         return box->halfExtents;
+    }
+    return std::nullopt;
+}
+
+std::expected<void, WorldError> World::setRigidBody(const EntityHandle& handle, std::optional<RigidBody> body)
+{
+    if (impl_->readers != 0) {
+        return std::unexpected{WorldError::readInProgress};
+    }
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    const auto entity = static_cast<entt::entity>(handle.key_);
+    auto& registry = impl_->registry;
+    if (!body) {
+        registry.remove<RigidBody>(entity);
+        return {};
+    }
+    if (!registry.all_of<BoxColliderComponent>(entity)) {
+        return std::unexpected{WorldError::missingCollider};
+    }
+    if ((body->motion != MotionType::staticBody && body->motion != MotionType::dynamic &&
+         body->motion != MotionType::kinematic) ||
+        !(body->massKg >= minBodyMassKg && body->massKg <= maxBodyMassKg) ||
+        !(body->friction >= 0.0f && body->friction <= maxBodyFriction) ||
+        !(body->restitution >= 0.0f && body->restitution <= 1.0f)) {
+        return std::unexpected{WorldError::invalidRigidBody};
+    }
+    if (body->motion != MotionType::staticBody && registry.get<TransformComponent>(entity).parent != entt::null) {
+        return std::unexpected{WorldError::movingBodyRequiresRoot};
+    }
+    registry.emplace_or_replace<RigidBody>(entity, *body);
+    return {};
+}
+
+std::expected<std::optional<RigidBody>, WorldError> World::rigidBody(const EntityHandle& handle) const
+{
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    const auto& registry = std::as_const(impl_->registry);
+    if (const auto* body = registry.try_get<RigidBody>(static_cast<entt::entity>(handle.key_))) {
+        return *body;
     }
     return std::nullopt;
 }
@@ -429,6 +475,10 @@ std::expected<void, WorldError> World::setParent(const EntityHandle& child, std:
         }
         parentEntity = static_cast<entt::entity>(parent->key_);
         const auto childEntity = static_cast<entt::entity>(child.key_);
+        if (const auto* body = impl_->registry.try_get<RigidBody>(childEntity);
+            body && body->motion != MotionType::staticBody) {
+            return std::unexpected{WorldError::movingBodyRequiresRoot};
+        }
         for (auto ancestor = parentEntity; ancestor != entt::null;
              ancestor = impl_->registry.get<TransformComponent>(ancestor).parent) {
             if (ancestor == childEntity) {

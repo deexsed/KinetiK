@@ -96,6 +96,57 @@ void localTransform()
     require(world.localTransform(entity).value() == local, "Invalid TRS changed the stored transform");
 }
 
+void rigidBodyOwnership()
+{
+    using namespace kinetik::world;
+    World world;
+    const auto entity = createWithTransform(world, 1);
+    const auto parent = createWithTransform(world, 2);
+    constexpr BoxHalfExtents box{1, 2, 3};
+    constexpr RigidBody dynamic{MotionType::dynamic, 42.0f, 0.7f, 0.15f, true};
+    expectError(world.setRigidBody(entity, dynamic), WorldError::missingCollider, "Body without a collider accepted");
+    world.setBoxCollider(entity, box).value();
+    require(!world.rigidBody(entity).value(), "Collider created an explicit body");
+    world.setRigidBody(entity, dynamic).value();
+    auto copy = world.rigidBody(entity).value().value();
+    copy.massKg = 0.0f;
+    const auto inf = std::numeric_limits<float>::infinity();
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    for (const auto invalid : {copy, RigidBody{.motion = static_cast<MotionType>(99)},
+                               RigidBody{.massKg = maxBodyMassKg + 1}, RigidBody{.massKg = nan},
+                               RigidBody{.friction = -1}, RigidBody{.friction = maxBodyFriction + 1},
+                               RigidBody{.friction = inf}, RigidBody{.restitution = -1},
+                               RigidBody{.restitution = 1.01f}, RigidBody{.restitution = nan}}) {
+        expectError(world.setRigidBody(entity, invalid), WorldError::invalidRigidBody, "Invalid body accepted");
+        require(world.rigidBody(entity).value() == dynamic, "Invalid body changed existing settings");
+    }
+    expectError(world.setBoxCollider(entity, std::nullopt), WorldError::missingCollider, "Body lost its collider");
+    expectError(world.setParent(entity, parent), WorldError::movingBodyRequiresRoot, "Moving child accepted");
+    require(world.boxCollider(entity).value() == box && !world.parent(entity).value(), "Failed write changed entity");
+    world.forEach([&](const auto&, const auto&) {
+        expectError(world.setRigidBody(entity, std::nullopt), WorldError::readInProgress, "Body changed during read");
+        require(world.rigidBody(entity).value() == dynamic, "Body lost during read");
+    });
+    constexpr RigidBody fixed{MotionType::staticBody, minBodyMassKg, 0.0f, 0.0f};
+    constexpr RigidBody driven{MotionType::kinematic, maxBodyMassKg, maxBodyFriction, 1.0f};
+    world.setRigidBody(entity, fixed).value();
+    world.setParent(entity, parent).value();
+    expectError(world.setRigidBody(entity, driven), WorldError::movingBodyRequiresRoot, "Kinematic child accepted");
+    require(world.rigidBody(entity).value() == fixed, "Failed motion change replaced static settings");
+    world.setParent(entity, std::nullopt).value();
+    world.setRigidBody(entity, driven).value();
+    world.setRigidBody(entity, std::nullopt).value();
+    require(!world.rigidBody(entity).value() && world.boxCollider(entity).value() == box,
+            "Removing body failed to preserve the collider");
+    world.setRigidBody(entity, dynamic).value();
+    world.requestDestroy(entity).value();
+    require(world.flush().value() == 1, "Failed to release the body owner");
+    const auto replacement = createWithTransform(world, 1);
+    expectError(world.rigidBody(entity), WorldError::invalidEntity, "Stale handle read a body");
+    expectError(world.setRigidBody(entity, fixed), WorldError::invalidEntity, "Stale handle wrote a body");
+    require(!world.rigidBody(replacement).value(), "Replacement inherited stale body data");
+}
+
 void hierarchyAndDeferredDestruction()
 {
     World world;
@@ -197,6 +248,7 @@ int main()
 {
     try {
         localTransform();
+        rigidBodyOwnership();
         hierarchyAndDeferredDestruction();
         invalidHandlesAndOverflow();
         return EXIT_SUCCESS;

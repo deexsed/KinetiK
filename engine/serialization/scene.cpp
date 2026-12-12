@@ -45,6 +45,7 @@ struct EntityRecord {
     std::optional<TransformRecord> transform;
     std::optional<core::Uuid> meshAsset;
     std::optional<world::BoxHalfExtents> boxCollider;
+    std::optional<world::RigidBody> rigidBody;
     std::optional<std::string> name;
 };
 
@@ -98,6 +99,23 @@ core::Uuid readUuid(const Json& value)
     return core::parseUuid(value.get_ref<const std::string&>());
 }
 
+float readFloat(const Json& item)
+{
+    if (!item.is_number()) {
+        throw std::runtime_error{"Scene component value must be a number"};
+    }
+    const auto number = item.get<double>();
+    constexpr auto maxFloat = static_cast<double>(std::numeric_limits<float>::max());
+    if (!std::isfinite(number) || number < -maxFloat || number > maxFloat) {
+        throw std::runtime_error{"Scene component number is out of float range"};
+    }
+    const auto result = static_cast<float>(number);
+    if (result == 0.0f && number != 0.0) {
+        throw std::runtime_error{"Scene component number is out of float range"};
+    }
+    return result;
+}
+
 template <std::size_t Count>
 std::array<float, Count> readVector(const Json& input)
 {
@@ -105,22 +123,27 @@ std::array<float, Count> readVector(const Json& input)
         throw std::runtime_error{"Invalid scene component vector length"};
     }
     std::array<float, Count> result{};
-    constexpr auto maxFloat = static_cast<double>(std::numeric_limits<float>::max());
-    for (std::size_t i = 0; i < result.size(); ++i) {
-        const auto& item = input[i];
-        if (!item.is_number()) {
-            throw std::runtime_error{"Scene component vector value must be a number"};
-        }
-        const auto number = item.get<double>();
-        if (!std::isfinite(number) || number < -maxFloat || number > maxFloat) {
-            throw std::runtime_error{"Scene component vector number is out of float range"};
-        }
-        result[i] = static_cast<float>(number);
-        if (result[i] == 0.0f && number != 0.0) {
-            throw std::runtime_error{"Scene component vector number is out of float range"};
-        }
-    }
+    std::ranges::transform(input, result.begin(), readFloat);
     return result;
+}
+
+constexpr std::array<std::string_view, 3> motionNames{"static", "dynamic", "kinematic"};
+
+world::RigidBody readRigidBody(const Json& component)
+{
+    requireFields(component, {"type", "version", "motion", "massKg", "friction", "restitution", "continuous"},
+                  "the rigid body component");
+    const auto& motion = component.at("motion");
+    const auto& continuous = component.at("continuous");
+    if (!motion.is_string() || !continuous.is_boolean()) {
+        throw std::runtime_error{"Rigid body requires a motion string and a continuous boolean"};
+    }
+    const auto found = std::ranges::find(motionNames, motion.get_ref<const std::string&>());
+    if (found == motionNames.end()) {
+        throw std::runtime_error{"Unknown rigid body motion"};
+    }
+    return {static_cast<world::MotionType>(found - motionNames.begin()), readFloat(component.at("massKg")),
+            readFloat(component.at("friction")), readFloat(component.at("restitution")), continuous.get<bool>()};
 }
 
 TransformRecord readTransform(const Json& component)
@@ -145,7 +168,8 @@ std::vector<EntityRecord> readEntities(const Json& entities)
         if (!components.is_array() || components.size() > world::componentSchemas.size()) {
             throw std::runtime_error{"Invalid or duplicate scene component"};
         }
-        EntityRecord record{readUuid(entity.at("id")), std::nullopt, std::nullopt, std::nullopt, std::nullopt};
+        EntityRecord record{};
+        record.id = readUuid(entity.at("id"));
         for (const auto& component : components) {
             const auto type = component.find("type");
             if (type == component.end()) {
@@ -179,6 +203,12 @@ std::vector<EntityRecord> readEntities(const Json& entities)
                 }
                 requireFields(component, {"type", "version", "halfExtents"}, "the box collider component");
                 record.boxCollider = readVector<3>(component.at("halfExtents"));
+                break;
+            case world::ComponentKind::rigidBody:
+                if (record.rigidBody) {
+                    throw std::runtime_error{"Invalid or duplicate scene component"};
+                }
+                record.rigidBody = readRigidBody(component);
                 break;
             case world::ComponentKind::name:
                 if (record.name) {
@@ -226,6 +256,13 @@ std::unique_ptr<world::World> makeWorld(const std::vector<EntityRecord>& records
                                              : "Box collider requires finite, positive half extents"};
             }
         }
+        if (const auto& body = records[i].rigidBody; body) {
+            if (const auto set = result->setRigidBody(handles[i], body); !set) {
+                throw std::runtime_error{set.error() == world::WorldError::missingCollider
+                                             ? "Rigid body requires a collider"
+                                             : "Invalid rigid body mass, friction or restitution"};
+            }
+        }
         if (const auto& name = records[i].name; name && !result->setEntityName(handles[i], name)) {
             throw std::runtime_error{"Invalid entity name: expected nonempty, bounded, single-line UTF-8 text"};
         }
@@ -240,6 +277,9 @@ std::unique_ptr<world::World> makeWorld(const std::vector<EntityRecord>& records
             throw std::runtime_error{"Scene transform references an unknown parent UUID"};
         }
         if (const auto attached = result->setParent(handles[i], parent); !attached) {
+            if (attached.error() == world::WorldError::movingBodyRequiresRoot) {
+                throw std::runtime_error{"Moving rigid body requires a root Transform"};
+            }
             throw std::runtime_error{attached.error() == world::WorldError::parentCycle
                                          ? "Scene transform parent cycle"
                                          : "Invalid scene transform parent"};
@@ -267,11 +307,15 @@ std::vector<EntityRecord> readWorldEntities(const world::World& source)
         if (!collider) {
             throw std::runtime_error{"Cannot read scene box collider"};
         }
+        const auto body = source.rigidBody(entity);
+        if (!body) {
+            throw std::runtime_error{"Cannot read scene rigid body"};
+        }
         auto name = source.entityName(entity);
         if (!name) {
             throw std::runtime_error{"Cannot read scene entity name"};
         }
-        EntityRecord record{id, std::nullopt, *meshAsset, *collider, std::move(*name)};
+        EntityRecord record{id, std::nullopt, *meshAsset, *collider, *body, std::move(*name)};
         if (*transform) {
             record.transform = TransformRecord{**transform, std::nullopt};
             const auto parent = source.parent(entity);
@@ -310,6 +354,12 @@ Json writeEntities(const std::vector<EntityRecord>& records)
         if (const auto& box = record.boxCollider) {
             components.push_back({{"type", world::boxColliderSchema.id}, {"version", world::boxColliderSchema.version},
                                   {"halfExtents", *box}});
+        }
+        if (const auto& body = record.rigidBody) {
+            components.push_back({{"type", world::rigidBodySchema.id}, {"version", world::rigidBodySchema.version},
+                                  {"motion", motionNames.at(static_cast<std::size_t>(body->motion))},
+                                  {"massKg", body->massKg}, {"friction", body->friction},
+                                  {"restitution", body->restitution}, {"continuous", body->continuous}});
         }
         if (const auto& name = record.name) {
             components.push_back({{"type", world::nameSchema.id}, {"version", world::nameSchema.version}, {"name", *name}});
