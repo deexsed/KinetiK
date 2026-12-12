@@ -11,9 +11,32 @@
 
 namespace kinetik::rendering {
 
-// Retain room for editor guides alongside a full map of box colliders.
+// Retain room for editor guides alongside a full map of box colliders and local debris.
 inline constexpr std::size_t debugBoxVertices = 24;
-inline constexpr std::size_t maxDebugVertices = 2048 + 4096 * debugBoxVertices;
+inline constexpr std::size_t maxCosmeticDebris = 256;
+inline constexpr std::size_t maxDebugVertices = 2048 + (4096 + maxCosmeticDebris) * debugBoxVertices;
+
+namespace detail {
+
+// Rotate by q * p * inverse(q), compensating for float rounding in a validated unit quaternion.
+inline std::array<double, 3> rotateBoxOffset(const std::array<float, 4>& rotation,
+                                              const std::array<float, 3>& offset) noexcept
+{
+    const double i = rotation[0], j = rotation[1], k = rotation[2], w = rotation[3];
+    const auto cross = [=](const auto& p) {
+        return std::array{j * p[2] - k * p[1], k * p[0] - i * p[2], i * p[1] - j * p[0]};
+    };
+    const auto first = cross(offset);
+    const auto second = cross(first);
+    const auto scale = 2.0 / (i * i + j * j + k * k + w * w);
+    std::array<double, 3> result;
+    for (std::size_t axis = 0; axis < result.size(); ++axis) {
+        result[axis] = offset[axis] + scale * (w * first[axis] + second[axis]);
+    }
+    return result;
+}
+
+} // namespace detail
 
 struct DebugVertex {
     std::array<float, 3> position;
@@ -68,19 +91,10 @@ public:
         }
         const auto& [x, y, z] = halfExtents;
         auto points = corners({-x, -y, -z}, halfExtents);
-        // Rotate by q * p * inverse(q), compensating for float rounding in a unit quaternion.
-        const auto cross = [i = double{rotation[0]}, j = double{rotation[1]}, k = double{rotation[2]}](const auto& p) {
-            return std::array{
-                j * p[2] - k * p[1],
-                k * p[0] - i * p[2],
-                i * p[1] - j * p[0]};
-        };
         for (auto& point : points) {
-            const auto first = cross(point);
-            const auto second = cross(first);
+            const auto rotated = detail::rotateBoxOffset(rotation, point);
             for (std::size_t axis = 0; axis < point.size(); ++axis) {
-                const auto rotated = point[axis] + (2.0 / normSquared) * (rotation[3] * first[axis] + second[axis]);
-                const auto world = center[axis] + rotated;
+                const auto world = center[axis] + rotated[axis];
                 if (std::abs(world) > std::numeric_limits<float>::max()) {
                     return false;
                 }

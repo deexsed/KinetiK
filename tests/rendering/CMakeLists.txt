@@ -15,3 +15,8 @@ target_link_libraries(kinetik-debug-draw-tests PRIVATE kinetik-rendering-debug-d
 
 add_test(NAME rendering.debug-draw COMMAND kinetik-debug-draw-tests)
 set_tests_properties(rendering.debug-draw PROPERTIES TIMEOUT 15)
+
+add_executable(kinetik-debris-tests cosmetic_debris.cpp)
+target_link_libraries(kinetik-debris-tests PRIVATE kinetik-rendering-debug-draw kinetik-world kinetik-collision-format)
+add_test(NAME rendering.cosmetic-debris COMMAND kinetik-debris-tests)
+set_tests_properties(rendering.cosmetic-debris PROPERTIES TIMEOUT 15)
