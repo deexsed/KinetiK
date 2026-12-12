@@ -508,30 +508,37 @@ bool editInspectorField(QQuickWindow& window, const char* fieldName, const char*
     return true;
 }
 
+bool clickControl(QQuickWindow& window, const char* name)
+{
+    auto* control = window.findChild<QQuickItem*>(QString::fromLatin1(name));
+    if (!control || !control->isVisible() || !control->isEnabled()) {
+        qCritical("Unavailable Studio control: %s", name);
+        return false;
+    }
+    clickItem(window, *control);
+    return true;
+}
+
+bool scrollInspector(QQuickWindow& window, bool bottom)
+{
+    auto* scroll = window.findChild<QQuickItem*>(QStringLiteral("inspectorScroll"));
+    auto* content = scroll ? scroll->property("contentItem").value<QQuickItem*>() : nullptr;
+    if (!content || !waitForPreview(window)) {
+        return false;
+    }
+    const auto end = content->property("contentHeight").toDouble() - content->height();
+    return content->setProperty("contentY", bottom ? qMax(0.0, end) : 0.0) && waitForPreview(window);
+}
+
 bool exerciseBodyInspector(QQuickWindow& window, StudioDocument& document)
 {
     const auto previous = document.selectedId();
     const auto originalCount = document.rowCount();
-    auto* scroll = window.findChild<QQuickItem*>(QStringLiteral("inspectorScroll"));
-    auto* content = scroll ? scroll->property("contentItem").value<QQuickItem*>() : nullptr;
-    if (!content || !document.createEntity(false)) {
+    if (!document.createEntity(false)) {
         return false;
     }
-    const auto scrollToEnd = [&] {
-        if (!waitForPreview(window)) {
-            return false;
-        }
-        const auto bottom = content->property("contentHeight").toDouble() - content->height();
-        return content->setProperty("contentY", qMax(0.0, bottom)) && waitForPreview(window);
-    };
-    const auto click = [&](const char* name) {
-        auto* control = window.findChild<QQuickItem*>(QString::fromLatin1(name));
-        if (!control || !control->isVisible() || !control->isEnabled()) {
-            return false;
-        }
-        clickItem(window, *control);
-        return true;
-    };
+    const auto scrollToEnd = [&] { return scrollInspector(window, true); };
+    const auto click = [&](const char* name) { return clickControl(window, name); };
     const bool added = scrollToEnd() && click("addBoxColliderControl") && document.hasSelectedBoxCollider() &&
         scrollToEnd() && click("addRigidBodyControl") && document.hasSelectedRigidBody() &&
         document.selectedBodyMotion() == StudioDocument::DynamicBody;
@@ -553,7 +560,7 @@ bool exerciseBodyInspector(QQuickWindow& window, StudioDocument& document)
         return false;
     }
     document.setSelectedId(previous);
-    return document.selectedId() == previous && content->setProperty("contentY", 0.0);
+    return document.selectedId() == previous && scrollInspector(window, false);
 }
 
 bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
@@ -581,6 +588,99 @@ bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
     const QTemporaryDir directory;
     return rotated && scaled && rotationHistory && scaleHistory && directory.isValid() &&
            document.saveScene(QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка инспектора.json"))));
+}
+
+bool authorSegment(QQuickWindow& window, StudioDocument& document)
+{
+    auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
+    if (!viewport) {
+        return false;
+    }
+    viewport->resetCamera();
+    const auto red = [&] { return renderedRedRows(*viewport, viewport->width() / 2).has_value(); };
+    if (!scrollInspector(window, false) || !red() || !clickControl(window, "surfaceFinishControl")) {
+        return false;
+    }
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTest::keyClick(&window, Qt::Key_Return);
+    const bool material = document.selectedSurfaceFinish() == 1 && waitForPreview(window) && !red() &&
+        document.undo() && waitForPreview(window) && red() && document.redo() && waitForPreview(window) && !red();
+    const bool segment = material && scrollInspector(window, true) && clickControl(window, "addBoxColliderControl") &&
+        scrollInspector(window, true) && clickControl(window, "addSegmentControl") && scrollInspector(window, true) &&
+        editInspectorField(window, "segmentHealth", "applySegmentControl", QStringLiteral("75")) &&
+        document.selectedSegmentHealth() == 75 &&
+        editInspectorField(window, "segmentDebrisCount", "applySegmentControl", QStringLiteral("12")) &&
+        document.selectedSegmentDebrisCount() == 12 && scrollInspector(window, false);
+    qInfo("material_pixels_undo_redo=%d segment_authored=%d", material, segment);
+    return segment;
+}
+
+bool exerciseDestruction(QQuickWindow& window, Viewport& viewport, StudioDocument& document,
+                         const QString& source, const QString& cargo)
+{
+    document.setSelectedId(source);
+    const auto click = [&](const char* name) { return clickControl(window, name); };
+    const auto red = [&] { return renderedRedRows(viewport, viewport.width() / 2).has_value(); };
+    if (!waitForPreview(window) || !red() || !click("playControl") || !waitForPreview(window) ||
+        !click("pauseControl") || !document.paused()) {
+        qCritical("Could not pause destruction scene: playing=%d paused=%d", document.playing(), document.paused());
+        return false;
+    }
+    const auto step = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            if (!document.singleStep()) {
+                return false;
+            }
+        }
+        return waitForPreview(window);
+    };
+    const auto cargoHeight = [&] {
+        document.setSelectedId(cargo);
+        const auto height = document.selectedPosition().y();
+        document.setSelectedId(source);
+        return height;
+    };
+    if (!step(90)) {
+        return false;
+    }
+    const auto supported = cargoHeight();
+    if (std::abs(supported - 0.7f) > 0.03f || !waitForPreview(window) ||
+        !click("damageSegmentControl") || document.runtimeSegmentHealth() != 50 || !red() ||
+        !click("breakSegmentControl") || document.runtimeSegmentHealth() != 0 || !step(6) || red()) {
+        qCritical("Damage preview failed: supported=%f health=%d", supported, document.runtimeSegmentHealth());
+        return false;
+    }
+    const auto debrisPixels = [&] {
+        const auto capture = viewport.grabToImage();
+        if (!capture || !QTest::qWaitFor([&] { return !capture->image().isNull(); }, 2500)) {
+            return -1;
+        }
+        const auto image = capture->image();
+        int count = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const auto p = image.pixel(x, y);
+                count += qRed(p) > 175 && qGreen(p) > 120 && qRed(p) > qGreen(p) + 12 &&
+                         qGreen(p) > qBlue(p) + 30;
+            }
+        }
+        return count;
+    };
+    const auto pieces = debrisPixels();
+    if (!step(72)) {
+        return false;
+    }
+    const auto expired = debrisPixels();
+    const auto fallen = cargoHeight();
+    qInfo("segment_support_y=%.3f fallen_y=%.3f debris_pixels=%d expired=%d", supported, fallen, pieces, expired);
+    if (expired < 0 || pieces < expired + 12 || fallen >= -1 || !click("restartControl") ||
+        document.runtimeSegmentHealth() != 75 || !waitForPreview(window) || !red() || !click("stopControl") ||
+        document.dirty() || document.selectedId() != source || document.selectedSegmentHealth() != 75 ||
+        document.selectedSegmentDebrisCount() != 12 || cargoHeight() != 2.0f) {
+        return false;
+    }
+    qInfo("segment_break_restart_stop=1 editor_restored=1");
+    return true;
 }
 
 bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets, QString& boxAsset,
@@ -810,7 +910,7 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
             }
             qInfo("asset_preview=1 returned_to_scene=1");
             auto* assign = find("assignMeshControl");
-            if (!assign || !document.createEntity(false)) {
+            if (!assign || (verifyRedBox && !document.newScene()) || !document.createEntity(false)) {
                 return false;
             }
             QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, list->mapToScene({12, 14}).toPoint());
@@ -829,13 +929,25 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
                 ? QUrl::fromLocalFile(directory.filePath(QStringLiteral("Карта с мешем.json"))) : mapOutput;
             if ((verifyTextures && (!document.setSelectedScale(authoredScale, authoredScale, authoredScale) ||
                                    !document.setSelectedPosition(0.0, authoredHeight, 0.0))) ||
-                !document.setSelectedBoxCollider(boxExtents[0], boxExtents[1], boxExtents[2]) || !document.savePrefab(prefab) ||
+                !(verifyRedBox ? authorSegment(window, document)
+                              : document.setSelectedBoxCollider(boxExtents[0], boxExtents[1], boxExtents[2])) ||
+                !document.savePrefab(prefab) ||
                 !document.placePrefab(prefab) || document.selectedMeshAsset() != asset ||
                 !document.hasSelectedBoxCollider() || !document.setSelectedPosition(1.8, authoredHeight, 0.0)) {
                 qCritical().noquote() << document.errorMessage();
                 return false;
             }
             const auto placed = document.selectedId();
+            QString cargo;
+            if (verifyRedBox) {
+                document.setSelectedId(source);
+                if (!document.setSelectedSurfaceFinish(source, 0) || !document.createEntity(false) ||
+                    !document.setSelectedPosition(0, 2, 0) || !document.setSelectedBoxCollider(0.2, 0.2, 0.2) ||
+                    !document.setSelectedRigidBody(document.selectedId(), StudioDocument::DynamicBody, 1, 0.5, 0, false)) {
+                    return false;
+                }
+                cargo = document.selectedId();
+            }
             if (placed == source || !document.saveScene(map) || !document.openScene(map) ||
                 document.meshInstances().size() != 2) {
                 return false;
@@ -851,6 +963,15 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
             viewport->resetCamera();
             if (verifyRedBox) {
                 if (!QTest::qWaitFor([&] { return assets.sceneMeshes().size() == 1; }, deadline)) {
+                    return false;
+                }
+                if (document.selectedSurfaceFinish() != 1 || document.selectedSegmentHealth() != 75 ||
+                    !exerciseDestruction(window, *viewport, document, source, cargo)) {
+                    qCritical("Destruction exercise failed");
+                    return false;
+                }
+                document.setSelectedId(placed);
+                if (!document.setSelectedSurfaceFinish(placed, 0)) {
                     return false;
                 }
                 const auto pixels = (viewport->size() * window.effectiveDevicePixelRatio()).toSize().expandedTo({1, 1});
@@ -935,15 +1056,7 @@ bool exercisePlay(QQuickWindow& window, StudioDocument& document, const QString&
         return false;
     }
     viewport->resetCamera();
-    const auto click = [&](const char* name) {
-        auto* button = window.findChild<QQuickItem*>(QString::fromLatin1(name));
-        if (!button || !button->isVisible() || !button->isEnabled()) {
-            qCritical("Unavailable simulation control: %s", name);
-            return false;
-        }
-        clickItem(window, *button);
-        return true;
-    };
+    const auto click = [&](const char* name) { return clickControl(window, name); };
     const auto bodyY = [&]() -> double {
         if (!waitForPreview(window)) {
             return -1;
@@ -1076,25 +1189,33 @@ int main(int argc, char** argv) try
     const QCommandLineOption sceneOption{QStringLiteral("scene"), QStringLiteral("Open an existing scene"), QStringLiteral("file")};
     const QCommandLineOption assetsOption{QStringLiteral("asset-root"), QStringLiteral("Open a source asset folder"),
                                          QStringLiteral("directory")};
+    const QCommandLineOption projectOption{QStringLiteral("exercise-project"),
+        QStringLiteral("Exercise creation or reopening of a Studio project"), QStringLiteral("directory")};
     const QCommandLineOption mapOutputOption{QStringLiteral("exercise-map-output"),
         QStringLiteral("Save the map built by the asset exercise"), QStringLiteral("file")};
     const QCommandLineOption importOption{QStringLiteral("exercise-import"),
         QStringLiteral("Import a model into an empty asset registry during the exercise"), QStringLiteral("file")};
-    parser.addOptions({exerciseOption, debugOption, sceneOption, assetsOption, mapOutputOption, importOption});
+    parser.addOptions({exerciseOption, debugOption, sceneOption, assetsOption, projectOption, mapOutputOption, importOption});
     parser.process(app);
     const bool exercising = parser.isSet(exerciseOption);
+    const bool projectExercise = parser.isSet(projectOption);
+    if (projectExercise && (!exercising || parser.isSet(assetsOption) || parser.value(projectOption).isEmpty())) {
+        qCritical("Use --exercise-project with --exercise and a project directory only");
+        return EXIT_FAILURE;
+    }
+    const bool hasAssetSource = projectExercise || parser.isSet(assetsOption);
     QUrl importSource;
     if (parser.isSet(importOption)) {
-        if (!exercising || !parser.isSet(assetsOption) || parser.value(importOption).isEmpty()) {
-            qCritical("Import exercise requires --exercise and --asset-root");
+        if (!exercising || !hasAssetSource || parser.value(importOption).isEmpty()) {
+            qCritical("Import exercise requires --exercise and an asset source");
             return EXIT_FAILURE;
         }
         importSource = QUrl::fromLocalFile(parser.value(importOption));
     }
     QUrl mapOutput;
     if (parser.isSet(mapOutputOption)) {
-        if (!exercising || !parser.isSet(assetsOption) || parser.value(mapOutputOption).isEmpty()) {
-            qCritical("Map exercise output requires --exercise and --asset-root");
+        if (!exercising || !hasAssetSource || parser.value(mapOutputOption).isEmpty()) {
+            qCritical("Map exercise output requires --exercise and an asset source");
             return EXIT_FAILURE;
         }
         mapOutput = QUrl::fromLocalFile(parser.value(mapOutputOption));
@@ -1138,7 +1259,18 @@ int main(int argc, char** argv) try
             assets.clearPreview();
         }
     });
-    if (parser.isSet(assetsOption)) {
+    if (projectExercise) {
+        const QFileInfo folder{parser.value(projectOption)};
+        const bool exists = folder.exists();
+        const bool started = exists
+            ? assets.openProject(QUrl::fromLocalFile(folder.absoluteFilePath() + QStringLiteral("/project.kinproj")))
+            : assets.createProject(QUrl::fromLocalFile(folder.absolutePath()), folder.fileName());
+        if (!started || !QTest::qWaitFor([&] { return !assets.busy(); }, 30000) || assets.projectId().isEmpty()) {
+            qCritical("Could not prepare Studio project");
+            return EXIT_FAILURE;
+        }
+        qInfo().noquote() << (exists ? "project_opened=" : "project_created=") << assets.projectId();
+    } else if (parser.isSet(assetsOption)) {
         assets.openRoot(QUrl::fromLocalFile(QFileInfo{parser.value(assetsOption)}.absoluteFilePath()));
     }
     if (parser.isSet(sceneOption) && !document.openScene(QUrl::fromLocalFile(QFileInfo{parser.value(sceneOption)}.absoluteFilePath()))) {
