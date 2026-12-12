@@ -799,22 +799,13 @@ std::optional<unsigned> runSandbox(const SandboxOptions& options, const ClientMa
     if (!window) {
         throw std::runtime_error{SDL_GetError()};
     }
-    int displayCount = 0;
-    const std::unique_ptr<SDL_DisplayID, decltype(&SDL_free)> displays{
-        SDL_GetDisplays(&displayCount), SDL_free};
-    if (!displays) {
+    const auto primary = SDL_GetPrimaryDisplay();
+    if (!primary) {
         throw std::runtime_error{SDL_GetError()};
     }
-    if (displayCount > 1) {
-        const auto primary = SDL_GetPrimaryDisplay();
-        const auto secondary = std::find_if(displays.get(), displays.get() + displayCount,
-                                            [primary](auto display) { return display != primary; });
-        if (secondary != displays.get() + displayCount) {
-            const auto centered = SDL_WINDOWPOS_CENTERED_DISPLAY(*secondary);
-            if (!SDL_SetWindowPosition(window.get(), centered, centered)) {
-                throw std::runtime_error{SDL_GetError()};
-            }
-        }
+    const auto centered = SDL_WINDOWPOS_CENTERED_DISPLAY(primary);
+    if (!SDL_SetWindowPosition(window.get(), centered, centered)) {
+        throw std::runtime_error{SDL_GetError()};
     }
     if (!SDL_ShowWindow(window.get())) {
         throw std::runtime_error{SDL_GetError()};

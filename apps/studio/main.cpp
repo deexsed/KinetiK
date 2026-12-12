@@ -1338,14 +1338,7 @@ int main(int argc, char** argv) try
         window->setPersistentGraphics(false);
         window->setPersistentSceneGraph(false);
         window->setVulkanInstance(&instance);
-        auto* targetScreen = QGuiApplication::primaryScreen();
-        for (auto* screen : QGuiApplication::screens()) {
-            if (screen != QGuiApplication::primaryScreen()) {
-                targetScreen = screen;
-                break;
-            }
-        }
-        if (targetScreen) {
+        if (auto* targetScreen = QGuiApplication::primaryScreen()) {
             const auto available = targetScreen->availableGeometry();
             window->setScreen(targetScreen);
             window->resize(workspace.windowSize.boundedTo(available.size().expandedTo(minimum)));
