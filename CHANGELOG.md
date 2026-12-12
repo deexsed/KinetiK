@@ -4,11 +4,13 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
 ### Added
 
 - Реестр Forge с постоянными UUID и вкладка Assets в Studio.
 - Импорт статической геометрии glTF с внешними буферами и трансформациями узлов.
-- Предпросмотр glTF с непрозрачными однотонными материалами во Vulkan viewport Studio.
+- Предпросмотр glTF во Vulkan viewport Studio и проверка раскладки SPIR-V при сборке.
 - Сохранение и размещение иерархий prefab в Studio с Undo/Redo.
 - Привязка glTF-мешей к сущностям и prefab по UUID ресурса.
 - Редактирование Box Collider в Studio и сохранение коллайдеров в сценах и prefab.
@@ -60,7 +62,8 @@
 
 - Phase 0. Основа репозитория, CMake-пресеты, общий Core, Windows Sandbox и Linux headless Server.
 
-[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/deexsed/KinetiK/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/deexsed/KinetiK/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/deexsed/KinetiK/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/deexsed/KinetiK/compare/v0.2.0-preview.1...v0.3.0

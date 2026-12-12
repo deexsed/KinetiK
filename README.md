@@ -4,7 +4,7 @@
 
 ## Windows x64
 
-Из x64 Native Tools Command Prompt, в корне проекта. В PATH нужны CMake 3.25+ и Ninja. Visual Studio устанавливает Ninja с компонентом C++ CMake Tools. Если команда `where ninja` его не находит, добавьте каталог `Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja` из установки Visual Studio в PATH текущей сессии.
+Из x64 Native Tools Command Prompt, в корне проекта. В PATH нужны CMake 3.25+, Ninja и Bash из Git for Windows для сборки KTX-Software. Visual Studio устанавливает Ninja с компонентом C++ CMake Tools. Если команда `where ninja` его не находит, добавьте каталог `Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja` из установки Visual Studio в PATH текущей сессии.
 
 ```bat
 cmake --preset windows-debug
@@ -49,7 +49,7 @@ New-Item -ItemType Directory -Force temp/gltf-import
 
 ### Vulkan Sandbox и Studio
 
-Проверка использует Vulkan SDK 1.4.363.1 и инструменты DXC и SPIRV-Tools из его каталога `Bin`. Перед запуском установите `VULKAN_SDK` в путь к SDK, если установщик ещё не обновил окружение текущего терминала. CMake загружает закреплённые исходники KTX-Software для сборки Forge и графического рантайма. Архив занимает около 203 МиБ. Для конфигурации нужен Bash из Git for Windows.
+Проверка использует Vulkan SDK 1.4.363.1 и инструменты DXC, SPIRV-Tools и SPIRV-Cross из его каталога `Bin`. Перед запуском установите `VULKAN_SDK` в путь к SDK, если установщик ещё не обновил окружение текущего терминала. CMake загружает закреплённые исходники KTX-Software для сборки Forge и графического рантайма. Архив занимает около 203 МиБ. Для конфигурации нужен Bash из Git for Windows.
 
 ```powershell
 $env:VULKAN_SDK = 'C:\VulkanSDK\1.4.363.1'
@@ -110,6 +110,12 @@ ctest --preset linux-server-release
 Для проверки Windows Forge артефакта соберите также Docker target `build` и примонтируйте каталог с `.kcol` на чтение. `kinetik-collision-check` проводит физические запросы Jolt. `kinetik-game-server --collision` загружает те же данные и печатает UUID карты, ревизию и число коробок.
 
 ## Пакеты карты
+
+Для автоматической проверки импорта используйте отдельный каталог с моделью и зависимостями без метаданных. Команда создаёт метаданные и сохраняет сцену с двумя экземплярами. Для проверки пикселей используйте Avocado.gltf или Lantern.gltf из тестовых моделей.
+
+```text
+kinetik-studio-spike --exercise --asset-root <directory> --exercise-import <absolute-gltf-path> --exercise-map-output <new-scene.json>
+```
 
 Сохраните сцену в Studio. Для серверной коллизии добавьте компонент **Box Collider** в инспекторе и укажите локальные полуразмеры. Forge использует UUID из реестра, компилирует непрозрачные материалы glTF и включает KTX2 в клиентский пакет.
 
