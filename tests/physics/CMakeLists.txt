@@ -16,3 +16,6 @@ add_executable(kinetik-destruction-tests destruction.cpp)
 target_link_libraries(kinetik-destruction-tests PRIVATE kinetik-physics kinetik-destruction-state)
 add_test(NAME physics.destruction COMMAND kinetik-destruction-tests)
 set_tests_properties(physics.destruction PROPERTIES TIMEOUT 20)
+
+add_executable(kinetik-package-destruction-check package_destruction.cpp)
+target_link_libraries(kinetik-package-destruction-check PRIVATE kinetik-physics kinetik-destruction-state)
