@@ -12,8 +12,6 @@
 !engine/physics/**
 !engine/network/
 !engine/network/**
-!tests/network/
-!tests/network/*_tests.cpp
 !engine/rendering/
 !engine/rendering/CMakeLists.txt
 !engine/rendering/include/
@@ -22,6 +20,11 @@ engine/rendering/vulkan/
 !cmake/
 !cmake/**
 !tests/
+!tests/network/
+!tests/network/*_tests.cpp
+!tests/network/invalid_client.cpp
+!tests/network/session_client.cpp
+!tests/network/impairment.hpp
 !tests/assets/
 !tests/assets/mesh_format_check.cpp
 !tests/physics/
