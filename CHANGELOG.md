@@ -4,10 +4,11 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
 ### Added
 
 - Компонент Rigid Body в исходных сценах и prefab с типом движения, массой, трением, упругостью и настройкой непрерывного обнаружения столкновений.
-
 - Play in Editor в отдельном мире с паузой, шагом 1/60 с, перезапуском, просмотром скоростей и возвратом к исходной сцене.
 - Инспектор физических тел в Studio и визуализация коллайдеров в Sandbox по F3.
 
@@ -73,7 +74,8 @@
 
 - Phase 0. Основа репозитория, CMake-пресеты, общий Core, Windows Sandbox и Linux headless Server.
 
-[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/deexsed/KinetiK/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/deexsed/KinetiK/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/deexsed/KinetiK/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/deexsed/KinetiK/compare/v0.3.0...v0.4.0
