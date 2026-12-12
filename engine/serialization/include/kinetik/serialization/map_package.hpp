@@ -1,8 +1,10 @@
 #pragma once
 
 #include <kinetik/serialization/collision_asset.hpp>
+#include <kinetik/serialization/mesh_material.hpp>
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <filesystem>
 #include <optional>
@@ -16,9 +18,16 @@ enum class MapTarget { client, server };
 struct MapMesh {
     core::Uuid assetId;
     Revision contentHash;
-    std::vector<std::array<float, 4>> materialColors; // Linear RGBA by mesh material slot.
+    std::vector<MeshMaterial> materials; // Indexed by mesh material slot.
 
     bool operator==(const MapMesh&) const = default;
+};
+
+struct MapTexture {
+    Revision contentHash;
+    TextureRole role;
+
+    auto operator<=>(const MapTexture&) const = default;
 };
 
 struct MapInstance {
@@ -37,17 +46,23 @@ struct MapPackage {
     std::optional<Revision> collisionRevision;
     std::vector<MapMesh> meshes;
     std::vector<MapInstance> instances;
+    std::vector<MapTexture> textures;
 
     bool operator==(const MapPackage&) const = default;
 };
 
 inline constexpr std::size_t maxMapEntities = 4096;
+inline constexpr std::size_t maxMapTextures = 16'384;
 inline constexpr std::size_t maxMapPackageBytes = 8 * 1024 * 1024;
+inline constexpr std::size_t maxMapClientResourceBytes = 512 * 1024 * 1024;
 
 // All operations are synchronous and borrow their inputs for the call.
 // Package inputs use unique ascending entity UUIDs, ascending mesh asset UUIDs,
-// and ascending instance entity UUIDs. Only server packets carry a collision
-// revision. Only client packets carry mesh resources and render instances.
+// and ascending instance entity UUIDs. Textures are unique and ordered by
+// digest, then role. Every texture is referenced by a material slot with the
+// same role. The texture digest names the associated compiled file.
+// Only server packets carry a collision revision. Only client packets carry
+// mesh resources, render instances, materials and textures.
 // Invalid input and I/O failures throw std::runtime_error.
 [[nodiscard]] Revision mapContentHash(std::span<const std::byte> bytes) noexcept;
 // Both targets must describe the same map and entity IDs. Existing values of

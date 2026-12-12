@@ -20,6 +20,24 @@ block(SCOPE_FOR VARIABLES)
     FetchContent_MakeAvailable(ktx_software)
     set_property(DIRECTORY "${ktx_software_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 endblock()
+FetchContent_GetProperties(ktx_software SOURCE_DIR ktx_source_directory)
+
+add_library(kinetik-forge-texture STATIC src/gltf_texture.cpp src/gltf_visual.cpp)
+target_include_directories(kinetik-forge-texture PUBLIC include)
+target_include_directories(kinetik-forge-texture SYSTEM PRIVATE "${ktx_source_directory}/external/dfdutils")
+target_link_libraries(kinetik-forge-texture PUBLIC kinetik-mesh-format
+    PRIVATE kinetik-forge-gltf ktx windowscodecs ole32 shlwapi)
+
+if(BUILD_TESTING)
+    add_executable(kinetik-forge-gltf-texture-check "${PROJECT_SOURCE_DIR}/tests/assets/gltf_texture_check.cpp")
+    target_include_directories(kinetik-forge-gltf-texture-check SYSTEM PRIVATE "${ktx_source_directory}/external/dfdutils")
+    target_link_libraries(kinetik-forge-gltf-texture-check PRIVATE kinetik-forge-texture ktx windowscodecs ole32)
+    add_test(NAME assets.gltf-texture COMMAND kinetik-forge-gltf-texture-check)
+endif()
+
+if(NOT KINETIK_VULKAN_SPIKE)
+    return()
+endif()
 
 set(albedo_source "${PROJECT_SOURCE_DIR}/tests/assets/triangle-albedo.png")
 set(albedo_output "${KINETIK_CLIENT_SPIKE_RESOURCES}/triangle-albedo.ktx2")

@@ -16,7 +16,7 @@
 #include <vector>
 
 class StudioDocument;
-namespace kinetik::forge { struct GltfModel; }
+namespace kinetik::forge { struct CompiledGltfModel; }
 Q_MOC_INCLUDE("studio_document.hpp")
 
 class Viewport : public QQuickItem {
@@ -39,11 +39,11 @@ public:
     void setTransformTool(TransformTool tool);
     [[nodiscard]] StudioDocument* document() const noexcept;
     void setDocument(StudioDocument* document);
-    void setPreview(std::shared_ptr<const kinetik::forge::GltfModel> model);
-    void renderThumbnail(quint64 ticket, std::shared_ptr<const kinetik::forge::GltfModel> model);
+    void setPreview(std::shared_ptr<const kinetik::forge::CompiledGltfModel> model);
+    void renderThumbnail(quint64 ticket, std::shared_ptr<const kinetik::forge::CompiledGltfModel> model);
     void finishThumbnail(quint64 ticket, QImage image);
     struct SceneVisual {
-        std::shared_ptr<const kinetik::forge::GltfModel> model;
+        std::shared_ptr<const kinetik::forge::CompiledGltfModel> model;
         std::array<double, 16> worldFromModel;
         kinetik::core::Uuid entityId;
     };
@@ -108,9 +108,9 @@ private:
     std::optional<kinetik::studio::GizmoAxes> localAxes_;
     std::optional<TransformDrag> transformDrag_;
     kinetik::rendering::EditorCamera camera_;
-    std::shared_ptr<const kinetik::forge::GltfModel> preview_;
+    std::shared_ptr<const kinetik::forge::CompiledGltfModel> preview_;
     quint64 thumbnailTicket_{};
-    std::shared_ptr<const kinetik::forge::GltfModel> thumbnailModel_;
+    std::shared_ptr<const kinetik::forge::CompiledGltfModel> thumbnailModel_;
     std::vector<SceneVisual> sceneVisuals_;
     std::optional<std::vector<SceneVisual>> scalePreviewVisuals_;
     std::optional<kinetik::rendering::EditorCamera> sceneCamera_;

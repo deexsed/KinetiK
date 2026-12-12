@@ -11,17 +11,24 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace kinetik::serialization {
 namespace {
 
-constexpr std::uint16_t packageVersion = 1;
+constexpr std::uint16_t packageVersion = 2;
 constexpr std::size_t minPackageBytes = 16;
-constexpr std::size_t maxPackageColors = 262'144;
+constexpr std::size_t maxPackageMaterials = 131'072;
+constexpr auto noTexture = std::numeric_limits<std::uint32_t>::max();
+constexpr std::array textureRoles{TextureRole::baseColor, TextureRole::metallicRoughness,
+                                  TextureRole::normal, TextureRole::emissive};
 static_assert(BLAKE3_OUT_LEN == Revision{}.size());
+static_assert(std::tuple_size_v<decltype(MeshMaterial::textures)> == textureRoles.size());
+static_assert(maxMapTextures < noTexture);
 
 template<class T>
 bool canonicalIds(const auto& records, T projection)
@@ -39,29 +46,49 @@ void validatePackage(const MapPackage& package)
     }
     if (package.target == MapTarget::server) {
         if (!package.collisionRevision || *package.collisionRevision == Revision{} ||
-            !package.meshes.empty() || !package.instances.empty()) {
+            !package.meshes.empty() || !package.instances.empty() || !package.textures.empty()) {
             throw std::runtime_error{"Invalid server map package contents"};
         }
         return;
     }
     if (package.target != MapTarget::client || package.collisionRevision ||
         package.meshes.size() > maxMapEntities || package.instances.size() > maxMapEntities ||
+        package.textures.size() > maxMapTextures ||
         !canonicalIds(package.meshes, &MapMesh::assetId) ||
         !canonicalIds(package.instances, &MapInstance::entityId)) {
         throw std::runtime_error{"Invalid client map package contents"};
     }
 
-    std::size_t colorCount = 0;
+    if (!std::ranges::is_sorted(package.textures) ||
+        std::ranges::adjacent_find(package.textures) != package.textures.end() ||
+        std::ranges::any_of(package.textures, [](const MapTexture& texture) {
+            return texture.contentHash == Revision{} || !std::ranges::contains(textureRoles, texture.role);
+        })) {
+        throw std::runtime_error{"Invalid map texture table"};
+    }
+    std::vector<bool> usedTextures(package.textures.size());
+    std::size_t materialCount = 0;
     for (const auto& mesh : package.meshes) {
-        if (mesh.contentHash == Revision{} || mesh.materialColors.size() > maxPackageColors - colorCount) {
-            throw std::runtime_error{"Invalid map mesh resource hash or color count"};
+        if (mesh.contentHash == Revision{} || mesh.materials.size() > maxPackageMaterials - materialCount) {
+            throw std::runtime_error{"Invalid map mesh resource hash or material count"};
         }
-        colorCount += mesh.materialColors.size();
-        for (const auto& color : mesh.materialColors) {
-            if (!std::ranges::all_of(color, [](float channel) { return channel >= 0.0f && channel <= 1.0f; })) {
-                throw std::runtime_error{"Invalid map mesh color"};
+        materialCount += mesh.materials.size();
+        for (const auto& material : mesh.materials) {
+            if (!validMeshMaterialFactors(material)) {
+                throw std::runtime_error{"Invalid map mesh material factors"};
+            }
+            for (const auto role : textureRoles) {
+                if (const auto texture = material.textures[static_cast<std::size_t>(role)]) {
+                    if (*texture >= package.textures.size() || package.textures[*texture].role != role) {
+                        throw std::runtime_error{"Invalid map mesh material texture reference or role"};
+                    }
+                    usedTextures[*texture] = true;
+                }
             }
         }
+    }
+    if (!std::ranges::all_of(usedTextures, std::identity{})) {
+        throw std::runtime_error{"Map package contains an unreferenced texture"};
     }
 
     std::vector<bool> usedMeshes(package.meshes.size());
@@ -108,6 +135,59 @@ T canonicalNumber(T value)
     return value == T{} ? T{} : value;
 }
 
+mapfb::TextureRole wireRole(TextureRole role)
+{
+    switch (role) {
+    case TextureRole::baseColor: return mapfb::TextureRole::BaseColor;
+    case TextureRole::metallicRoughness: return mapfb::TextureRole::MetallicRoughness;
+    case TextureRole::normal: return mapfb::TextureRole::Normal;
+    case TextureRole::emissive: return mapfb::TextureRole::Emissive;
+    }
+    throw std::runtime_error{"Unknown map texture role"};
+}
+
+TextureRole readRole(mapfb::TextureRole role)
+{
+    switch (role) {
+    case mapfb::TextureRole::BaseColor: return TextureRole::baseColor;
+    case mapfb::TextureRole::MetallicRoughness: return TextureRole::metallicRoughness;
+    case mapfb::TextureRole::Normal: return TextureRole::normal;
+    case mapfb::TextureRole::Emissive: return TextureRole::emissive;
+    default: throw std::runtime_error{"Unknown map texture role"};
+    }
+}
+
+mapfb::Material wireMaterial(const MeshMaterial& material)
+{
+    auto baseColor = material.baseColor;
+    auto emissive = material.emissive;
+    std::ranges::transform(baseColor, baseColor.begin(), canonicalNumber<float>);
+    std::ranges::transform(emissive, emissive.begin(), canonicalNumber<float>);
+    std::array<std::uint32_t, 4> textures{};
+    std::ranges::transform(material.textures, textures.begin(), [](const auto& value) { return value.value_or(noTexture); });
+    return mapfb::Material{flatbuffers::span<const float, 4>{baseColor.data(), baseColor.size()},
+                           flatbuffers::span<const float, 3>{emissive.data(), emissive.size()},
+                           canonicalNumber(material.metallic), canonicalNumber(material.roughness),
+                           canonicalNumber(material.normalScale),
+                           flatbuffers::span<const std::uint32_t, 4>{textures.data(), textures.size()}};
+}
+
+MeshMaterial readMaterial(const mapfb::Material& material)
+{
+    MeshMaterial decoded;
+    std::ranges::copy(*material.base_color(), decoded.baseColor.begin());
+    std::ranges::copy(*material.emissive(), decoded.emissive.begin());
+    decoded.metallic = material.metallic();
+    decoded.roughness = material.roughness();
+    decoded.normalScale = material.normal_scale();
+    for (std::uint16_t i = 0; i < decoded.textures.size(); ++i) {
+        if (const auto index = material.texture_indices()->Get(i); index != noTexture) {
+            decoded.textures[i] = index;
+        }
+    }
+    return decoded;
+}
+
 std::vector<std::byte> writePackage(const MapPackage& package, const Revision& revision)
 {
     flatbuffers::FlatBufferBuilder builder;
@@ -119,14 +199,12 @@ std::vector<std::byte> writePackage(const MapPackage& package, const Revision& r
     std::vector<flatbuffers::Offset<mapfb::Mesh>> meshes;
     meshes.reserve(package.meshes.size());
     for (const auto& mesh : package.meshes) {
-        std::vector<mapfb::LinearRgba> colors;
-        colors.reserve(mesh.materialColors.size());
-        for (const auto& [r, g, b, a] : mesh.materialColors) {
-            colors.emplace_back(canonicalNumber(r), canonicalNumber(g), canonicalNumber(b), canonicalNumber(a));
-        }
+        std::vector<mapfb::Material> materials;
+        materials.reserve(mesh.materials.size());
+        std::ranges::transform(mesh.materials, std::back_inserter(materials), wireMaterial);
         const mapfb::Uuid assetId{wireBytes(mesh.assetId)};
         const mapfb::Digest contentHash{wireBytes(mesh.contentHash)};
-        meshes.push_back(mapfb::CreateMesh(builder, &assetId, &contentHash, builder.CreateVectorOfStructs(colors)));
+        meshes.push_back(mapfb::CreateMesh(builder, &assetId, &contentHash, builder.CreateVectorOfStructs(materials)));
     }
     std::vector<mapfb::Instance> instances;
     instances.reserve(package.instances.size());
@@ -135,6 +213,11 @@ std::vector<std::byte> writePackage(const MapPackage& package, const Revision& r
         std::ranges::transform(instance.worldFromModel, transform.begin(), canonicalNumber<double>);
         instances.emplace_back(mapfb::Uuid{wireBytes(instance.entityId)}, mapfb::Uuid{wireBytes(instance.assetId)},
                                flatbuffers::span<const double, 16>{transform.data(), transform.size()});
+    }
+    std::vector<mapfb::Texture> textures;
+    textures.reserve(package.textures.size());
+    for (const auto& texture : package.textures) {
+        textures.emplace_back(mapfb::Digest{wireBytes(texture.contentHash)}, wireRole(texture.role));
     }
     const mapfb::Uuid mapId{wireBytes(package.mapId)};
     const mapfb::Digest mapRevision{wireBytes(revision)};
@@ -145,9 +228,10 @@ std::vector<std::byte> writePackage(const MapPackage& package, const Revision& r
     const auto wireEntities = builder.CreateVectorOfStructs(entityIds);
     const auto wireMeshes = builder.CreateVector(meshes);
     const auto wireInstances = builder.CreateVectorOfStructs(instances);
+    const auto wireTextures = builder.CreateVectorOfStructs(textures);
     const auto root = mapfb::CreateMapPackage(builder, packageVersion, target, &mapId, &mapRevision, &checksum,
                                               wireEntities, collisionRevision ? &*collisionRevision : nullptr,
-                                              wireMeshes, wireInstances);
+                                              wireMeshes, wireInstances, wireTextures);
     mapfb::FinishSizePrefixedMapPackageBuffer(builder, root);
     if (builder.GetSize() > maxMapPackageBytes) {
         throw std::runtime_error{"Compiled map package exceeds its size limit"};
@@ -201,25 +285,27 @@ MapPackage readPackage(const mapfb::MapPackage& source)
     const auto& entityIds = *source.entity_ids();
     const auto& meshes = *source.meshes();
     const auto& instances = *source.instances();
-    if (entityIds.size() > maxMapEntities || meshes.size() > maxMapEntities || instances.size() > maxMapEntities) {
+    const auto& textures = *source.textures();
+    if (entityIds.size() > maxMapEntities || meshes.size() > maxMapEntities || instances.size() > maxMapEntities ||
+        textures.size() > maxMapTextures) {
         throw std::runtime_error{"Map package record count exceeds its limit"};
     }
     result.entityIds.reserve(entityIds.size());
     for (const auto* id : entityIds) {
         result.entityIds.push_back(readBytes(*id->bytes()));
     }
-    std::size_t colorCount = 0;
+    std::size_t materialCount = 0;
     result.meshes.reserve(meshes.size());
     for (const auto* mesh : meshes) {
-        const auto& colors = *mesh->material_colors();
-        if (colors.size() > maxPackageColors - colorCount) {
-            throw std::runtime_error{"Map package material color count exceeds its limit"};
+        const auto& materials = *mesh->materials();
+        if (materials.size() > maxPackageMaterials - materialCount) {
+            throw std::runtime_error{"Map package material count exceeds its limit"};
         }
-        colorCount += colors.size();
+        materialCount += materials.size();
         MapMesh decoded{readBytes(*mesh->asset_id()->bytes()), readBytes(*mesh->content_hash()->bytes()), {}};
-        decoded.materialColors.reserve(colors.size());
-        for (const auto* color : colors) {
-            decoded.materialColors.push_back({color->r(), color->g(), color->b(), color->a()});
+        decoded.materials.reserve(materials.size());
+        for (const auto* material : materials) {
+            decoded.materials.push_back(readMaterial(*material));
         }
         result.meshes.push_back(std::move(decoded));
     }
@@ -228,6 +314,10 @@ MapPackage readPackage(const mapfb::MapPackage& source)
         MapInstance decoded{readBytes(*instance->entity_id().bytes()), readBytes(*instance->asset_id().bytes()), {}};
         std::ranges::copy(*instance->world_from_model(), decoded.worldFromModel.begin());
         result.instances.push_back(decoded);
+    }
+    result.textures.reserve(textures.size());
+    for (const auto* texture : textures) {
+        result.textures.push_back({readBytes(*texture->content_hash().bytes()), readRole(texture->role())});
     }
     validatePackage(result);
     return result;
@@ -254,7 +344,7 @@ Revision computeMapRevision(const MapPackage& client, const MapPackage& server)
     const auto clientHash = mapContentHash(writePackage(client, {}));
     const auto serverHash = mapContentHash(writePackage(server, {}));
     blake3_hasher hasher;
-    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v1");
+    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v2");
     blake3_hasher_update(&hasher, clientHash.data(), clientHash.size());
     blake3_hasher_update(&hasher, serverHash.data(), serverHash.size());
     return finishHash(hasher);

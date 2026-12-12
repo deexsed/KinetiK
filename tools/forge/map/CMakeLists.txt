@@ -2,10 +2,10 @@ add_library(kinetik-forge-content-cache STATIC content_cache.cpp)
 target_include_directories(kinetik-forge-content-cache PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(kinetik-forge-content-cache PRIVATE kinetik-core BLAKE3::blake3)
 
-add_executable(kinetik-forge-map main.cpp map_collision.cpp)
+add_executable(kinetik-forge-map main.cpp map_collision.cpp visual_cache.cpp)
 target_link_libraries(kinetik-forge-map PRIVATE
     kinetik-collision-format kinetik-scene-format kinetik-map-package
-    kinetik-forge-gltf kinetik-forge-registry kinetik-forge-content-cache)
+    kinetik-forge-gltf kinetik-forge-registry kinetik-forge-texture kinetik-forge-content-cache)
 
 if(BUILD_TESTING)
     add_executable(kinetik-forge-content-cache-tests "${PROJECT_SOURCE_DIR}/tests/assets/forge_content_cache_check.cpp")

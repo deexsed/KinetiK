@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -70,6 +71,71 @@ QString providerKey(const QUrl& url)
     require(url.scheme() == QStringLiteral("image") && url.host() == QStringLiteral("kinetik-asset"),
             "Thumbnail did not expose a URL for the Studio image provider");
     return url.path().mid(1);
+}
+
+void checkTextureRevision(AssetBrowser& browser, const QString& source, const QString& directory)
+{
+    QFile fixture{source};
+    require(fixture.open(QIODevice::ReadOnly), "Cannot read the source triangle");
+    auto document = QJsonDocument::fromJson(fixture.readAll()).object();
+    auto primitive = document["meshes"].toArray().first().toObject()["primitives"].toArray().first().toObject();
+    primitive["material"] = 0;
+    document["meshes"] = QJsonArray{QJsonObject{{"primitives", QJsonArray{primitive}}}};
+    document["images"] = QJsonArray{QJsonObject{{"uri", "color.png"}}};
+    document["textures"] = QJsonArray{QJsonObject{{"source", 0}}};
+    const QJsonObject pbr{{"baseColorTexture", QJsonObject{{"index", 0}}}};
+    document["materials"] = QJsonArray{QJsonObject{{"pbrMetallicRoughness", pbr}}};
+    const auto gltf = QDir{directory}.filePath(QStringLiteral("Модель с текстурой.gltf"));
+    const auto png = QDir{directory}.filePath(QStringLiteral("color.png"));
+    writeFixture(gltf, QJsonDocument{document}.toJson());
+    require(pixels(Qt::red, 8).save(png), "Cannot create a PNG dependency");
+    browser.openRoot(QUrl::fromLocalFile(directory));
+    waitForIdle(browser);
+    browser.importGltf(QUrl::fromLocalFile(gltf));
+    waitForIdle(browser);
+    const auto id = rowValue(browser, browser.roleNames().key("assetId", -1));
+    const auto uuid = kinetik::core::parseUuid(id.toStdString());
+    const auto thumbnailRole = browser.roleNames().key("assetThumbnail", -1);
+    const auto verifySharedModel = [&] {
+        require(browser.requestThumbnail(0, id) != 0, "Cannot subscribe to textured model");
+        const auto job = waitForThumbnail(browser);
+        require(browser.preview() == job.model && browser.sceneMeshes().size() == 1 &&
+                    browser.sceneMeshes().at(uuid) == job.model,
+                "Scene, preview and thumbnail did not share a compiled revision");
+        browser.completeThumbnail(job.ticket, pixels(Qt::white));
+        const auto url = browser.data(browser.index(0, 0), thumbnailRole).toUrl();
+        require(!url.isEmpty(), "The textured model has no thumbnail URL");
+        return url;
+    };
+
+    browser.previewGltf(id);
+    waitForIdle(browser);
+    browser.resolveSceneMeshes({uuid});
+    const auto previousUrl = verifySharedModel();
+    const auto previous = browser.preview();
+    require(pixels(Qt::green, 8).save(png), "Cannot edit the external texture");
+    browser.refresh();
+    waitForIdle(browser);
+    require(browser.preview() && browser.preview() != previous && verifySharedModel() != previousUrl,
+            "Editing only the PNG left the preview or thumbnail at the old revision");
+
+    writeFixture(png, QByteArrayLiteral("invalid PNG"));
+    browser.refresh();
+    waitForIdle(browser);
+    require(!browser.previewActive() && browser.requestThumbnail(0, id) != 0 &&
+                QTest::qWaitFor([&] {
+                    return browser.sceneMeshes().empty() && !browser.sceneAssetError().isEmpty() &&
+                           !rowValue(browser, browser.roleNames().key("assetThumbnailError", -1)).isEmpty();
+                }, 10'000) && !browser.thumbnailJob(),
+            "A corrupt PNG dependency reused a stale visual");
+    require(pixels(Qt::red, 8).save(png), "Cannot restore the external texture");
+    browser.refresh();
+    waitForIdle(browser);
+    browser.previewGltf(id);
+    waitForIdle(browser);
+    require(browser.preview() == previous && verifySharedModel() == previousUrl && browser.sceneAssetError().isEmpty(),
+            "Restoring the PNG did not recover the original visual revision");
+    browser.resolveSceneMeshes({});
 }
 
 void checkThumbnails(AssetBrowser& browser, const QString& fixture, const QString& directory)
@@ -250,6 +316,9 @@ try {
             rowValue(browser, idRole) == id && rowValue(browser, pathRole) == movedName,
             "Opening a corrupt registry did not retain the last successful snapshot");
 
+    const auto textured = temporary.filePath(QStringLiteral("Текстуры модели"));
+    require(QDir{}.mkdir(textured), "Cannot create a texture fixture directory");
+    checkTextureRevision(browser, arguments.at(1), textured);
     const auto thumbnails = temporary.filePath(QStringLiteral("Каталог миниатюр"));
     require(QDir{}.mkdir(thumbnails), "Cannot create a thumbnail fixture directory");
     checkThumbnails(browser, arguments.at(1), thumbnails);

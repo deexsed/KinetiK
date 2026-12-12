@@ -128,6 +128,7 @@ struct Bounds {
 struct ClientMap {
     serialization::MapPackage manifest;
     std::vector<serialization::Mesh> meshes;
+    std::vector<serialization::MeshTexture> textures;
     std::vector<SolidMeshInstance> instances;
     std::array<float, 3> centre{};
     double radius{};
@@ -139,7 +140,7 @@ struct ClientMap {
         std::vector<SolidMeshSource> sources;
         sources.reserve(meshes.size());
         for (std::size_t index = 0; index < meshes.size(); ++index) {
-            sources.push_back({&meshes[index], manifest.meshes[index].materialColors});
+            sources.push_back({&meshes[index], manifest.meshes[index].materials, textures});
         }
         renderer.setSolidScene(sources);
     }
@@ -153,21 +154,21 @@ ClientMap loadClientMap(const std::filesystem::path& directory)
         throw std::runtime_error{"Sandbox needs a client map package"};
     }
 
-    // A KMSH file at the format's vertex, index and primitive limits fits within 64 MiB.
-    constexpr std::size_t maxMeshFileBytes = 64 * 1024 * 1024;
     std::vector<Bounds> localBounds;
     localBounds.reserve(map.manifest.meshes.size());
     map.meshes.reserve(map.manifest.meshes.size());
+    auto remaining = serialization::maxMapClientResourceBytes;
     for (const auto& resource : map.manifest.meshes) {
         const auto assetId = uuidString(resource.assetId);
         const auto file = directory / "meshes" / (assetId + ".kmesh");
-        auto bytes = kinetik::core::readBoundedFile(file, 1, maxMeshFileBytes);
+        auto bytes = kinetik::core::readBoundedFile(file, 1, std::min(remaining, serialization::maxMeshFileBytes));
         if (!bytes) {
             throw std::runtime_error{"Cannot read the map mesh " + assetId};
         }
         if (serialization::mapContentHash(*bytes) != resource.contentHash) {
             throw std::runtime_error{"Map mesh content hash mismatch for " + assetId};
         }
+        remaining -= bytes->size();
         std::ispanstream stream{std::span{reinterpret_cast<char*>(bytes->data()), bytes->size()}};
         auto& mesh = map.meshes.emplace_back(serialization::readMesh(stream));
         auto& bounds = localBounds.emplace_back();
@@ -179,6 +180,18 @@ ClientMap loadClientMap(const std::filesystem::path& directory)
                 bounds.maximum[axis] = std::max(bounds.maximum[axis], value);
             }
         }
+    }
+
+    map.textures.reserve(map.manifest.textures.size());
+    for (const auto& texture : map.manifest.textures) {
+        const auto digest = serialization::revisionHex(texture.contentHash);
+        const auto file = directory / "textures" / (digest + ".ktx2");
+        auto bytes = kinetik::core::readBoundedFile(file, 1, std::min(remaining, serialization::maxMeshTextureFileBytes));
+        if (!bytes || serialization::mapContentHash(*bytes) != texture.contentHash) {
+            throw std::runtime_error{"Cannot read or verify map texture " + digest};
+        }
+        remaining -= bytes->size();
+        map.textures.push_back({texture.role, std::move(*bytes)});
     }
 
     Bounds worldBounds;
@@ -283,7 +296,7 @@ struct Swapchain {
     std::vector<Image> images;
 };
 
-Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::SurfaceKHR surface,
+Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::Queue queue, vk::SurfaceKHR surface,
                           vk::Extent2D requested, vk::SwapchainKHR previous,
                           const std::filesystem::path& resourceDirectory,
                           const kinetik::rendering::TriangleMaterials* materials)
@@ -332,7 +345,7 @@ Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::Surface
         {{}, surface, imageCount, format.format, format.colorSpace, extent, 1,
          vk::ImageUsageFlagBits::eColorAttachment, vk::SharingMode::eExclusive, {},
          capabilities.currentTransform, *alpha, vk::PresentModeKHR::eFifo, true, previous});
-    result.renderer = std::make_unique<TriangleRenderer>(adapter.device, device, format.format,
+    result.renderer = std::make_unique<TriangleRenderer>(adapter.device, device, queue, adapter.queueFamily, format.format,
                                                          vk::ImageLayout::ePresentSrcKHR, resourceDirectory, materials);
     for (const auto image : device.getSwapchainImagesKHR(*result.handle)) {
         auto view = device.createImageViewUnique(
@@ -460,7 +473,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             device->waitIdle();
             std::cout << "display_scale=" << SDL_GetWindowDisplayScale(window)
                       << " pixel_density=" << SDL_GetWindowPixelDensity(window) << '\n';
-            auto next = createSwapchain(adapter, *device, surface,
+            auto next = createSwapchain(adapter, *device, queue, surface,
                 {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
                 swapchain ? *swapchain->handle : vk::SwapchainKHR{}, resourceDirectory,
                 materials ? &*materials : nullptr);

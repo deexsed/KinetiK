@@ -19,7 +19,7 @@
 #include <span>
 #include <vector>
 
-namespace kinetik::forge { struct GltfModel; }
+namespace kinetik::forge { struct CompiledGltfModel; }
 
 // The image provider may read this store off the GUI thread. Copies retain
 // their pixels after eviction. Only AssetBrowser updates the cache.
@@ -61,15 +61,16 @@ public:
     [[nodiscard]] bool busy() const noexcept { return busy_; }
     [[nodiscard]] QString status() const { return status_; }
     [[nodiscard]] bool previewActive() const noexcept { return static_cast<bool>(preview_); }
-    [[nodiscard]] const std::shared_ptr<const kinetik::forge::GltfModel>& preview() const { return preview_; }
-    using SceneMeshes = std::map<kinetik::core::Uuid, std::shared_ptr<const kinetik::forge::GltfModel>>;
+    using Model = std::shared_ptr<const kinetik::forge::CompiledGltfModel>;
+    [[nodiscard]] const Model& preview() const { return preview_; }
+    using SceneMeshes = std::map<kinetik::core::Uuid, Model>;
     [[nodiscard]] const SceneMeshes& sceneMeshes() const noexcept { return sceneMeshes_; }
     [[nodiscard]] QString sceneAssetError() const { return sceneAssetError_; }
     void resolveSceneMeshes(std::vector<kinetik::core::Uuid> assets);
 
     struct ThumbnailJob {
         quint64 ticket;
-        std::shared_ptr<const kinetik::forge::GltfModel> model;
+        Model model;
     };
     static constexpr int thumbnailEdge = 128;
     static constexpr std::size_t thumbnailCapacity = 96;
@@ -85,8 +86,8 @@ public:
     Q_INVOKABLE void releaseThumbnail(quint64 subscription);
     Q_INVOKABLE void openRoot(const QUrl& root);
     Q_INVOKABLE void refresh();
-    // The source and its external buffers stay inside the selected root.
-    // Forge validates the geometry before publishing the source metadata.
+    // Forge validates geometry and textures inside the selected root before
+    // publishing metadata. Each job reads a fresh snapshot of all source bytes.
     Q_INVOKABLE void importGltf(const QUrl& source);
     Q_INVOKABLE void previewGltf(const QString& id);
     Q_INVOKABLE void clearPreview();
@@ -110,7 +111,8 @@ private:
         QUrl root;
         std::vector<Row> rows;
         QString status;
-        std::shared_ptr<const kinetik::forge::GltfModel> preview;
+        Model preview;
+        QString previewId;
         bool catalogRescanned{};
     };
     using Result = std::expected<Snapshot, QString>;
@@ -127,7 +129,7 @@ private:
         quint64 generation;
         quint64 ticket;
         QString imageKey;
-        std::shared_ptr<const kinetik::forge::GltfModel> model;
+        Model model;
         QString error;
     };
     struct ThumbnailEntry {
@@ -136,9 +138,11 @@ private:
         quint64 lastUsed;
     };
 
-    static Result load(const QUrl& root, const QUrl& source, const QString& previewId);
-    static ResolvedScene loadSceneMeshes(const QUrl& root, std::span<const kinetik::core::Uuid> ids);
-    static LoadedThumbnail loadThumbnail(const QUrl& root, const QString& path, LoadedThumbnail thumbnail);
+    class ModelCache;
+    static Result load(ModelCache& cache, const QUrl& root, const QUrl& source, const QString& previewId,
+                       bool rescan);
+    static ResolvedScene loadSceneMeshes(ModelCache& cache, const QUrl& root, std::span<const kinetik::core::Uuid> ids);
+    static LoadedThumbnail loadThumbnail(ModelCache& cache, const QUrl& root, const QString& path, LoadedThumbnail thumbnail);
     void startSceneMeshes();
     void finishSceneMeshes();
     void startThumbnail();
@@ -153,7 +157,8 @@ private:
     QUrl root_;
     std::vector<Row> rows_;
     QString status_;
-    std::shared_ptr<const kinetik::forge::GltfModel> preview_;
+    Model preview_;
+    QString previewId_;
     std::vector<kinetik::core::Uuid> sceneAssetIds_;
     SceneMeshes sceneMeshes_;
     QString sceneAssetError_;
@@ -171,5 +176,7 @@ private:
     QFutureWatcher<Result> watcher_;
     QFutureWatcher<ResolvedScene> sceneWatcher_;
     QFutureWatcher<LoadedThumbnail> thumbnailWatcher_;
+    // Exclusively accessed by the serial worker, joined in the destructor.
+    const std::unique_ptr<ModelCache> cache_;
     QThreadPool worker_;
 };

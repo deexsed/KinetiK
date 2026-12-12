@@ -1,6 +1,6 @@
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
-#include <kinetik/forge/gltf_mesh.hpp>
+#include <kinetik/forge/gltf_visual.hpp>
 
 #include "scale_gizmo.hpp"
 #include "scene_picking.hpp"
@@ -73,6 +73,16 @@ std::uint32_t graphicsQueueFamily(QQuickWindow& window)
     return *family;
 }
 
+vk::Queue graphicsQueue(QQuickWindow& window, vk::Device device, std::uint32_t family)
+{
+    const auto* index = static_cast<const std::uint32_t*>(window.rendererInterface()->getResource(
+        &window, QSGRendererInterface::GraphicsQueueIndexResource));
+    if (!index) {
+        throw std::runtime_error{"Qt Quick Vulkan graphics queue index is unavailable"};
+    }
+    return device.getQueue(family, *index);
+}
+
 void reportFailure(const std::exception& error)
 {
     qCritical("Viewport: %s", error.what());
@@ -98,8 +108,9 @@ public:
           adapter_{sceneGraphHandle<VkPhysicalDevice>(window, QSGRendererInterface::PhysicalDeviceResource)},
           device_{sceneGraphHandle<VkDevice>(window, QSGRendererInterface::DeviceResource)},
           queueFamily_{graphicsQueueFamily(window)},
+          queue_{graphicsQueue(window, device_, queueFamily_)},
           resourceDirectory_{resourceDirectory},
-          renderer_{adapter_, device_, colorFormat, sampleLayout, resourceDirectory},
+          renderer_{adapter_, device_, queue_, queueFamily_, colorFormat, sampleLayout, resourceDirectory},
           imageNode_{window.createImageNode()}
     {
         if (adapter_.getProperties().apiVersion < VK_API_VERSION_1_3) {
@@ -169,7 +180,7 @@ public:
     void setRect(const QRectF& bounds) { imageNode_->setRect(bounds); }
     void setCamera(const EditorCamera& camera) { camera_ = camera; }
     void setThumbnail(QPointer<Viewport> viewport, quint64 ticket,
-                      const std::shared_ptr<const kinetik::forge::GltfModel>& model)
+                      const std::shared_ptr<const kinetik::forge::CompiledGltfModel>& model)
     {
         if (model && !thumbnailModel_ && ticket != lastThumbnail_) {
             thumbnailViewport_ = std::move(viewport);
@@ -177,7 +188,7 @@ public:
             thumbnailModel_ = model;
         }
     }
-    void setPreview(const std::shared_ptr<const kinetik::forge::GltfModel>& preview)
+    void setPreview(const std::shared_ptr<const kinetik::forge::CompiledGltfModel>& preview)
     {
         if (preview_ == preview) {
             return;
@@ -186,19 +197,20 @@ public:
             device_.waitIdle();
         }
         if (preview) {
-            renderer_.setSolidMesh(&preview->mesh, preview->materialColors);
+            const kinetik::rendering::SolidMeshSource source{&preview->mesh, preview->materials, preview->textures};
+            renderer_.setSolidMesh(&source);
             qInfo("asset_preview_uploaded vertices=%zu indices=%zu", preview->mesh.vertices.size(),
                   preview->mesh.indices.size());
         } else {
-            renderer_.setSolidMesh(nullptr, {});
+            renderer_.setSolidMesh(nullptr);
         }
         preview_ = preview;
     }
 
     void setSceneVisuals(std::span<const Viewport::SceneVisual> visuals)
     {
-        std::unordered_map<const kinetik::forge::GltfModel*, std::size_t> meshIndices;
-        std::vector<std::shared_ptr<const kinetik::forge::GltfModel>> models;
+        std::unordered_map<const kinetik::forge::CompiledGltfModel*, std::size_t> meshIndices;
+        std::vector<std::shared_ptr<const kinetik::forge::CompiledGltfModel>> models;
         std::vector<kinetik::rendering::SolidMeshInstance> instances;
         instances.reserve(visuals.size());
         for (const auto& visual : visuals) {
@@ -212,7 +224,7 @@ public:
             std::vector<kinetik::rendering::SolidMeshSource> sources;
             sources.reserve(models.size());
             for (const auto& model : models) {
-                sources.push_back({&model->mesh, model->materialColors});
+                sources.push_back({&model->mesh, model->materials, model->textures});
             }
             if (!sceneMeshes_.empty()) {
                 device_.waitIdle();
@@ -377,13 +389,8 @@ private:
         } else {
             try {
                 if (!thumbnailRenderer_) {
-                    const auto* index = static_cast<const std::uint32_t*>(window_.rendererInterface()->getResource(
-                        &window_, QSGRendererInterface::GraphicsQueueIndexResource));
-                    if (!index) {
-                        throw std::runtime_error{"Qt Quick Vulkan graphics queue index is unavailable"};
-                    }
                     thumbnailRenderer_ = std::make_unique<ThumbnailRenderer>(
-                        adapter_, device_, device_.getQueue(queueFamily_, *index), queueFamily_, resourceDirectory_);
+                        adapter_, device_, queue_, queueFamily_, resourceDirectory_);
                 }
                 if (!thumbnailRenderer_->start(*thumbnailModel_)) {
                     complete({});
@@ -451,6 +458,7 @@ private:
     vk::PhysicalDevice adapter_;
     vk::Device device_;
     std::uint32_t queueFamily_;
+    vk::Queue queue_;
     std::filesystem::path resourceDirectory_;
     TriangleRenderer renderer_;
     std::unique_ptr<OffscreenTarget> target_;
@@ -465,14 +473,14 @@ private:
     vk::Extent2D extent_;
     kinetik::rendering::DebugDraw guides_;
     EditorCamera camera_;
-    std::shared_ptr<const kinetik::forge::GltfModel> preview_;
-    std::vector<std::shared_ptr<const kinetik::forge::GltfModel>> sceneMeshes_;
+    std::shared_ptr<const kinetik::forge::CompiledGltfModel> preview_;
+    std::vector<std::shared_ptr<const kinetik::forge::CompiledGltfModel>> sceneMeshes_;
     std::vector<kinetik::rendering::SolidMeshInstance> sceneInstances_;
     std::unique_ptr<ThumbnailRenderer> thumbnailRenderer_;
     QPointer<Viewport> thumbnailViewport_;
     quint64 thumbnailTicket_{};
     quint64 lastThumbnail_{};
-    std::shared_ptr<const kinetik::forge::GltfModel> thumbnailModel_;
+    std::shared_ptr<const kinetik::forge::CompiledGltfModel> thumbnailModel_;
     QMetaObject::Connection connection_;
     QMetaObject::Connection finishConnection_;
 };
@@ -485,7 +493,7 @@ Viewport::Viewport(QQuickItem* parent) : QQuickItem{parent}
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
 }
 
-void Viewport::renderThumbnail(quint64 ticket, std::shared_ptr<const kinetik::forge::GltfModel> model)
+void Viewport::renderThumbnail(quint64 ticket, std::shared_ptr<const kinetik::forge::CompiledGltfModel> model)
 {
     thumbnailTicket_ = ticket;
     thumbnailModel_ = std::move(model);
@@ -668,7 +676,7 @@ bool Viewport::beginTransform(const QPointF& pointer)
 std::optional<double> Viewport::selectedScaleAnchor(const QString& entityId, std::size_t axis) const
 {
     auto bounds = document_->selectedColliderInterval(entityId, axis);
-    std::map<kinetik::core::Uuid, const kinetik::forge::GltfModel*> models;
+    std::map<kinetik::core::Uuid, const kinetik::forge::CompiledGltfModel*> models;
     for (const auto& visual : sceneVisuals_) {
         models.emplace(visual.entityId, visual.model.get());
     }
@@ -789,7 +797,7 @@ void Viewport::resetCamera()
     update();
 }
 
-void Viewport::setPreview(std::shared_ptr<const kinetik::forge::GltfModel> model)
+void Viewport::setPreview(std::shared_ptr<const kinetik::forge::CompiledGltfModel> model)
 {
     if (preview_ == model) {
         return;

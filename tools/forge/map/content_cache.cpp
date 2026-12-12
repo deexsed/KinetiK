@@ -25,7 +25,7 @@ namespace {
 constexpr std::string_view magic = "KFC1";
 constexpr std::size_t fixedEntryBytes = magic.size() + 2 * ContentCacheKey{}.size() + sizeof(std::uint32_t);
 constexpr std::size_t maxEntryBytes = 256 * 1024 * 1024;
-constexpr std::size_t maxArtifactBytes = 64 * 1024 * 1024;
+constexpr std::size_t maxArtifactBytes = 80 * 1024 * 1024;
 constexpr std::size_t maxArtifacts = 512;
 constexpr std::size_t maxNameBytes = 80;
 static_assert(ContentCacheKey{}.size() == BLAKE3_OUT_LEN);

@@ -30,7 +30,7 @@ $id = & $assetc register 'C:\Maps\Исходные ресурсы' 'Модели
 
 ### Импорт геометрии glTF
 
-Forge компилирует статическую геометрию из JSON glTF 2.0 в KMSH v5. Укажите корень исходников, относительный путь к модели и выходной файл.
+Forge компилирует статическую геометрию из JSON glTF 2.0 в KMSH v6. Укажите корень исходников, относительный путь к модели и выходной файл.
 
 ```powershell
 cmake --preset windows-debug -B builds/forge
@@ -45,7 +45,7 @@ New-Item -ItemType Directory -Force temp/gltf-import
 
 На вкладке **Hierarchy** выберите сущность и нажмите **Prefab → Save selection as prefab…**, чтобы сохранить её вместе с потомками. Команда **Prefab → Place prefab…** помещает сохранённое дерево в корень текущей сцены одной операцией Undo. [Формат исходного prefab](docs/adr/0021-source-prefabs.md)
 
-Чтобы связать сущность с glTF, выберите её в **Hierarchy**, затем выберите модель в **Assets** и нажмите **Assign mesh**. Карта и prefab сохраняют UUID меша. Для отрисовки укажите в Assets каталог, где зарегистрирована модель. Текущий viewport поддерживает статические непрозрачные материалы без текстур.
+Чтобы связать сущность с glTF, выберите её в **Hierarchy**, затем выберите модель в **Assets** и нажмите **Assign mesh**. Карта и prefab сохраняют UUID меша. Для отрисовки укажите в Assets каталог, где зарегистрирована модель. Studio поддерживает непрозрачные материалы с внешними PNG/JPEG в слотах base color, metallic-roughness, normal и emissive. Для normal map нужны UV и авторский `TANGENT`.
 
 ### Vulkan Sandbox и Studio
 
@@ -111,7 +111,7 @@ ctest --preset linux-server-release
 
 ## Пакеты карты
 
-Сохраните сцену в Studio. Для серверной коллизии добавьте компонент **Box Collider** в инспекторе и укажите локальные полуразмеры. Forge использует UUID из реестра и поддерживает статические glTF-модели с однотонными непрозрачными материалами.
+Сохраните сцену в Studio. Для серверной коллизии добавьте компонент **Box Collider** в инспекторе и укажите локальные полуразмеры. Forge использует UUID из реестра, компилирует непрозрачные материалы glTF и включает KTX2 в клиентский пакет.
 
 ```text
 kinetik-forge-map <scene.json> <asset-root> <new-output-directory>
@@ -121,6 +121,6 @@ kinetik-game-server --map <new-output-directory>/linux-server
 
 Запустите Forge и Sandbox на Windows, а `kinetik-game-server` на Linux. Сверьте `map=`, `revision=` и строки `entity=` в выводе обоих рантаймов. Сервер также печатает число статических коллайдеров. [Контракт пакетов](docs/adr/0022-map-packages.md)
 
-Выбирайте новые выходные каталоги с общим родителем, чтобы повторно использовать `.forge-cache` рядом с пакетами. Forge печатает `meshes_rebuilt` и `meshes_reused`. Удаление кеша инициирует полную пересборку ресурсов.
+Выбирайте новые выходные каталоги с общим родителем, чтобы повторно использовать `.forge-cache` рядом с пакетами. Forge печатает `meshes_rebuilt`, `meshes_reused` и `textures`. Изменение содержимого внешнего буфера или изображения пересобирает связанные модели. Удаление кеша инициирует полную пересборку ресурсов.
 
 [Политика платформ](docs/architecture/platform-policy.md) · [Границы модулей](docs/architecture/module-boundaries.md) · [Статус Phase 0](docs/roadmap/phase-0.md) · [Проверки Phase 1](docs/roadmap/phase-1.md)

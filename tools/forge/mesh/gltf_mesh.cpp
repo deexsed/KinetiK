@@ -454,10 +454,10 @@ const cgltf_accessor* findAttribute(const cgltf_primitive& primitive, cgltf_attr
     return found;
 }
 
-bool isFloatVec3(const cgltf_accessor* accessor)
+bool isFloatVector(const cgltf_accessor* accessor, cgltf_type type)
 {
     return accessor && accessor->component_type == cgltf_component_type_r_32f &&
-        accessor->type == cgltf_type_vec3 && !accessor->normalized;
+        accessor->type == type && !accessor->normalized;
 }
 
 bool isTexcoord(const cgltf_accessor& accessor)
@@ -468,7 +468,39 @@ bool isTexcoord(const cgltf_accessor& accessor)
            accessor.component_type == cgltf_component_type_r_16u) && accessor.normalized));
 }
 
-enum class MaterialImport { meshOnly, solid };
+std::array<float, 4> transformTangent(const std::array<float, 4>& tangent, const Matrix& transform,
+                                     const Vector& normal, bool mirrored)
+{
+    const auto [x, y, z, handedness] = tangent;
+    const auto unitLength = std::hypot(static_cast<double>(x), y, z);
+    if (!std::isfinite(unitLength) || std::abs(unitLength - 1.0) > 1e-4 ||
+        (handedness != -1.0f && handedness != 1.0f)) {
+        invalid("glTF tangent must be a unit vector with a handedness of -1 or +1");
+    }
+    Vector world;
+    for (std::size_t row = 0; row < world.size(); ++row) {
+        world[row] = transform[row] * x + transform[4 + row] * y + transform[8 + row] * z;
+    }
+    const auto length = std::hypot(world[0], world[1], world[2]);
+    if (!std::isfinite(length) || length == 0.0) {
+        invalid("Invalid transformed glTF tangent");
+    }
+    for (auto& component : world) {
+        component /= length;
+    }
+    const auto parallel = world[0] * normal[0] + world[1] * normal[1] + world[2] * normal[2];
+    for (std::size_t axis = 0; axis < world.size(); ++axis) {
+        world[axis] -= parallel * normal[axis];
+    }
+    const auto projectedLength = std::hypot(world[0], world[1], world[2]);
+    if (projectedLength <= std::numeric_limits<double>::epsilon()) {
+        invalid("glTF normal and tangent do not form a tangent frame");
+    }
+    return {static_cast<float>(world[0] / projectedLength), static_cast<float>(world[1] / projectedLength),
+            static_cast<float>(world[2] / projectedLength), mirrored ? -handedness : handedness};
+}
+
+enum class MaterialImport { meshOnly, visual };
 
 void validateMaterialTexcoords(const cgltf_material& material, const cgltf_accessor* uv)
 {
@@ -488,14 +520,25 @@ void appendPrimitive(Mesh& output, const cgltf_data& data, const cgltf_primitive
     const auto* position = findAttribute(primitive, cgltf_attribute_type_position);
     const auto* normal = findAttribute(primitive, cgltf_attribute_type_normal);
     const auto* uv = findAttribute(primitive, cgltf_attribute_type_texcoord);
-    if (!isFloatVec3(position) || !isFloatVec3(normal) || (uv && !isTexcoord(*uv))) {
-        invalid("Unsupported glTF vertex attributes: expected POSITION, NORMAL, and optional TEXCOORD_0");
+    const auto* tangent = findAttribute(primitive, cgltf_attribute_type_tangent);
+    if (!isFloatVector(position, cgltf_type_vec3) || !isFloatVector(normal, cgltf_type_vec3) ||
+        (uv && !isTexcoord(*uv)) || (tangent && !isFloatVector(tangent, cgltf_type_vec4))) {
+        invalid("Unsupported glTF vertex attributes: expected POSITION, NORMAL, optional TEXCOORD_0 and TANGENT");
     }
-    if (materials == MaterialImport::solid && findAttribute(primitive, cgltf_attribute_type_color)) {
-        invalid("Solid glTF preview does not support vertex colors");
+    const auto attributes = std::span{primitive.attributes, primitive.attributes_count};
+    if (materials == MaterialImport::visual && std::ranges::any_of(attributes, [](const auto& attribute) {
+            return attribute.type == cgltf_attribute_type_color;
+        })) {
+        invalid("Static glTF materials do not support vertex colors");
     }
     if (primitive.material) {
         validateMaterialTexcoords(*primitive.material, uv);
+        if (materials == MaterialImport::visual && primitive.material->normal_texture.texture && !tangent) {
+            invalid("glTF normal textures require an authored TANGENT attribute");
+        }
+    }
+    if (materials == MaterialImport::visual && primitive.mappings_count != 0) {
+        invalid("Static glTF materials do not support material variants");
     }
     const auto* indices = primitive.indices;
     const auto indexCount = indices ? indices->count : position->count;
@@ -510,7 +553,8 @@ void appendPrimitive(Mesh& output, const cgltf_data& data, const cgltf_primitive
         MeshVertex source{};
         if (!cgltf_accessor_read_float(position, i, source.position.data(), source.position.size()) ||
             !cgltf_accessor_read_float(normal, i, source.normal.data(), source.normal.size()) ||
-            (uv && !cgltf_accessor_read_float(uv, i, source.texcoord.data(), source.texcoord.size()))) {
+            (uv && !cgltf_accessor_read_float(uv, i, source.texcoord.data(), source.texcoord.size())) ||
+            (tangent && !cgltf_accessor_read_float(tangent, i, source.tangent.data(), source.tangent.size()))) {
             invalid("Cannot read glTF vertex attributes");
         }
         const auto normalLength = std::hypot(static_cast<double>(source.normal[0]), source.normal[1], source.normal[2]);
@@ -531,9 +575,14 @@ void appendPrimitive(Mesh& output, const cgltf_data& data, const cgltf_primitive
         if (!std::isfinite(length) || length == 0) {
             invalid("Invalid transformed glTF normal");
         }
-        for (std::size_t row = 0; row < 3; ++row) {
+        Vector transformedNormal;
+        for (std::size_t row = 0; row < transformedNormal.size(); ++row) {
             // A normalized inverse-transpose needs only the determinant sign.
-            vertex.normal[row] = static_cast<float>(direction[row] / (normals.mirrored ? -length : length));
+            transformedNormal[row] = direction[row] / (normals.mirrored ? -length : length);
+            vertex.normal[row] = static_cast<float>(transformedNormal[row]);
+        }
+        if (tangent) {
+            vertex.tangent = transformTangent(source.tangent, transform, transformedNormal, normals.mirrored);
         }
         vertex.texcoord = {finiteFloat(source.texcoord[0]), finiteFloat(source.texcoord[1])};
         output.vertices.push_back(vertex);
@@ -578,36 +627,82 @@ void appendNode(Mesh& output, const cgltf_data& data, const cgltf_node& node, co
     }
 }
 
-std::array<float, 4> solidColor(const cgltf_material& material, const Json& source)
+void validateOpaqueMaterial(const cgltf_material& material, const Json& source)
 {
     const auto mode = source.find("alphaMode");
     if (material.alpha_mode != cgltf_alpha_mode_opaque || (mode != source.end() && *mode != "OPAQUE")) {
-        invalid("Solid glTF preview requires an opaque alpha mode");
+        invalid("Static glTF materials require an opaque alpha mode");
     }
     if (const auto extensions = source.find("extensions");
         extensions != source.end() && (!extensions->is_object() || !extensions->empty())) {
-        invalid("Solid glTF preview does not support material extensions");
+        invalid("Static glTF materials do not support material extensions");
     }
-    const auto& pbr = material.pbr_metallic_roughness;
-    if (pbr.base_color_texture.texture || pbr.metallic_roughness_texture.texture ||
-        material.normal_texture.texture || material.occlusion_texture.texture || material.emissive_texture.texture) {
-        invalid("Solid glTF preview does not support textured materials");
-    }
-    if (std::ranges::any_of(material.emissive_factor, [](float value) { return value != 0.0f; })) {
-        invalid("Solid glTF preview does not support emissive factors");
-    }
-    std::array<float, 4> color{};
-    std::ranges::copy(pbr.base_color_factor, color.begin());
-    if (!std::ranges::all_of(color, [](float value) { return std::isfinite(value) && value >= 0.0f && value <= 1.0f; })) {
-        invalid("Solid glTF baseColorFactor must contain finite values from 0 to 1");
-    }
-    return color;
 }
 
-void importSolidMaterials(GltfModel& output, const cgltf_data& data, const Json& document)
+std::size_t textureImage(const cgltf_texture_view& view, const cgltf_data& data)
+{
+    const auto& texture = *view.texture;
+    if (view.has_transform || texture.has_basisu || texture.has_webp || texture.extensions_count != 0 ||
+        !texture.image || texture.image->extensions_count != 0) {
+        invalid("Static glTF materials require external PNG or JPEG textures without texture extensions");
+    }
+    if (const auto* sampler = texture.sampler; sampler &&
+        (sampler->wrap_s != cgltf_wrap_mode_repeat || sampler->wrap_t != cgltf_wrap_mode_repeat ||
+         (sampler->mag_filter != cgltf_filter_type_undefined && sampler->mag_filter != cgltf_filter_type_linear) ||
+         (sampler->min_filter != cgltf_filter_type_undefined && sampler->min_filter != cgltf_filter_type_linear_mipmap_linear) ||
+         sampler->extensions_count != 0)) {
+        invalid("Static glTF materials require repeat wrapping and linear filtering with linear mipmaps");
+    }
+    return static_cast<std::size_t>(texture.image - data.images);
+}
+
+MeshMaterial visualMaterial(const cgltf_material& material, const Json& source, const cgltf_data& data,
+                            std::size_t firstImageDependency, std::span<decltype(MeshMaterial::textures)> imageSlots,
+                            std::vector<GltfTextureSource>& textures)
+{
+    if (material.double_sided || (source.contains("doubleSided") && source["doubleSided"] != false)) {
+        invalid("Static glTF materials do not support double-sided shading");
+    }
+    if (material.occlusion_texture.texture) {
+        invalid("Static glTF materials do not support occlusion textures");
+    }
+    const auto& pbr = material.pbr_metallic_roughness;
+    MeshMaterial result;
+    std::ranges::copy(pbr.base_color_factor, result.baseColor.begin());
+    result.metallic = pbr.metallic_factor;
+    result.roughness = pbr.roughness_factor;
+    if (material.normal_texture.texture) {
+        result.normalScale = material.normal_texture.scale;
+    }
+    std::ranges::copy(material.emissive_factor, result.emissive.begin());
+    if (!validMeshMaterialFactors(result)) {
+        invalid("Invalid glTF base color, metallic, roughness, emissive or normal scale factor");
+    }
+    const std::array bindings{std::pair{TextureRole::baseColor, &pbr.base_color_texture},
+                              std::pair{TextureRole::metallicRoughness, &pbr.metallic_roughness_texture},
+                              std::pair{TextureRole::normal, &material.normal_texture},
+                              std::pair{TextureRole::emissive, &material.emissive_texture}};
+    for (const auto& [role, view] : bindings) {
+        if (!view->texture) {
+            continue;
+        }
+        const auto image = textureImage(*view, data);
+        const auto index = static_cast<std::size_t>(role);
+        auto& slot = imageSlots[image][index];
+        if (!slot) {
+            slot = static_cast<std::uint32_t>(textures.size());
+            textures.push_back({firstImageDependency + image, role});
+        }
+        result.textures[index] = slot;
+    }
+    return result;
+}
+
+void importMaterials(GltfModel& output, const cgltf_data& data, const Json& document, std::size_t firstImageDependency)
 {
     const auto source = document.find("materials");
     std::vector slots(data.materials_count, noMeshMaterial);
+    std::vector<decltype(MeshMaterial::textures)> imageSlots(data.images_count);
     for (auto& primitive : output.mesh.primitives) {
         const auto original = primitive.materialSlot;
         if (original == noMeshMaterial) {
@@ -619,8 +714,12 @@ void importSolidMaterials(GltfModel& output, const cgltf_data& data, const Json&
                 !(*source)[original].is_object()) {
                 invalid("Invalid glTF material table");
             }
-            slot = static_cast<std::uint32_t>(output.materialColors.size());
-            output.materialColors.push_back(solidColor(data.materials[original], (*source)[original]));
+            const auto& material = data.materials[original];
+            const auto& descriptor = (*source)[original];
+            validateOpaqueMaterial(material, descriptor);
+            slot = static_cast<std::uint32_t>(output.materials.size());
+            output.materials.push_back(visualMaterial(material, descriptor, data, firstImageDependency,
+                                                      imageSlots, output.textureSources));
         }
         primitive.materialSlot = slot;
     }
@@ -633,6 +732,7 @@ struct PreparedGltfModel::Source {
     [[nodiscard]] GltfModel compile(MaterialImport materials) const;
 
     std::vector<GltfSourceFile> dependencies;
+    std::size_t firstImageDependency{};
     Json document;
     std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data{nullptr, cgltf_free};
 };
@@ -668,6 +768,7 @@ PreparedGltfModel::Source::Source(const fs::path& root, const fs::path& relative
     }
     data.reset(parsed);
     loadBuffers(*data, document, root, path, options, dependencies);
+    firstImageDependency = dependencies.size();
     if (snapshotImages) {
         loadImages(*data, document, root, path, dependencies);
     }
@@ -688,8 +789,11 @@ GltfModel PreparedGltfModel::Source::compile(MaterialImport materials) const
     if (output.mesh.primitives.empty()) {
         invalid("glTF scene has no triangle mesh");
     }
-    if (materials == MaterialImport::solid) {
-        importSolidMaterials(output, *data, document);
+    if (materials == MaterialImport::visual) {
+        if (data->images_count != dependencies.size() - firstImageDependency) {
+            throw std::logic_error{"Visual glTF import requires snapshotted image bytes"};
+        }
+        importMaterials(output, *data, document, firstImageDependency);
     }
     return output;
 }
@@ -712,12 +816,12 @@ Mesh PreparedGltfModel::compileMesh() const
     return source_->compile(MaterialImport::meshOnly).mesh;
 }
 
-GltfModel PreparedGltfModel::compileSolid() const
+GltfModel PreparedGltfModel::compileVisual() const
 {
     if (!source_) {
         throw std::logic_error{"Cannot compile a moved-from glTF snapshot"};
     }
-    return source_->compile(MaterialImport::solid);
+    return source_->compile(MaterialImport::visual);
 }
 
 PreparedGltfModel prepareGltfModel(const fs::path& root, const fs::path& relativeSource)
@@ -728,11 +832,6 @@ PreparedGltfModel prepareGltfModel(const fs::path& root, const fs::path& relativ
 Mesh importGltfMesh(const fs::path& root, const fs::path& relativeSource)
 {
     return PreparedGltfModel::Source{root, relativeSource, false}.compile(MaterialImport::meshOnly).mesh;
-}
-
-GltfModel importSolidGltfModel(const fs::path& root, const fs::path& relativeSource)
-{
-    return PreparedGltfModel::Source{root, relativeSource, false}.compile(MaterialImport::solid);
 }
 
 } // namespace kinetik::forge

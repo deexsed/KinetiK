@@ -1,19 +1,21 @@
 #include "content_cache.hpp"
 #include "map_collision.hpp"
+#include "visual_cache.hpp"
 #include "../pending_file.hpp"
 
 #include <kinetik/forge/asset_registry.hpp>
 #include <kinetik/forge/gltf_mesh.hpp>
+#include <kinetik/forge/gltf_visual.hpp>
 #include <kinetik/serialization/map_package.hpp>
 #include <kinetik/serialization/mesh.hpp>
 #include <kinetik/serialization/scene.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <set>
 #include <span>
 #include <sstream>
@@ -24,20 +26,14 @@ namespace {
 
 namespace fs = std::filesystem;
 using namespace kinetik::serialization;
-using kinetik::forge::CacheArtifact;
+using kinetik::forge::CachedVisual;
 using kinetik::core::uuidString;
 
 constexpr kinetik::forge::CompileRecipe meshRecipe{
-    "static-gltf-1", "solid-map-mesh-1", "kmsh-5+linear-rgba32-v1", "opaque-solid", "windows-x64"};
-constexpr std::string_view colorsFile = "linear-rgba32.bin";
-constexpr std::string_view meshFile = "mesh.kmesh";
-
-static_assert(std::endian::native == std::endian::little);
-static_assert(sizeof(std::array<float, 4>) == 16);
+    "static-gltf-2", "map-visual-1+ktx-4.4.2", "kmsh-6+kmap-2", "opaque-basis-mips", "windows-x64"};
 
 struct CompiledMesh {
-    std::vector<std::byte> bytes;
-    std::vector<std::array<float, 4>> materialColors;
+    CachedVisual visual;
     bool reused;
 };
 
@@ -50,27 +46,20 @@ CompiledMesh compileMesh(const fs::path& assetRoot, const fs::path& source, cons
         inputs.emplace_back(dependency.bytes);
     }
     const auto key = kinetik::forge::contentCacheKey(meshRecipe, inputs);
-    if (auto entry = kinetik::forge::loadCachedArtifacts(cache, key);
-        entry && entry->size() == 2 && (*entry)[0].name == colorsFile && (*entry)[1].name == meshFile) {
-        const auto& colors = (*entry)[0].bytes;
-        if (colors.size() % sizeof(std::array<float, 4>) == 0 && !(*entry)[1].bytes.empty()) {
-            std::vector<std::array<float, 4>> materialColors(colors.size() / sizeof(std::array<float, 4>));
-            std::ranges::copy(colors, std::as_writable_bytes(std::span{materialColors}).begin());
-            return {std::move((*entry)[1].bytes), std::move(materialColors), true};
+    if (auto artifacts = kinetik::forge::loadCachedArtifacts(cache, key)) {
+        if (auto visual = kinetik::forge::decodeCachedVisual(std::move(*artifacts))) {
+            return {std::move(*visual), true};
         }
     }
 
-    auto model = input.compileSolid();
+    auto model = kinetik::forge::compileGltfVisual(input);
     std::ostringstream stream{std::ios::binary};
     writeMesh(stream, model.mesh);
     const auto text = stream.view();
     const auto meshBytes = std::as_bytes(std::span{text.data(), text.size()});
-    const auto colorBytes = std::as_bytes(std::span{model.materialColors});
-    std::array entries{
-        CacheArtifact{std::string{colorsFile}, {colorBytes.begin(), colorBytes.end()}},
-        CacheArtifact{std::string{meshFile}, {meshBytes.begin(), meshBytes.end()}}};
+    const auto entries = kinetik::forge::encodeCachedVisual(meshBytes, model.materials, model.textures);
     kinetik::forge::storeCachedArtifacts(cache, key, entries);
-    return {std::move(entries[1].bytes), std::move(model.materialColors), false};
+    return {{{meshBytes.begin(), meshBytes.end()}, std::move(model.materials), std::move(model.textures)}, false};
 }
 
 void writePackageFile(const fs::path& path, std::span<const std::byte> bytes)
@@ -114,10 +103,21 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
     const auto clientDir = output.file() / "windows-client";
     const auto serverDir = output.file() / "linux-server";
     const auto meshDir = clientDir / "meshes";
+    const auto textureDir = clientDir / "textures";
     const auto cache = destination.parent_path() / ".forge-cache";
     std::size_t reused = 0;
     fs::create_directories(meshDir);
+    fs::create_directories(textureDir);
     fs::create_directories(serverDir);
+    std::map<MapTexture, std::uint32_t> textureIds;
+    std::set<Revision> writtenTextures;
+    auto remaining = maxMapClientResourceBytes;
+    const auto consume = [&](std::size_t bytes) {
+        if (bytes > remaining) {
+            throw std::runtime_error{"Map client resources exceed the package byte budget"};
+        }
+        remaining -= bytes;
+    };
     for (const auto& id : meshIds) {
         const auto* asset = registry.find(kinetik::forge::AssetUuid{id});
         if (!asset) {
@@ -125,8 +125,49 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
         }
         auto model = compileMesh(assetRoot, asset->source, cache);
         reused += model.reused;
-        client.meshes.push_back({id, mapContentHash(model.bytes), std::move(model.materialColors)});
-        writePackageFile(meshDir / (uuidString(id) + ".kmesh"), model.bytes);
+        auto& visual = model.visual;
+        consume(visual.mesh.size());
+        std::vector<std::uint32_t> textureIndices;
+        textureIndices.reserve(visual.textures.size());
+        for (const auto& texture : visual.textures) {
+            const auto digest = mapContentHash(texture.bytes);
+            const auto [entry, added] = textureIds.try_emplace({digest, texture.role}, static_cast<std::uint32_t>(textureIds.size()));
+            if (added) {
+                if (textureIds.size() > maxMapTextures || texture.bytes.size() > maxMeshTextureFileBytes) {
+                    throw std::runtime_error{"Map textures exceed the package limit"};
+                }
+                consume(texture.bytes.size());
+                if (writtenTextures.insert(digest).second) {
+                    writePackageFile(textureDir / (revisionHex(digest) + ".ktx2"), texture.bytes);
+                }
+            }
+            textureIndices.push_back(entry->second);
+        }
+        for (auto& material : visual.materials) {
+            for (auto& texture : material.textures) {
+                if (texture) {
+                    texture = textureIndices.at(*texture);
+                }
+            }
+        }
+        client.meshes.push_back({id, mapContentHash(visual.mesh), std::move(visual.materials)});
+        writePackageFile(meshDir / (uuidString(id) + ".kmesh"), visual.mesh);
+    }
+
+    std::vector<std::uint32_t> sortedIndices(textureIds.size());
+    client.textures.reserve(textureIds.size());
+    for (const auto& [texture, original] : textureIds) {
+        sortedIndices[original] = static_cast<std::uint32_t>(client.textures.size());
+        client.textures.push_back(texture);
+    }
+    for (auto& mesh : client.meshes) {
+        for (auto& material : mesh.materials) {
+            for (auto& texture : material.textures) {
+                if (texture) {
+                    texture = sortedIndices[*texture];
+                }
+            }
+        }
     }
 
     MapPackage server{};
@@ -140,7 +181,8 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
     writePackageFile(serverDir / "manifest.kmap", encodeMapPackage(server));
     writePackageFile(serverDir / "collision.kcol", collision.bytes);
     output.publish();
-    std::clog << "meshes_rebuilt=" << meshIds.size() - reused << " meshes_reused=" << reused << '\n';
+    std::clog << "meshes_rebuilt=" << meshIds.size() - reused << " meshes_reused=" << reused
+              << " textures=" << client.textures.size() << '\n';
     return revision;
 }
 

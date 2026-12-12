@@ -1,6 +1,6 @@
 #include "thumbnail_renderer.hpp"
 
-#include <kinetik/forge/gltf_mesh.hpp>
+#include <kinetik/forge/gltf_visual.hpp>
 #include <kinetik/rendering/editor_camera.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 
@@ -90,7 +90,8 @@ std::uint32_t readbackMemoryType(vk::PhysicalDevice adapter, const vk::MemoryReq
 struct ThumbnailRenderer::Impl {
     Impl(vk::PhysicalDevice adapter, vk::Device logicalDevice, vk::Queue graphicsQueue,
          std::uint32_t queueFamily, const std::filesystem::path& resourceDirectory)
-        : device{logicalDevice}, queue{graphicsQueue}, renderer{adapter, device, format, renderLayout, resourceDirectory}
+        : device{logicalDevice}, queue{graphicsQueue},
+          renderer{adapter, device, queue, queueFamily, format, renderLayout, resourceDirectory}
     {
         constexpr auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc;
         image = device.createImageUnique({{}, vk::ImageType::e2D, format, {extent.width, extent.height, 1}, 1, 1,
@@ -123,10 +124,10 @@ struct ThumbnailRenderer::Impl {
         }
     }
 
-    void submit(const kinetik::forge::GltfModel& model)
+    void submit(const kinetik::forge::CompiledGltfModel& model)
     {
         const std::array instances{SolidMeshInstance{0, normalizedModel(model.mesh)}};
-        const std::array meshes{SolidMeshSource{&model.mesh, model.materialColors}};
+        const std::array meshes{SolidMeshSource{&model.mesh, model.materials, model.textures}};
         renderer.setSolidScene(meshes);
         EditorCamera camera;
         static_cast<void>(camera.orbit(100.0, 45.0));
@@ -200,7 +201,7 @@ ThumbnailRenderer::ThumbnailRenderer(vk::PhysicalDevice adapter, vk::Device devi
 
 ThumbnailRenderer::~ThumbnailRenderer() = default;
 
-bool ThumbnailRenderer::start(const kinetik::forge::GltfModel& model) noexcept
+bool ThumbnailRenderer::start(const kinetik::forge::CompiledGltfModel& model) noexcept
 {
     if (busy()) {
         return false;

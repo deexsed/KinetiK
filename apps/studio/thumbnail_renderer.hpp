@@ -9,7 +9,7 @@
 #include <optional>
 
 namespace kinetik::forge {
-struct GltfModel;
+struct CompiledGltfModel;
 }
 
 // Render-thread only. The renderer borrows the device and graphics queue.
@@ -26,7 +26,7 @@ public:
 
     // Uploads a mesh, borrows model only for the call, and submits one job.
     // False means no submission was made. Start only when busy() is false.
-    [[nodiscard]] bool start(const kinetik::forge::GltfModel& model) noexcept;
+    [[nodiscard]] bool start(const kinetik::forge::CompiledGltfModel& model) noexcept;
     [[nodiscard]] bool busy() const noexcept;
 
     // Never waits. No value means idle or pending. A null image means failure.

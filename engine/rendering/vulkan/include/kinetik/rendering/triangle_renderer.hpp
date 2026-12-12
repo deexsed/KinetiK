@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kinetik/rendering/debug_draw.hpp>
+#include <kinetik/serialization/mesh_material.hpp>
 
 #include <vulkan/vulkan.hpp>
 
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <map>
 #include <span>
 #include <vector>
 
@@ -73,7 +75,8 @@ public:
 
 struct SolidMeshSource {
     const serialization::Mesh* mesh;
-    std::span<const std::array<float, 4>> materialColors;
+    std::span<const serialization::MeshMaterial> materials;
+    std::span<const serialization::MeshTexture> textures;
 };
 
 struct SolidMeshInstance {
@@ -88,19 +91,18 @@ struct SolidMeshInstance {
 // mesh is loaded when materials are supplied.
 class TriangleRenderer final {
 public:
-    TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device,
+    TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue, std::uint32_t queueFamily,
                      vk::Format colorFormat, vk::ImageLayout finalLayout,
                      const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials = nullptr);
     ~TriangleRenderer();
     TriangleRenderer(const TriangleRenderer&) = delete;
     TriangleRenderer& operator=(const TriangleRenderer&) = delete;
 
-    // Uploads a validated, opaque mesh at the world origin. Supply one linear RGBA
-    // in [0, 1] for every referenced material slot. A primitive without a slot uses white.
+    // Uploads an opaque mesh with its material and KTX2 tables at the world origin.
     // Passing nullptr clears the mesh. Inputs are borrowed only for this call.
     // Finish all recordings using the previous mesh before replacing or clearing it.
     // Invalid material data and GPU resource failures throw and leave the old mesh in place.
-    void setSolidMesh(const serialization::Mesh* mesh, std::span<const std::array<float, 4>> materialColors);
+    void setSolidMesh(const SolidMeshSource* source);
 
     // Replaces the scene's GPU mesh table in source order. Inputs are borrowed only
     // during upload. Finish all recordings using the old table before calling.
@@ -115,12 +117,18 @@ public:
                 std::span<const SolidMeshInstance> instances = {}) const;
 
 private:
-    [[nodiscard]] std::unique_ptr<detail::SolidMesh> uploadSolidMesh(const SolidMeshSource& source) const;
+    struct Uploads {
+        std::map<const serialization::MeshTexture*, std::shared_ptr<ColorTexture>> textures;
+        std::size_t remainingTextureBytes{512 * 1024 * 1024};
+    };
+    [[nodiscard]] std::unique_ptr<detail::SolidMesh> uploadSolidMesh(const SolidMeshSource& source, Uploads& uploads) const;
     void ensureSolidPipeline();
 
     static constexpr auto samples_ = vk::SampleCountFlagBits::e4;
     vk::PhysicalDevice adapter_;
     vk::Device device_;
+    vk::Queue queue_;
+    std::uint32_t queueFamily_;
     vk::Format colorFormat_;
     const TriangleMaterials* materials_;
     std::unique_ptr<detail::TriangleGeometry> geometry_;
@@ -131,8 +139,10 @@ private:
     vk::UniquePipelineLayout pipelineLayout_;
     vk::UniquePipeline pipeline_;
     std::filesystem::path resourceDirectory_;
+    vk::UniqueDescriptorSetLayout solidMaterialLayout_;
     vk::UniquePipelineLayout solidPipelineLayout_;
     vk::UniquePipeline solidPipeline_;
+    std::unique_ptr<ColorTexture> neutralTexture_;
     std::unique_ptr<detail::SolidMesh> solidMesh_;
     std::vector<std::unique_ptr<detail::SolidMesh>> solidScene_;
     std::unique_ptr<detail::DebugLinePass> debugLines_;

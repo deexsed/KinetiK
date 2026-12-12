@@ -1,8 +1,8 @@
 #pragma once
 
 #include <kinetik/serialization/mesh.hpp>
+#include <kinetik/serialization/mesh_material.hpp>
 
-#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <memory>
@@ -19,9 +19,16 @@ namespace kinetik::forge {
 [[nodiscard]] serialization::Mesh importGltfMesh(const std::filesystem::path& root,
                                                  const std::filesystem::path& relativeSource);
 
+struct GltfTextureSource {
+    std::size_t dependencyIndex;
+    serialization::TextureRole role;
+    bool operator==(const GltfTextureSource&) const = default;
+};
+
 struct GltfModel {
     serialization::Mesh mesh;
-    std::vector<std::array<float, 4>> materialColors;
+    std::vector<serialization::MeshMaterial> materials;
+    std::vector<GltfTextureSource> textureSources;
 };
 
 enum class GltfSourceKind { document, buffer, image };
@@ -45,7 +52,11 @@ public:
     // Views remain valid until this snapshot is moved or destroyed.
     [[nodiscard]] std::span<const GltfSourceFile> dependencies() const noexcept;
     [[nodiscard]] serialization::Mesh compileMesh() const;
-    [[nodiscard]] GltfModel compileSolid() const;
+    // Opaque metallic-roughness materials, UV0 and authored tangent frames.
+    // Mesh slots address materials. Material texture slots address textureSources,
+    // whose dependency indexes refer to this snapshot's exact owned image bytes.
+    // A primitive with no material uses the default glTF material.
+    [[nodiscard]] GltfModel compileVisual() const;
 
 private:
     struct Source;
@@ -54,7 +65,6 @@ private:
 
     friend PreparedGltfModel prepareGltfModel(const std::filesystem::path&, const std::filesystem::path&);
     friend serialization::Mesh importGltfMesh(const std::filesystem::path&, const std::filesystem::path&);
-    friend GltfModel importSolidGltfModel(const std::filesystem::path&, const std::filesystem::path&);
 };
 
 // Reads a glTF document, external buffers and external PNG/JPEG image files
@@ -62,12 +72,5 @@ private:
 // Invalid or unsupported source references and I/O errors throw.
 [[nodiscard]] PreparedGltfModel prepareGltfModel(const std::filesystem::path& root,
                                                  const std::filesystem::path& relativeSource);
-
-// Imports the same scene with its opaque solid-material base colors. Material
-// slots index the compact linear RGBA table. noMeshMaterial uses opaque white.
-// Opaque shading ignores the imported alpha factor. Unsupported materials and
-// vertex colors throw along with the geometry import errors.
-[[nodiscard]] GltfModel importSolidGltfModel(const std::filesystem::path& root,
-                                             const std::filesystem::path& relativeSource);
 
 } // namespace kinetik::forge

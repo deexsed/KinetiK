@@ -18,13 +18,14 @@ execute_process(COMMAND "${FORGE}" "${directory}" "${source_name}" "${mesh}"
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${TEST_DIRECTORY}/reference.kmesh" "${mesh}"
     COMMAND_ERROR_IS_FATAL ANY)
 file(READ "${mesh}" actual HEX)
-string(CONCAT expected "4b4d534805000000030000000300000001000000"
-    "52b81ebf295c0f3f00000000" "0000000000000000" "9a9919bf00000000cdcc4c3f"
-    "52b81e3f295c0f3f00000000" "0000803f00000000" "9a99193f00000000cdcc4c3f"
-    "0000000052b81ebf00000000" "0000003f0000803f" "00000000000000000000803f"
+set(absent_tangent "00000000000000000000000000000000")
+string(CONCAT expected "4b4d534806000000030000000300000001000000"
+    "52b81ebf295c0f3f00000000" "0000000000000000" "9a9919bf00000000cdcc4c3f" "${absent_tangent}"
+    "52b81e3f295c0f3f00000000" "0000803f00000000" "9a99193f00000000cdcc4c3f" "${absent_tangent}"
+    "0000000052b81ebf00000000" "0000003f0000803f" "00000000000000000000803f" "${absent_tangent}"
     "000000000100000002000000" "0000000003000000ffffffff")
 if(NOT actual STREQUAL expected)
-    message(FATAL_ERROR "Forge did not preserve the glTF positions, upper-left texture coordinates and normals")
+    message(FATAL_ERROR "Forge did not preserve the glTF positions, upper-left UVs, normals and absent tangents")
 endif()
 
 function(expect_rejection input message_fragment)
@@ -69,10 +70,10 @@ set(external [=[
     {"bufferView": 1, "componentType": 5125, "type": "SCALAR", "count": 3}
   ],
   "bufferViews": [
-    {"buffer": 0, "byteOffset": 20, "byteLength": 96, "byteStride": 32, "target": 34962},
-    {"buffer": 0, "byteOffset": 116, "byteLength": 12, "target": 34963}
+    {"buffer": 0, "byteOffset": 20, "byteLength": 144, "byteStride": 48, "target": 34962},
+    {"buffer": 0, "byteOffset": 164, "byteLength": 12, "target": 34963}
   ],
-  "buffers": [{"byteLength": 140, "uri": "Буферы/Вершины%20🛰.bin"}]
+  "buffers": [{"byteLength": 188, "uri": "Буферы/Вершины%20🛰.bin"}]
 }
 ]=])
 file(WRITE "${source}" "${external}")

@@ -16,11 +16,12 @@ namespace kinetik::serialization {
 namespace {
 
 constexpr std::array magic{std::byte{'K'}, std::byte{'M'}, std::byte{'S'}, std::byte{'H'}};
-constexpr std::uint32_t version = 5;
 constexpr std::size_t fieldSize = sizeof(std::uint32_t);
 constexpr auto headerSize = magic.size() + 4 * fieldSize;
-constexpr auto vertexSize = 8 * fieldSize;
+constexpr auto vertexSize = 12 * fieldSize;
 constexpr auto primitiveSize = 3 * fieldSize;
+static_assert(maxMeshFileBytes == headerSize + vertexSize * maxMeshVertices +
+    fieldSize * maxMeshIndices + primitiveSize * maxMeshPrimitives);
 constexpr std::uint32_t indicesPerTriangle = 3;
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 
@@ -63,7 +64,7 @@ void validateMesh(const Mesh& mesh)
     for (const auto& vertex : mesh.vertices) {
         const auto finite = [](float value) { return std::isfinite(value); };
         if (!std::ranges::all_of(vertex.position, finite) || !std::ranges::all_of(vertex.texcoord, finite) ||
-            !std::ranges::all_of(vertex.normal, finite)) {
+            !std::ranges::all_of(vertex.normal, finite) || !std::ranges::all_of(vertex.tangent, finite)) {
             throw std::runtime_error{"Non-finite mesh coordinate"};
         }
         const auto& [x, y, z] = vertex.normal;
@@ -71,6 +72,18 @@ void validateMesh(const Mesh& mesh)
                                      static_cast<double>(z) * z;
         if (std::abs(lengthSquared - 1.0) > 0.0001) {
             throw std::runtime_error{"Mesh normal must have unit length"};
+        }
+        const auto& [tx, ty, tz, handedness] = vertex.tangent;
+        if (handedness == 0.0f) {
+            if (tx != 0.0f || ty != 0.0f || tz != 0.0f) {
+                throw std::runtime_error{"Missing mesh tangent must be zero"};
+            }
+        } else {
+            const auto length = static_cast<double>(tx) * tx + static_cast<double>(ty) * ty + static_cast<double>(tz) * tz;
+            const auto dot = static_cast<double>(tx) * x + static_cast<double>(ty) * y + static_cast<double>(tz) * z;
+            if (std::abs(handedness) != 1.0f || std::abs(length - 1.0) > 0.0001 || std::abs(dot) > 0.0001) {
+                throw std::runtime_error{"Mesh tangent must be an orthonormal basis with signed handedness"};
+            }
         }
     }
     if (!std::ranges::all_of(mesh.indices, [&mesh](std::uint32_t value) { return value < mesh.vertices.size(); })) {
@@ -99,7 +112,7 @@ Mesh readMesh(std::istream& input)
         throw std::runtime_error{"Invalid compiled mesh magic"};
     }
     auto fields = std::span<const std::byte>{header}.subspan(magic.size());
-    if (takeU32(fields) != version) {
+    if (takeU32(fields) != meshVersion) {
         throw std::runtime_error{"Unsupported compiled mesh version"};
     }
     const auto vertices = takeU32(fields);
@@ -127,6 +140,7 @@ Mesh readMesh(std::istream& input)
         readCoordinates(vertex.position);
         readCoordinates(vertex.texcoord);
         readCoordinates(vertex.normal);
+        readCoordinates(vertex.tangent);
     }
     for (auto& index : mesh.indices) {
         index = takeU32(remaining);
@@ -145,7 +159,7 @@ void writeMesh(std::ostream& output, const Mesh& mesh)
     std::vector<std::byte> bytes;
     bytes.reserve(headerSize + payloadSize(mesh.vertices.size(), mesh.indices.size(), mesh.primitives.size()));
     bytes.insert(bytes.end(), magic.begin(), magic.end());
-    appendU32(bytes, version);
+    appendU32(bytes, meshVersion);
     appendU32(bytes, static_cast<std::uint32_t>(mesh.vertices.size()));
     appendU32(bytes, static_cast<std::uint32_t>(mesh.indices.size()));
     appendU32(bytes, static_cast<std::uint32_t>(mesh.primitives.size()));
@@ -158,6 +172,7 @@ void writeMesh(std::ostream& output, const Mesh& mesh)
         writeCoordinates(vertex.position);
         writeCoordinates(vertex.texcoord);
         writeCoordinates(vertex.normal);
+        writeCoordinates(vertex.tangent);
     }
     for (const auto index : mesh.indices) {
         appendU32(bytes, index);

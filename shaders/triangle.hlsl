@@ -60,36 +60,97 @@ struct SolidModel
 {
     float4 ClipFromModel[4];
     float4 NormalFromModel[3];
-    float4 BaseColor;
+    float4 TowardCamera;
 };
 
 [[vk::push_constant]] ConstantBuffer<SolidModel> Solid;
 
+struct SceneMaterial
+{
+    float4 BaseColor;
+    float4 EmissiveMetallic;
+    float4 RoughnessNormal;
+};
+[[vk::binding(0, 0)]] ConstantBuffer<SceneMaterial> Material;
+[[vk::binding(1, 0)]] Texture2D<float4> BaseTexture;
+[[vk::binding(2, 0)]] Texture2D<float4> MetallicRoughnessTexture;
+[[vk::binding(3, 0)]] Texture2D<float4> NormalTexture;
+[[vk::binding(4, 0)]] Texture2D<float4> EmissiveTexture;
+[[vk::binding(5, 0)]] SamplerState BaseSampler;
+[[vk::binding(6, 0)]] SamplerState MetallicRoughnessSampler;
+[[vk::binding(7, 0)]] SamplerState NormalSampler;
+[[vk::binding(8, 0)]] SamplerState EmissiveSampler;
+
 struct SolidVertexOutput
 {
     float4 Position : SV_Position;
+    [[vk::location(0)]] float2 UV : TEXCOORD0;
     [[vk::location(1)]] float3 Normal : NORMAL;
+    [[vk::location(2)]] float4 Tangent : TANGENT;
 };
 
 SolidVertexOutput VSSolid([[vk::location(0)]] float3 position : POSITION,
-                         [[vk::location(2)]] float3 normal : NORMAL)
+                         [[vk::location(1)]] float2 uv : TEXCOORD0,
+                         [[vk::location(2)]] float3 normal : NORMAL,
+                         [[vk::location(3)]] float4 tangent : TANGENT)
 {
     SolidVertexOutput output;
     output.Position = Solid.ClipFromModel[0] * position.x +
                       Solid.ClipFromModel[1] * position.y +
                       Solid.ClipFromModel[2] * position.z +
                       Solid.ClipFromModel[3];
-    output.Normal = Solid.NormalFromModel[0].xyz * normal.x +
-                    Solid.NormalFromModel[1].xyz * normal.y +
-                    Solid.NormalFromModel[2].xyz * normal.z;
+    output.UV = uv;
+    output.Normal = normal;
+    output.Tangent = tangent;
     return output;
+}
+
+float3 normalizedDirection(float3 vector)
+{
+    const float3 magnitude = abs(vector);
+    const float largest = max(max(magnitude.x, magnitude.y), magnitude.z);
+    vector = largest > 0.0 ? vector / largest : 0.0;
+    return vector * rsqrt(max(dot(vector, vector), 1e-12));
 }
 
 float4 PSSolid(SolidVertexOutput input) : SV_Target0
 {
-    const float3 magnitude = abs(input.Normal);
-    const float largest = max(max(magnitude.x, magnitude.y), magnitude.z);
-    const float3 normal = largest > 0.0 ? input.Normal / largest : 0.0;
-    return shade(normal, float4(Solid.BaseColor.rgb, 1.0), float4(0.6, 0.0, 0.8, 0.2));
+    const float3 base = BaseTexture.Sample(BaseSampler, input.UV).rgb * Material.BaseColor.rgb;
+    const float2 metallicRoughness = MetallicRoughnessTexture.Sample(MetallicRoughnessSampler, input.UV).bg;
+    const float metallic = metallicRoughness.x * Material.EmissiveMetallic.w;
+    const float roughness = max(0.08, metallicRoughness.y * Material.RoughnessNormal.x);
+    const float3 emissive = EmissiveTexture.Sample(EmissiveSampler, input.UV).rgb * Material.EmissiveMetallic.rgb;
+
+    float3 localNormal = normalizedDirection(input.Normal);
+    if (Material.RoughnessNormal.z > 0.0 && abs(input.Tangent.w) > 0.5)
+    {
+        const float3 tangent = normalizedDirection(input.Tangent.xyz - localNormal * dot(localNormal, input.Tangent.xyz));
+        const float3 bitangent = cross(localNormal, tangent) * sign(input.Tangent.w);
+        const float3 sampleNormal = NormalTexture.Sample(NormalSampler, input.UV).xyz * 2.0 - 1.0;
+        const float3 perturbation = normalizedDirection(float3(sampleNormal.xy * Material.RoughnessNormal.y, sampleNormal.z));
+        localNormal = tangent * perturbation.x + bitangent * perturbation.y + localNormal * perturbation.z;
+    }
+    const float3 worldNormal = normalizedDirection(Solid.NormalFromModel[0].xyz * localNormal.x +
+        Solid.NormalFromModel[1].xyz * localNormal.y + Solid.NormalFromModel[2].xyz * localNormal.z);
+
+    const float3 light = float3(0.6, 0.0, 0.8);
+    const float3 view = normalizedDirection(Solid.TowardCamera.xyz);
+    const float3 halfway = normalizedDirection(light + view);
+    const float nDotL = saturate(dot(worldNormal, light));
+    const float nDotV = saturate(dot(worldNormal, view));
+    const float nDotH = saturate(dot(worldNormal, halfway));
+    const float vDotH = saturate(dot(view, halfway));
+    const float alpha = roughness * roughness;
+    const float alpha2 = alpha * alpha;
+    const float distributionTerm = nDotH * nDotH * (alpha2 - 1.0) + 1.0;
+    const float distribution = alpha2 / max(3.14159265 * distributionTerm * distributionTerm, 1e-6);
+    const float visibilityTerm = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+    const float geometry = nDotV / max(lerp(nDotV, 1.0, visibilityTerm), 1e-6) *
+                           nDotL / max(lerp(nDotL, 1.0, visibilityTerm), 1e-6);
+    const float3 f0 = lerp(0.04, base, metallic);
+    const float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vDotH, 5.0);
+    const float3 specular = distribution * geometry * fresnel / max(4.0 * nDotL * nDotV, 1e-5);
+    const float3 diffuse = base * (1.0 - metallic) * (1.0 - fresnel) / 3.14159265;
+    return float4(base * 0.2 + (diffuse + specular) * nDotL * 2.5 + emissive, 1.0);
 }
 #endif

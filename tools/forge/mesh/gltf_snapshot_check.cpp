@@ -7,6 +7,7 @@
 #include <iostream>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -15,6 +16,7 @@ namespace {
 namespace fs = std::filesystem;
 using kinetik::forge::GltfSourceKind;
 using kinetik::forge::prepareGltfModel;
+using kinetik::serialization::TextureRole;
 
 void check(bool condition, const char* detail)
 {
@@ -68,6 +70,99 @@ void rejects(const fs::path& root, const fs::path& source, std::string_view imag
     throw std::runtime_error{"An invalid glTF image reference was accepted"};
 }
 
+void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs::path& buffer,
+                          std::string_view imageUri)
+{
+    constexpr std::array geometry{0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f, 0.f,
+                                  0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                                  0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                                  1.f, 0.f, 0.f, 1.f, 1.f, 0.f, 0.f, 1.f, 1.f, 0.f, 0.f, 1.f};
+    writeBuffer(root / buffer, geometry);
+    std::string manifest = R"({
+        "asset":{"version":"2.0"}, "scenes":[{"nodes":[0]}], "nodes":[{"mesh":0,"scale":[-2,3,1]}],
+        "meshes":[{"primitives":[
+            {"attributes":{"TANGENT":3,"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"material":0},
+            {"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"material":1},
+            {"attributes":{"POSITION":0,"NORMAL":1}}
+        ]}],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+            {"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},
+            {"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"}
+        ],
+        "bufferViews":[
+            {"buffer":0,"byteLength":36},
+            {"buffer":0,"byteOffset":36,"byteLength":36},
+            {"buffer":0,"byteOffset":72,"byteLength":24},
+            {"buffer":0,"byteOffset":96,"byteLength":48}
+        ],
+        "buffers":[{"byteLength":144,"uri":"scene.bin"}],
+        "materials":[
+            {"pbrMetallicRoughness":{"baseColorFactor":[0.25,0.5,0.75,1],"metallicFactor":0.625,
+                "roughnessFactor":0.375,"baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":1}},
+                "normalTexture":{"index":1,"scale":0.75},"emissiveTexture":{"index":0},
+                "emissiveFactor":[0.5,0.25,0.125]},
+            {"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}
+        ],
+        "samplers":[{"magFilter":9729,"minFilter":9987,"wrapS":10497,"wrapT":10497}],
+        "textures":[{"source":0},{"source":0,"sampler":0}], "images":[{"uri":")";
+    manifest.append(imageUri).append(R"("}]})");
+    const auto store = [&](std::string_view text) {
+        std::ofstream output{root / source, std::ios::binary | std::ios::trunc};
+        output << text;
+        output.close();
+        check(static_cast<bool>(output), "Could not write the visual glTF fixture");
+    };
+    store(manifest);
+    const auto snapshot = prepareGltfModel(root, source);
+    const auto model = snapshot.compileVisual();
+    check(model.materials.size() == 2 && model.textureSources.size() == 4 && model.mesh.primitives.size() == 3,
+          "glTF material and texture tables were not compacted by image and texture role");
+    const auto& material = model.materials[0];
+    check(material.baseColor == std::array{0.25f, 0.5f, 0.75f, 1.0f} &&
+          material.emissive == std::array{0.5f, 0.25f, 0.125f} && material.metallic == 0.625f &&
+          material.roughness == 0.375f && material.normalScale == 0.75f,
+          "Visual import changed the authored glTF material factors");
+    constexpr std::array roles{TextureRole::baseColor, TextureRole::metallicRoughness, TextureRole::normal,
+                               TextureRole::emissive};
+    for (std::uint32_t index = 0; index < roles.size(); ++index) {
+        const auto& texture = model.textureSources[index];
+        check(material.textures[index] == index && texture.role == roles[index] && texture.dependencyIndex == 2 &&
+              snapshot.dependencies()[texture.dependencyIndex].kind == GltfSourceKind::image,
+              "Visual texture slot did not refer to the prepared image with the expected role");
+    }
+    check(model.materials[1].textures[0] == 0 && model.materials[1].metallic == 1.0f &&
+          model.materials[1].roughness == 1.0f && model.mesh.primitives[0].materialSlot == 0 &&
+          model.mesh.primitives[1].materialSlot == 1 &&
+          model.mesh.primitives[2].materialSlot == kinetik::serialization::noMeshMaterial,
+          "Visual import changed the material assignment or the glTF defaults");
+    check(model.mesh.vertices[1].position == std::array{-2.0f, 0.0f, 0.0f} && model.mesh.indices[1] == 2 &&
+          model.mesh.vertices[0].normal == std::array{0.0f, 0.0f, 1.0f} &&
+          model.mesh.vertices[0].tangent == std::array{-1.0f, 0.0f, 0.0f, -1.0f} &&
+          model.mesh.vertices[3].tangent == std::array<float, 4>{},
+          "Visual import did not transform the tangent basis and winding through a reflected node");
+
+    const auto invalidVariant = [&](std::string_view field, std::string_view replacement, const char* diagnostic) {
+        auto variant = manifest;
+        const auto offset = variant.find(field);
+        check(offset != std::string::npos, "Could not construct an unsupported glTF fixture");
+        variant.replace(offset, field.size(), replacement);
+        store(variant);
+        try {
+            static_cast<void>(prepareGltfModel(root, source).compileVisual());
+        } catch (const std::runtime_error& error) {
+            check(std::string_view{error.what()}.contains(diagnostic), "Wrong diagnostic for unsupported glTF material");
+            return;
+        }
+        throw std::runtime_error{"Unsupported visual glTF material was accepted"};
+    };
+    invalidVariant(R"("TANGENT":3,)", "", "require an authored TANGENT");
+    invalidVariant(R"("wrapS":10497)", R"("wrapS":33071)", "repeat wrapping");
+    invalidVariant(R"("emissiveFactor":[0.5,0.25,0.125])", R"("emissiveFactor":[1.5,0.25,0.125])",
+                   "emissive or normal scale factor");
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) try
@@ -103,6 +198,7 @@ int wmain(int argc, wchar_t** argv) try
     fs::remove(root / buffer);
     fs::remove(root / image);
     check(snapshot.compileMesh() == expected, "Snapshot compiler re-read files or changed their geometry");
+    check(snapshot.compileVisual().textureSources.size() == 1, "Visual compiler did not use the snapshotted image");
     check(snapshot.dependencies()[2].bytes.front() == std::byte{0x89}, "Snapshot lost the image bytes");
 
     writeBuffer(root / buffer, geometry);
@@ -114,6 +210,7 @@ int wmain(int argc, wchar_t** argv) try
     rejects(root, source, "https://example.com/image.png");
     writeDocument(root / source, encodedImage);
     check(prepareGltfModel(root, source).compileMesh() == expected, "Valid snapshot no longer compiles");
+    checkVisualMaterials(root, source, buffer, encodedImage);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

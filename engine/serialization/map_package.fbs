@@ -14,11 +14,26 @@ struct Digest {
   bytes:[ubyte:32];
 }
 
-struct LinearRgba {
-  r:float;
-  g:float;
-  b:float;
-  a:float;
+enum TextureRole : ubyte {
+  Unknown = 0,
+  BaseColor = 1,
+  MetallicRoughness = 2,
+  Normal = 3,
+  Emissive = 4
+}
+
+struct Texture {
+  content_hash:Digest;
+  role:TextureRole;
+}
+
+struct Material {
+  base_color:[float:4];
+  emissive:[float:3];
+  metallic:float;
+  roughness:float;
+  normal_scale:float;
+  texture_indices:[uint:4];
 }
 
 struct Instance {
@@ -30,7 +45,7 @@ struct Instance {
 table Mesh {
   asset_id:Uuid (required);
   content_hash:Digest (required);
-  material_colors:[LinearRgba] (required);
+  materials:[Material] (required);
 }
 
 table MapPackage {
@@ -43,6 +58,7 @@ table MapPackage {
   collision_revision:Digest;
   meshes:[Mesh] (required);
   instances:[Instance] (required);
+  textures:[Texture] (required);
 }
 
 root_type MapPackage;

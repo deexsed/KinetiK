@@ -8,12 +8,12 @@ add_library(kinetik-studio-assets STATIC asset_browser.cpp asset_browser.hpp)
 set_target_properties(kinetik-studio-assets PROPERTIES AUTOMOC ON)
 target_include_directories(kinetik-studio-assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core Qt6::Gui kinetik-core
-    PRIVATE kinetik-forge-registry kinetik-forge-gltf)
+    PRIVATE kinetik-forge-registry kinetik-forge-gltf kinetik-forge-texture)
 
 qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp
     viewport.cpp viewport.hpp thumbnail_renderer.cpp thumbnail_renderer.hpp workspace_settings.cpp workspace_settings.hpp)
 target_link_libraries(kinetik-studio-spike PRIVATE
-    kinetik-studio-assets kinetik-studio-document kinetik-forge-gltf kinetik-rendering-camera
+    kinetik-studio-assets kinetik-studio-document kinetik-forge-texture kinetik-rendering-camera
     kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 set_target_properties(kinetik-studio-spike PROPERTIES AUTOMOC ON)
 

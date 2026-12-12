@@ -22,6 +22,9 @@ using namespace kinetik::serialization;
 constexpr Uuid mapId{std::byte{1}};
 constexpr Uuid entityId{std::byte{2}};
 constexpr Uuid assetId{std::byte{3}};
+constexpr Revision sharedColorHash{std::byte{1}};
+constexpr Revision metallicRoughnessHash{std::byte{2}};
+constexpr Revision normalHash{std::byte{3}};
 constexpr std::array<double, 16> transform{
     1, 0, 0, 0,
     0, 1, 0, 0,
@@ -55,10 +58,14 @@ void verifyRevision(const MapPackage& client, const MapPackage& server)
 
     auto changedClient = client;
     changedClient.instances.front().worldFromModel[1] = -0.0;
+    changedClient.meshes.front().materials.front().emissive[0] = -0.0f;
     require(revision == computeMapRevision(changedClient, server), "Negative zero changed the map revision");
     require(encodeMapPackage(client) == encodeMapPackage(changedClient), "Negative zero changed the encoded package");
-    changedClient.meshes.front().materialColors.front()[0] = 0.75f;
+    changedClient.meshes.front().materials.front().baseColor[0] = 0.75f;
     require(revision != computeMapRevision(changedClient, server), "Client material did not affect the map revision");
+    changedClient = client;
+    changedClient.textures.back().contentHash = Revision{std::byte{4}};
+    require(revision != computeMapRevision(changedClient, server), "Client texture content did not affect the map revision");
 
     auto changedServer = server;
     changedServer.collisionRevision = mapContentHash(entityId);
@@ -120,12 +127,35 @@ void verifyInvalidPackages(const MapPackage& client, const MapPackage& server)
     rejectsChange(client, [](auto& package) { package.collisionRevision = package.revision; }, "collision in a client package");
     rejectsChange(server, [](auto& package) { package.collisionRevision.reset(); }, "missing server collision");
     rejectsChange(server, [&client](auto& package) { package.meshes = client.meshes; }, "a mesh in a server package");
+    rejectsChange(server, [&client](auto& package) { package.textures = client.textures; }, "a texture in a server package");
     rejectsChange(client, [](auto& package) { package.target = static_cast<MapTarget>(3); }, "an unknown target");
+    rejectsChange(client, [](auto& package) {
+        package.meshes.front().materials.front().textures[0] = static_cast<std::uint32_t>(package.textures.size());
+    }, "a texture index outside the table");
+    rejectsChange(client, [](auto& package) { package.meshes.front().materials.front().textures[0] = 1; },
+                  "an emissive reference in the base color slot");
+    rejectsChange(client, [](auto& package) { package.meshes.front().materials.front().textures[0].reset(); },
+                  "an unreferenced texture");
+    rejectsChange(client, [](auto& package) { package.textures.front().role = static_cast<TextureRole>(255); },
+                  "an unknown texture role");
+    rejectsChange(client, [](auto& package) { package.textures.front().contentHash = {}; }, "a zero texture digest");
+    rejectsChange(client, [](auto& package) { package.textures.push_back(package.textures.back()); },
+                  "duplicates in the texture table");
+    rejectsChange(client, [](auto& package) { std::ranges::reverse(package.textures); }, "an unsorted texture table");
+    rejectsChange(client, [](auto& package) {
+        package.meshes.front().materials.front().normalScale = std::numeric_limits<float>::quiet_NaN();
+    }, "a non-finite normal scale");
+    rejectsChange(client, [](auto& package) { package.meshes.front().materials.front().roughness = 1.5f; },
+                  "roughness outside the unit interval");
+    auto tooManyTextures = client;
+    tooManyTextures.textures.resize(maxMapTextures + 1);
+    expectRejected([&] { static_cast<void>(encodeMapPackage(tooManyTextures)); }, "too many textures",
+                   "Invalid client map package contents");
 }
 
 void verifyEntityLimit(const Revision& revision)
 {
-    MapPackage full{MapTarget::client, mapId, revision, {}, {}, {}, {}};
+    MapPackage full{MapTarget::client, mapId, revision, {}, {}, {}, {}, {}};
     const auto meshHash = mapContentHash(assetId);
     for (std::size_t i = 1; i <= maxMapEntities; ++i) {
         const Uuid id{std::byte(i / 256), std::byte(i % 256)};
@@ -149,9 +179,15 @@ int main(int argc, char** argv) try
     require(argc == 2, "Expected the KMAP fixture directory");
     const auto directory = std::filesystem::path{argv[1]};
     std::filesystem::create_directories(directory);
+    const MeshMaterial material{{1, 0.5f, 0.25f, 1}, {0, 0.125f, 1}, 0.8f, 0.6f, 2.5f, {0, 2, 3, 1}};
+    const std::vector<MapTexture> textures{{sharedColorHash, TextureRole::baseColor},
+                                           {sharedColorHash, TextureRole::emissive},
+                                           {metallicRoughnessHash, TextureRole::metallicRoughness},
+                                           {normalHash, TextureRole::normal}};
     MapPackage client{MapTarget::client, mapId, {}, {entityId}, {},
-                      {{assetId, mapContentHash(mapId), {{1, 0.5, 0.25, 1}}}}, {{entityId, assetId, transform}}};
-    MapPackage server{MapTarget::server, mapId, {}, {entityId}, mapContentHash(assetId), {}, {}};
+                      {{assetId, mapContentHash(mapId), {material, MeshMaterial{}}}},
+                      {{entityId, assetId, transform}}, textures};
+    MapPackage server{MapTarget::server, mapId, {}, {entityId}, mapContentHash(assetId), {}, {}, {}};
     client.revision = server.revision = computeMapRevision(client, server);
     verifyRevision(client, server);
     verifyRoundtrip(directory / std::filesystem::path{u8"Пакет карты 🧪.kmap"}, client, server);

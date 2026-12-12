@@ -1,3 +1,4 @@
+#include <kinetik/forge/gltf_visual.hpp>
 #include <kinetik/rendering/vulkan_validation.hpp>
 
 #include "asset_browser.hpp"
@@ -532,7 +533,8 @@ bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
 }
 
 bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets,
-                        const QTemporaryDir& directory, const QUrl& mapOutput, QDeadlineTimer deadline)
+                        const QTemporaryDir& directory, const QUrl& mapOutput, const QUrl& importSource,
+                        QDeadlineTimer deadline)
 {
     const auto find = [&window](const char* name) {
         return window.findChild<QQuickItem*>(QString::fromLatin1(name));
@@ -550,6 +552,18 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
 
     clickItem(window, *tab);
     const bool hasRoot = !assets.root().isEmpty();
+    if (!importSource.isEmpty()) {
+        if (!hasRoot || assets.rowCount() != 0 || !importButton->isEnabled()) {
+            qCritical("Import exercise requires an empty asset registry");
+            return false;
+        }
+        assets.importGltf(importSource);
+        if (!QTest::qWaitFor([&assets] { return !assets.busy(); }, deadline) || assets.rowCount() != 1) {
+            qCritical("Studio failed to register the exercise model");
+            return false;
+        }
+        qInfo("studio_imported_models=1");
+    }
     if (!mapOutput.isEmpty() && (!hasRoot || assets.rowCount() != 1)) {
         qCritical("Map exercise output requires an asset root with exactly one model");
         return false;
@@ -568,11 +582,28 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
         if (count == 1) {
             const auto sourceName = QFileInfo{assets.data(assets.index(0), Qt::DisplayRole).toString()}.fileName();
             const bool verifyRedBox = sourceName == QStringLiteral("Box.gltf") || sourceName == QStringLiteral("Коробка.gltf");
+            const bool avocado = sourceName == QStringLiteral("Avocado.gltf");
+            const bool lantern = sourceName == QStringLiteral("Lantern.gltf");
+            const bool verifyTextures = avocado || lantern;
+            const auto colorPixels = [avocado](const QImage& image) {
+                int colored = 0;
+                for (int y = 0; y < image.height(); ++y) {
+                    for (int x = 0; x < image.width(); ++x) {
+                        const auto pixel = image.pixel(x, y);
+                        const auto red = qRed(pixel);
+                        const auto green = qGreen(pixel);
+                        const auto blue = qBlue(pixel);
+                        colored += avocado ? green > red + 5 && green > blue + 8
+                                           : red > green + 5 && red > blue + 8;
+                    }
+                }
+                return colored;
+            };
             if (!QTest::qWaitFor([list] { return list->height() >= 28.0; }, deadline)) {
                 return false;
             }
             QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, list->mapToScene({12, 14}).toPoint());
-            if (verifyRedBox) {
+            if (verifyRedBox || verifyTextures) {
                 QQuickItem* imageItem = nullptr;
                 if (!QTest::qWaitFor([&] {
                     const auto* row = list->property("currentItem").value<QQuickItem*>();
@@ -589,11 +620,24 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
                 }
                 const auto url = imageItem->property("source").toUrl();
                 const auto image = assets.thumbnailImages()->find(url.path().mid(1));
-                const auto pixel = image.isNull() ? QRgb{} : image.pixel(image.width() / 2, image.height() / 2);
-                if (image.size() != QSize{128, 128} || qRed(pixel) < 70 || qRed(pixel) < 2 * qGreen(pixel) ||
-                    qRed(pixel) < 2 * qBlue(pixel)) {
-                    qCritical("The thumbnail does not contain the Box model's red material");
+                if (image.size() != QSize{128, 128}) {
+                    qCritical("The thumbnail does not contain the expected 128×128 render");
                     return false;
+                }
+                if (verifyRedBox) {
+                    const auto pixel = image.pixel(image.width() / 2, image.height() / 2);
+                    if (qRed(pixel) < 70 || qRed(pixel) < 2 * qGreen(pixel) || qRed(pixel) < 2 * qBlue(pixel)) {
+                        qCritical("The thumbnail does not contain the Box model's red material");
+                        return false;
+                    }
+                }
+                if (verifyTextures) {
+                    const auto colored = colorPixels(image);
+                    qInfo("asset_thumbnail_texture_pixels=%d", colored);
+                    if (colored < 24) {
+                        qCritical("Textured thumbnail does not contain the source model's color variation");
+                        return false;
+                    }
                 }
                 qInfo("asset_thumbnail_rendered=1 width=%d height=%d", image.width(), image.height());
             }
@@ -615,6 +659,91 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
                 window.update();
                 if (!shown.wait(2'000)) {
                     return false;
+                }
+            }
+            auto authoredScale = 1.0;
+            auto authoredHeight = 0.0;
+            std::array boxExtents{0.5, 0.5, 0.5};
+            if (verifyTextures) {
+                using kinetik::forge::CompiledGltfModel;
+                auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
+                const auto model = assets.preview();
+                if (!viewport || !model || model->mesh.vertices.empty()) {
+                    return false;
+                }
+                const auto expectedTextures = avocado ? 3u : 4u;
+                std::array<unsigned, 4> roles{};
+                for (const auto& texture : model->textures) {
+                    ++roles.at(static_cast<std::size_t>(texture.role));
+                }
+                if (model->textures.size() != expectedTextures || roles != std::array{1u, 1u, 1u, lantern ? 1u : 0u}) {
+                    qCritical("The glTF preview did not compile all expected texture roles");
+                    return false;
+                }
+                const auto capture = [&] {
+                    const auto result = viewport->grabToImage();
+                    return result && QTest::qWaitFor([&] { return !result->image().isNull(); }, deadline)
+                        ? result->image() : QImage{};
+                };
+                const auto guides = viewport->debugDraw();
+                const auto restore = qScopeGuard([&] {
+                    viewport->setPreview(model);
+                    viewport->setDebugDraw(guides);
+                });
+                viewport->setDebugDraw(false);
+                const auto textured = capture();
+                const auto camera = viewport->camera();
+                auto reference = std::make_shared<CompiledGltfModel>(CompiledGltfModel{model->mesh, model->materials, {}});
+                for (auto& material : reference->materials) {
+                    material.textures.fill(std::nullopt);
+                }
+                viewport->setPreview(reference);
+                const auto untextured = capture();
+                if (textured.isNull() || untextured.size() != textured.size() || camera != viewport->camera()) {
+                    qCritical("Could not compare textured and reference renders from the same camera");
+                    return false;
+                }
+                const auto difference = [](QRgb first, QRgb second) {
+                    return std::max({std::abs(qRed(first) - qRed(second)), std::abs(qGreen(first) - qGreen(second)),
+                                     std::abs(qBlue(first) - qBlue(second))});
+                };
+                const auto background = textured.pixel(0, 0);
+                int modelPixels = 0;
+                int changed = 0;
+                for (int y = 0; y < textured.height(); ++y) {
+                    for (int x = 0; x < textured.width(); ++x) {
+                        const auto texel = textured.pixel(x, y);
+                        if (difference(texel, background) >= 12) {
+                            ++modelPixels;
+                            changed += difference(texel, untextured.pixel(x, y)) >= 20;
+                        }
+                    }
+                }
+                const auto colored = colorPixels(textured);
+                qInfo("asset_preview_textures=%zu color_pixels=%d changed_pixels=%d model_pixels=%d",
+                      model->textures.size(), colored, changed, modelPixels);
+                if (colored < 24 || changed < std::max(64, modelPixels / 4)) {
+                    qCritical("Textured preview does not differ from its untextured reference");
+                    return false;
+                }
+
+                auto low = model->mesh.vertices.front().position;
+                auto high = low;
+                for (const auto& vertex : model->mesh.vertices) {
+                    for (std::size_t axis = 0; axis < low.size(); ++axis) {
+                        low[axis] = std::min(low[axis], vertex.position[axis]);
+                        high[axis] = std::max(high[axis], vertex.position[axis]);
+                    }
+                }
+                const auto extent = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
+                if (!(extent > 0.0f) || !std::isfinite(extent)) {
+                    qCritical("The textured fixture has invalid bounds");
+                    return false;
+                }
+                authoredScale = 1.0 / extent;
+                authoredHeight = -low[1] * authoredScale;
+                for (std::size_t axis = 0; axis < boxExtents.size(); ++axis) {
+                    boxExtents[axis] = std::max(std::abs(low[axis]), std::abs(high[axis]));
                 }
             }
             if (!back->isEnabled() || !back->isVisible()) {
@@ -643,9 +772,11 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
             const auto prefab = QUrl::fromLocalFile(directory.filePath(QStringLiteral("Меш.prefab.json")));
             const auto map = mapOutput.isEmpty()
                 ? QUrl::fromLocalFile(directory.filePath(QStringLiteral("Карта с мешем.json"))) : mapOutput;
-            if (!document.setSelectedBoxCollider(0.5, 0.5, 0.5) || !document.savePrefab(prefab) ||
+            if ((verifyTextures && (!document.setSelectedScale(authoredScale, authoredScale, authoredScale) ||
+                                   !document.setSelectedPosition(0.0, authoredHeight, 0.0))) ||
+                !document.setSelectedBoxCollider(boxExtents[0], boxExtents[1], boxExtents[2]) || !document.savePrefab(prefab) ||
                 !document.placePrefab(prefab) || document.selectedMeshAsset() != asset ||
-                !document.hasSelectedBoxCollider() || !document.setSelectedPosition(1.8, 0.0, 0.0)) {
+                !document.hasSelectedBoxCollider() || !document.setSelectedPosition(1.8, authoredHeight, 0.0)) {
                 qCritical().noquote() << document.errorMessage();
                 return false;
             }
@@ -734,7 +865,7 @@ bool exercisePrefab(QQuickWindow& window, StudioDocument& document, const QTempo
 }
 
 bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets,
-                    const QTemporaryDir& directory, const QUrl& mapOutput)
+                    const QTemporaryDir& directory, const QUrl& mapOutput, const QUrl& importSource)
 {
     unsigned frames = 0;
     unsigned invalidations = 0;
@@ -746,7 +877,7 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser
                      Qt::QueuedConnection);
     updates.start(16);
 
-    const QDeadlineTimer deadline{30'000};
+    const QDeadlineTimer deadline{mapOutput.isEmpty() && importSource.isEmpty() ? 30'000 : 180'000};
     const auto waitForFrames = [&](const char* phase) {
         const auto target = frames + 12;
         if (!QTest::qWaitFor([&] { return frames >= target && window.isExposed(); }, deadline)) {
@@ -768,7 +899,7 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser
         !exerciseScale(window, document) || !waitForFrames("gizmo scale") ||
         !exerciseInspector(window, document) || !waitForFrames("inspector numeric edit") ||
         !exercisePrefab(window, document, directory) || !waitForFrames("prefab placement") ||
-        !exerciseAssetPanel(window, document, assets, directory, mapOutput, deadline)) {
+        !exerciseAssetPanel(window, document, assets, directory, mapOutput, importSource, deadline)) {
         qCritical("Studio input exercise failed");
         return false;
     }
@@ -809,9 +940,19 @@ int main(int argc, char** argv) try
                                          QStringLiteral("directory")};
     const QCommandLineOption mapOutputOption{QStringLiteral("exercise-map-output"),
         QStringLiteral("Save the map built by the asset exercise"), QStringLiteral("file")};
-    parser.addOptions({exerciseOption, debugOption, sceneOption, assetsOption, mapOutputOption});
+    const QCommandLineOption importOption{QStringLiteral("exercise-import"),
+        QStringLiteral("Import a model into an empty asset registry during the exercise"), QStringLiteral("file")};
+    parser.addOptions({exerciseOption, debugOption, sceneOption, assetsOption, mapOutputOption, importOption});
     parser.process(app);
     const bool exercising = parser.isSet(exerciseOption);
+    QUrl importSource;
+    if (parser.isSet(importOption)) {
+        if (!exercising || !parser.isSet(assetsOption) || parser.value(importOption).isEmpty()) {
+            qCritical("Import exercise requires --exercise and --asset-root");
+            return EXIT_FAILURE;
+        }
+        importSource = QUrl::fromLocalFile(parser.value(importOption));
+    }
     QUrl mapOutput;
     if (parser.isSet(mapOutputOption)) {
         if (!exercising || !parser.isSet(assetsOption) || parser.value(mapOutputOption).isEmpty()) {
@@ -942,7 +1083,7 @@ int main(int argc, char** argv) try
                           << "primary_screen=" << QGuiApplication::primaryScreen()->name()
                           << "device_pixel_ratio=" << window->effectiveDevicePixelRatio();
         if (exercising) {
-            QTimer::singleShot(0, window, [window, &document, &assets, &exerciseDirectory, workspace, mapOutput] {
+            QTimer::singleShot(0, window, [window, &document, &assets, &exerciseDirectory, workspace, mapOutput, importSource] {
                 auto* viewport = window->findChild<Viewport*>(QStringLiteral("vulkanViewport"));
                 const bool restored = viewport && window->size() == workspace.windowSize &&
                     viewport->debugDraw() == workspace.guides && viewport->gridSnap() && workspace.snap;
@@ -950,7 +1091,8 @@ int main(int argc, char** argv) try
                 if (restored) {
                     viewport->setGridSnap(false);
                 }
-                const bool passed = restored && exerciseWindow(*window, document, assets, *exerciseDirectory, mapOutput);
+                const bool passed = restored &&
+                    exerciseWindow(*window, document, assets, *exerciseDirectory, mapOutput, importSource);
                 window->close();
                 QCoreApplication::exit(passed ? EXIT_SUCCESS : EXIT_FAILURE);
             });

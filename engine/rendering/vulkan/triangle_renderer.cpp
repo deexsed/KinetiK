@@ -29,7 +29,7 @@ using Float4 = std::array<float, 4>;
 
 using Vertex = serialization::MeshVertex;
 static_assert(offsetof(Vertex, position) == 0 && offsetof(Vertex, texcoord) == 12 &&
-              offsetof(Vertex, normal) == 20 && sizeof(Vertex) == 32);
+              offsetof(Vertex, normal) == 20 && offsetof(Vertex, tangent) == 32 && sizeof(Vertex) == 48);
 
 struct TrianglePushConstants {
     std::array<float, 16> projection;
@@ -45,11 +45,20 @@ static_assert(sizeof(TrianglePushConstants) == 112);
 struct SolidPushConstants {
     std::array<float, 16> clipFromModel;
     std::array<Float4, 3> normalFromModel;
-    Float4 baseColor;
+    Float4 towardCamera;
 };
 static_assert(offsetof(SolidPushConstants, normalFromModel) == 64);
-static_assert(offsetof(SolidPushConstants, baseColor) == 112);
+static_assert(offsetof(SolidPushConstants, towardCamera) == 112);
 static_assert(sizeof(SolidPushConstants) == 128);
+
+struct MaterialConstants {
+    Float4 baseColor;
+    Float4 emissiveMetallic;
+    Float4 roughnessNormal;
+};
+static_assert(offsetof(MaterialConstants, emissiveMetallic) == 16);
+static_assert(offsetof(MaterialConstants, roughnessNormal) == 32);
+static_assert(sizeof(MaterialConstants) == 48);
 
 constexpr std::array<double, 16> identity{
     1.0, 0.0, 0.0, 0.0,
@@ -60,7 +69,11 @@ constexpr std::array<double, 16> identity{
 constexpr auto depthFormat = vk::Format::eD32Sfloat;
 constexpr auto shaderStages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
 constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
-constexpr Float4 defaultMaterialColor{1.0f, 1.0f, 1.0f, 1.0f};
+constexpr std::uint32_t materialTextureCount = std::tuple_size_v<decltype(serialization::MeshMaterial{}.textures)>;
+constexpr auto imageType = vk::DescriptorType::eSampledImage;
+constexpr auto samplerType = vk::DescriptorType::eSampler;
+constexpr auto uniformType = vk::DescriptorType::eUniformBuffer;
+constexpr auto fragmentStage = vk::ShaderStageFlagBits::eFragment;
 constexpr vk::PushConstantRange pushConstants{shaderStages, 0, sizeof(TrianglePushConstants)};
 constexpr vk::PushConstantRange solidPushConstants{shaderStages, 0, sizeof(SolidPushConstants)};
 constexpr auto colorUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
@@ -76,6 +89,7 @@ SolidPushConstants solidTransform(const std::array<float, 16>& clipFromWorld,
     }
 
     SolidPushConstants result{};
+    result.towardCamera = {-clipFromWorld[3], -clipFromWorld[7], -clipFromWorld[11], 0};
     for (std::size_t column = 0; column < 4; ++column) {
         for (std::size_t row = 0; row < 4; ++row) {
             double value = 0.0;
@@ -215,8 +229,9 @@ vk::UniquePipeline createMeshPipeline(vk::Device device, vk::RenderPass renderPa
     const std::array attributes{
         vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
         vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)},
-        vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, texcoord)}};
-    const auto inputAttributes = std::span{attributes}.first(textured ? attributes.size() : 2);
+        vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, texcoord)},
+        vk::VertexInputAttributeDescription{3, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(Vertex, tangent)}};
+    const auto inputAttributes = std::span{attributes}.first(textured ? 3 : attributes.size());
     const vk::PipelineVertexInputStateCreateInfo vertexInput{{}, binding, inputAttributes};
     const vk::PipelineInputAssemblyStateCreateInfo assembly{{}, vk::PrimitiveTopology::eTriangleList};
     const vk::PipelineViewportStateCreateInfo viewport{{}, 1, nullptr, 1, nullptr};
@@ -262,14 +277,16 @@ struct detail::TriangleGeometry {
 };
 
 struct detail::SolidMesh {
-    SolidMesh(vk::PhysicalDevice adapter, vk::Device device, const serialization::Mesh& mesh,
-              std::vector<Float4> colors)
-        : geometry{adapter, device, mesh}, primitiveColors{std::move(colors)}
+    SolidMesh(vk::PhysicalDevice adapter, vk::Device device, const serialization::Mesh& mesh)
+        : geometry{adapter, device, mesh}
     {
     }
 
     TriangleGeometry geometry;
-    std::vector<Float4> primitiveColors;
+    std::vector<std::shared_ptr<ColorTexture>> textures;
+    std::vector<std::unique_ptr<HostBuffer>> uniforms;
+    vk::UniqueDescriptorPool pool;
+    std::vector<vk::DescriptorSet> sets;
 };
 
 std::filesystem::path defaultTriangleResourceDirectory()
@@ -339,10 +356,11 @@ TriangleFramebuffer& TriangleFramebuffer::operator=(TriangleFramebuffer&& other)
     return *this;
 }
 
-TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device,
+TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
+                                   std::uint32_t queueFamily,
                                    vk::Format colorFormat, vk::ImageLayout finalLayout,
                                    const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials)
-    : adapter_{adapter}, device_{device}, colorFormat_{colorFormat}, materials_{materials},
+    : adapter_{adapter}, device_{device}, queue_{queue}, queueFamily_{queueFamily}, colorFormat_{colorFormat}, materials_{materials},
       resourceDirectory_{resourceDirectory}
 {
     requireMultisampling(adapter, colorFormat, colorUsage, samples_, "color");
@@ -354,9 +372,6 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
     }
     geometry_ = std::make_unique<detail::TriangleGeometry>(adapter, device, loadDemoMesh(resourceDirectory));
 
-    constexpr auto imageType = vk::DescriptorType::eSampledImage;
-    constexpr auto samplerType = vk::DescriptorType::eSampler;
-    constexpr auto fragmentStage = vk::ShaderStageFlagBits::eFragment;
     const std::array materialBindings{vk::DescriptorSetLayoutBinding{0, imageType, 1, fragmentStage},
                                       vk::DescriptorSetLayoutBinding{1, samplerType, 1, fragmentStage}};
     materialLayout_ = device.createDescriptorSetLayoutUnique({{}, materialBindings});
@@ -383,15 +398,16 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
 
 TriangleRenderer::~TriangleRenderer() = default;
 
-void TriangleRenderer::setSolidMesh(const serialization::Mesh* mesh, std::span<const Float4> materialColors)
+void TriangleRenderer::setSolidMesh(const SolidMeshSource* source)
 {
-    if (!mesh) {
+    if (!source) {
         solidMesh_.reset();
         return;
     }
 
-    auto next = uploadSolidMesh({mesh, materialColors});
     ensureSolidPipeline();
+    Uploads uploads;
+    auto next = uploadSolidMesh(*source, uploads);
     solidMesh_ = std::move(next);
 }
 
@@ -399,16 +415,17 @@ void TriangleRenderer::setSolidScene(std::span<const SolidMeshSource> sources)
 {
     std::vector<std::unique_ptr<detail::SolidMesh>> next;
     next.reserve(sources.size());
-    for (const auto& source : sources) {
-        next.push_back(uploadSolidMesh(source));
-    }
-    if (!next.empty()) {
+    if (!sources.empty()) {
         ensureSolidPipeline();
+    }
+    Uploads uploads;
+    for (const auto& source : sources) {
+        next.push_back(uploadSolidMesh(source, uploads));
     }
     solidScene_ = std::move(next);
 }
 
-std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const SolidMeshSource& source) const
+std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const SolidMeshSource& source, Uploads& uploads) const
 {
     if (!source.mesh) {
         throw std::invalid_argument{"A solid mesh source is empty"};
@@ -421,8 +438,6 @@ std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const Solid
         throw std::invalid_argument{"A solid mesh must contain valid indexed geometry"};
     }
 
-    std::vector<Float4> primitiveColors;
-    primitiveColors.reserve(mesh.primitives.size());
     std::size_t nextIndex = 0;
     for (const auto& primitive : mesh.primitives) {
         if (primitive.firstIndex != nextIndex || primitive.indexCount == 0 || primitive.indexCount % 3 != 0 ||
@@ -430,32 +445,89 @@ std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const Solid
             throw std::invalid_argument{"A solid mesh has an invalid triangle range"};
         }
         nextIndex += primitive.indexCount;
-        if (primitive.materialSlot == serialization::noMeshMaterial) {
-            primitiveColors.push_back(defaultMaterialColor);
-            continue;
+        if (primitive.materialSlot != serialization::noMeshMaterial && primitive.materialSlot >= source.materials.size()) {
+            throw std::runtime_error{"Mesh primitive references a missing material"};
         }
-        if (primitive.materialSlot >= source.materialColors.size()) {
-            throw std::runtime_error{"A solid mesh primitive references a missing material"};
-        }
-        const auto& color = source.materialColors[primitive.materialSlot];
-        if (!std::ranges::all_of(color, [](float channel) { return channel >= 0.0f && channel <= 1.0f; })) {
-            throw std::runtime_error{"Solid mesh material channels must be finite and within [0, 1]"};
-        }
-        primitiveColors.push_back(color);
     }
     if (nextIndex != mesh.indices.size()) {
         throw std::invalid_argument{"Solid mesh primitives must cover the index list"};
     }
 
-    return std::make_unique<detail::SolidMesh>(adapter_, device_, mesh, std::move(primitiveColors));
+    if (source.materials.size() > serialization::maxMeshPrimitives) {
+        throw std::invalid_argument{"Mesh material table exceeds the primitive limit"};
+    }
+    auto result = std::make_unique<detail::SolidMesh>(adapter_, device_, mesh);
+    const auto count = static_cast<std::uint32_t>(source.materials.size()) + 1;
+    const std::array poolSizes{vk::DescriptorPoolSize{uniformType, count},
+        vk::DescriptorPoolSize{imageType, count * materialTextureCount},
+        vk::DescriptorPoolSize{samplerType, count * materialTextureCount}};
+    result->pool = device_.createDescriptorPoolUnique({{}, count, poolSizes});
+    const std::vector<vk::DescriptorSetLayout> layouts(count, *solidMaterialLayout_);
+    result->sets = device_.allocateDescriptorSets({*result->pool, layouts});
+    result->uniforms.reserve(count);
+
+    for (std::uint32_t index = 0; index < count; ++index) {
+        const auto& material = index < source.materials.size() ? source.materials[index] : serialization::MeshMaterial{};
+        if (!serialization::validMeshMaterialFactors(material)) {
+            throw std::runtime_error{"Invalid mesh material factors"};
+        }
+        const MaterialConstants factors{material.baseColor,
+            {material.emissive[0], material.emissive[1], material.emissive[2], material.metallic},
+            {material.roughness, material.normalScale,
+             material.textures[static_cast<std::size_t>(serialization::TextureRole::normal)] ? 1.0f : 0.0f, 0}};
+        const auto& uniform = result->uniforms.emplace_back(std::make_unique<detail::HostBuffer>(
+            adapter_, device_, vk::BufferUsageFlagBits::eUniformBuffer, &factors, sizeof(factors)));
+        const vk::DescriptorBufferInfo buffer{*uniform->buffer, 0, sizeof(factors)};
+        std::array<vk::DescriptorImageInfo, materialTextureCount> images{};
+        std::array<vk::DescriptorImageInfo, materialTextureCount> samplers{};
+        std::array<vk::WriteDescriptorSet, 1 + 2 * materialTextureCount> writes{};
+        const auto set = result->sets[index];
+        writes[0] = {set, 0, 0, 1, uniformType, nullptr, &buffer};
+        for (std::uint32_t slot = 0; slot < materialTextureCount; ++slot) {
+            const auto role = static_cast<serialization::TextureRole>(slot);
+            const auto reference = material.textures[slot];
+            const ColorTexture* texture = neutralTexture_.get();
+            if (reference) {
+                if (*reference >= source.textures.size() || source.textures[*reference].role != role) {
+                    throw std::runtime_error{"Mesh material references an invalid texture role or index"};
+                }
+                const auto& asset = source.textures[*reference];
+                auto& resource = uploads.textures[&asset];
+                if (!resource) {
+                    resource = std::make_shared<ColorTexture>(adapter_, device_, queue_, queueFamily_, asset.bytes,
+                        serialization::isColorTexture(role) ? TextureTransfer::srgb : TextureTransfer::linear,
+                        uploads.remainingTextureBytes);
+                    uploads.remainingTextureBytes -= resource->decodedBytes();
+                }
+                result->textures.push_back(resource);
+                texture = resource.get();
+            }
+            images[slot] = {{}, texture->view(), vk::ImageLayout::eShaderReadOnlyOptimal};
+            samplers[slot] = vk::DescriptorImageInfo{texture->sampler()};
+            writes[1 + slot] = {set, 1 + slot, 0, 1, imageType, &images[slot]};
+            writes[1 + materialTextureCount + slot] = {set, 1 + materialTextureCount + slot, 0, 1, samplerType, &samplers[slot]};
+        }
+        device_.updateDescriptorSets(writes, {});
+    }
+    return result;
 }
 
 void TriangleRenderer::ensureSolidPipeline()
 {
     if (!solidPipeline_) {
-        const vk::PipelineLayoutCreateInfo layoutInfo{{}, {}, solidPushConstants};
+        std::array<vk::DescriptorSetLayoutBinding, 1 + 2 * materialTextureCount> bindings{};
+        bindings[0] = {0, uniformType, 1, fragmentStage};
+        for (std::uint32_t slot = 0; slot < materialTextureCount; ++slot) {
+            bindings[1 + slot] = {1 + slot, imageType, 1, fragmentStage};
+            bindings[1 + materialTextureCount + slot] = {1 + materialTextureCount + slot, samplerType, 1, fragmentStage};
+        }
+        auto materialLayout = device_.createDescriptorSetLayoutUnique({{}, bindings});
+        const vk::PipelineLayoutCreateInfo layoutInfo{{}, *materialLayout, solidPushConstants};
         auto layout = device_.createPipelineLayoutUnique(layoutInfo);
         auto pipeline = createMeshPipeline(device_, *renderPass_, *layout, samples_, resourceDirectory_, false);
+        constexpr std::array white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+        neutralTexture_ = std::make_unique<ColorTexture>(adapter_, device_, queue_, queueFamily_, white);
+        solidMaterialLayout_ = std::move(materialLayout);
         solidPipelineLayout_ = std::move(layout);
         solidPipeline_ = std::move(pipeline);
     }
@@ -543,14 +615,15 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
     }
     if (!solidDraws.empty()) {
         commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *solidPipeline_);
-        for (auto& draw : solidDraws) {
+        for (const auto& draw : solidDraws) {
             const auto& geometry = draw.mesh.geometry;
             geometry.bind(commands);
-            for (std::size_t i = 0; i < geometry.primitives.size(); ++i) {
-                const auto& primitive = geometry.primitives[i];
-                draw.transform.baseColor = draw.mesh.primitiveColors[i];
-                commands.pushConstants(*solidPipelineLayout_, shaderStages, 0,
-                                       static_cast<std::uint32_t>(sizeof(draw.transform)), &draw.transform);
+            commands.pushConstants(*solidPipelineLayout_, shaderStages, 0,
+                                   static_cast<std::uint32_t>(sizeof(draw.transform)), &draw.transform);
+            for (const auto& primitive : geometry.primitives) {
+                const auto set = primitive.materialSlot == serialization::noMeshMaterial
+                    ? draw.mesh.sets.back() : draw.mesh.sets[primitive.materialSlot];
+                commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *solidPipelineLayout_, 0, set, {});
                 commands.drawIndexed(primitive.indexCount, 1, primitive.firstIndex, 0, 0);
             }
         }

@@ -3,6 +3,7 @@
 #include <kinetik/core/uuid.hpp>
 #include <kinetik/forge/asset_registry.hpp>
 #include <kinetik/forge/gltf_mesh.hpp>
+#include <kinetik/forge/gltf_visual.hpp>
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <limits>
+#include <list>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -31,10 +33,10 @@ std::filesystem::path localPath(const QUrl& url)
     return normalized;
 }
 
-QString thumbnailRevision(std::span<const kinetik::forge::GltfSourceFile> inputs)
+QString modelRevision(std::span<const kinetik::forge::GltfSourceFile> inputs)
 {
     QCryptographicHash hash{QCryptographicHash::Sha256};
-    hash.addData(QByteArrayView{"KinetiK Studio thumbnail v1"});
+    hash.addData(QByteArrayView{"KinetiK Studio visual v1"});
     for (const auto& source : inputs) {
         const auto byteCount = qToLittleEndian(static_cast<quint64>(source.bytes.size()));
         hash.addData(QByteArrayView{reinterpret_cast<const char*>(&byteCount), sizeof(byteCount)});
@@ -44,7 +46,57 @@ QString thumbnailRevision(std::span<const kinetik::forge::GltfSourceFile> inputs
     return QString::fromLatin1(hash.result().toHex());
 }
 
+std::size_t modelBytes(const kinetik::forge::CompiledGltfModel& model)
+{
+    const auto storage = []<typename T>(const std::vector<T>& values) { return values.capacity() * sizeof(T); };
+    auto size = sizeof(model) + storage(model.mesh.vertices) + storage(model.mesh.indices) +
+                storage(model.mesh.primitives) + storage(model.materials) + storage(model.textures);
+    for (const auto& texture : model.textures) {
+        size += storage(texture.bytes);
+    }
+    return size;
+}
+
 } // namespace
+
+class AssetBrowser::ModelCache final {
+public:
+    struct Visual {
+        QString revision;
+        Model model;
+    };
+
+    Visual resolve(const std::filesystem::path& root, const std::filesystem::path& source)
+    {
+        // Always validate paths and read the current bytes before considering a hit.
+        const auto prepared = kinetik::forge::prepareGltfModel(root, source);
+        const auto revision = modelRevision(prepared.dependencies());
+        const auto hit = std::ranges::find(entries_, revision, &Visual::revision);
+        if (hit != entries_.end()) {
+            entries_.splice(entries_.begin(), entries_, hit);
+            return *hit;
+        }
+
+        Visual visual{revision, std::make_shared<const kinetik::forge::CompiledGltfModel>(
+                                    kinetik::forge::compileGltfVisual(prepared))};
+        const auto bytes = modelBytes(*visual.model);
+        if (bytes <= maxBytes) {
+            while (entries_.size() >= maxEntries || retainedBytes_ > maxBytes - bytes) {
+                retainedBytes_ -= modelBytes(*entries_.back().model);
+                entries_.pop_back();
+            }
+            entries_.push_front(visual);
+            retainedBytes_ += bytes;
+        }
+        return visual;
+    }
+
+private:
+    static constexpr std::size_t maxEntries = 64;
+    static constexpr std::size_t maxBytes = 192 * 1024 * 1024;
+    std::list<Visual> entries_;
+    std::size_t retainedBytes_{};
+};
 
 QImage AssetThumbnailImages::find(const QString& key) const
 {
@@ -70,7 +122,7 @@ void AssetThumbnailImages::clear()
     images_.clear();
 }
 
-AssetBrowser::AssetBrowser(QObject* parent) : QAbstractListModel{parent}
+AssetBrowser::AssetBrowser(QObject* parent) : QAbstractListModel{parent}, cache_{std::make_unique<ModelCache>()}
 {
     worker_.setMaxThreadCount(1);
     connect(&watcher_, &QFutureWatcher<Result>::finished, this, &AssetBrowser::finish);
@@ -160,12 +212,14 @@ void AssetBrowser::clearPreview()
 {
     if (preview_) {
         preview_.reset();
+        previewId_.clear();
         setStatus(tr("Assets: %1").arg(rows_.size()));
         emit previewChanged();
     }
 }
 
-AssetBrowser::Result AssetBrowser::load(const QUrl& root, const QUrl& source, const QString& previewId) try
+AssetBrowser::Result AssetBrowser::load(ModelCache& cache, const QUrl& root, const QUrl& source,
+                                        const QString& previewId, bool rescan) try
 {
     const auto nativeRoot = localPath(root);
     auto registry = kinetik::forge::AssetRegistry::scan(nativeRoot);
@@ -187,7 +241,8 @@ AssetBrowser::Result AssetBrowser::load(const QUrl& root, const QUrl& source, co
         if (candidate != nativeSource && !std::filesystem::equivalent(candidate, nativeSource, error)) {
             return std::unexpected{outside};
         }
-        const auto mesh = kinetik::forge::importGltfMesh(nativeRoot, relative);
+        const auto visual = cache.resolve(nativeRoot, relative);
+        const auto& mesh = visual.model->mesh;
         static_cast<void>(kinetik::forge::registerAsset(nativeRoot, relative));
         registry = kinetik::forge::AssetRegistry::scan(nativeRoot);
         status = tr("Imported %1 (%2 vertices, %3 triangles).")
@@ -198,17 +253,28 @@ AssetBrowser::Result AssetBrowser::load(const QUrl& root, const QUrl& source, co
     if (registry.assets().size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         return std::unexpected{tr("The asset folder contains too many assets.")};
     }
-    Snapshot snapshot{root, {}, std::move(status), {}, previewId.isEmpty()};
+    Snapshot snapshot{root, {}, std::move(status), {}, previewId, rescan};
     if (!previewId.isEmpty()) {
         const kinetik::forge::AssetUuid id{kinetik::core::parseUuid(previewId.toStdString())};
         const auto* asset = registry.find(id);
-        if (!asset) {
-            return std::unexpected{tr("The selected asset is no longer registered.")};
+        if (asset) {
+            try {
+                snapshot.preview = cache.resolve(nativeRoot, asset->source).model;
+                if (!rescan) {
+                    snapshot.status = tr("Previewing %1").arg(QString::fromStdWString(asset->source.generic_wstring()));
+                }
+            } catch (const std::exception& error) {
+                snapshot.status = QString::fromUtf8(error.what());
+            }
+        } else {
+            snapshot.status = tr("The selected asset is no longer registered.");
         }
-        snapshot.preview = std::make_shared<const kinetik::forge::GltfModel>(
-            kinetik::forge::importSolidGltfModel(nativeRoot, asset->source));
-        snapshot.status = tr("Previewing %1").arg(QString::fromStdWString(asset->source.generic_wstring()));
-        return snapshot;
+        if (!rescan) {
+            if (!snapshot.preview) {
+                return std::unexpected{std::move(snapshot.status)};
+            }
+            return snapshot;
+        }
     }
     snapshot.rows.reserve(registry.assets().size());
     for (const auto& asset : registry.assets()) {
@@ -237,7 +303,7 @@ void AssetBrowser::resolveSceneMeshes(std::vector<kinetik::core::Uuid> assets)
 }
 
 AssetBrowser::ResolvedScene AssetBrowser::loadSceneMeshes(
-    const QUrl& root, std::span<const kinetik::core::Uuid> ids)
+    ModelCache& cache, const QUrl& root, std::span<const kinetik::core::Uuid> ids)
 {
     ResolvedScene result;
     try {
@@ -249,9 +315,7 @@ AssetBrowser::ResolvedScene AssetBrowser::loadSceneMeshes(
                 if (!asset) {
                     throw std::runtime_error{"The asset is missing from the catalog"};
                 }
-                auto model = std::make_shared<const kinetik::forge::GltfModel>(
-                    kinetik::forge::importSolidGltfModel(nativeRoot, asset->source));
-                result.meshes.emplace(id, std::move(model));
+                result.meshes.emplace(id, cache.resolve(nativeRoot, asset->source).model);
             } catch (const std::exception& error) {
                 if (result.error.isEmpty()) {
                     result.error = tr("Mesh %1: %2").arg(
@@ -280,9 +344,9 @@ void AssetBrowser::startSceneMeshes()
     sceneJobRunning_ = true;
     QPromise<ResolvedScene> promise;
     sceneWatcher_.setFuture(promise.future());
-    worker_.start([promise = std::move(promise), root = root_, ids = sceneAssetIds_]() mutable {
+    worker_.start([promise = std::move(promise), cache = cache_.get(), root = root_, ids = sceneAssetIds_]() mutable {
         promise.start();
-        promise.addResult(loadSceneMeshes(root, ids));
+        promise.addResult(loadSceneMeshes(*cache, root, ids));
         promise.finish();
     });
 }
@@ -332,13 +396,13 @@ bool AssetBrowser::isThumbnailSubscribed(const QString& assetId) const
     });
 }
 
-AssetBrowser::LoadedThumbnail AssetBrowser::loadThumbnail(const QUrl& root, const QString& path,
-                                                         LoadedThumbnail thumbnail)
+AssetBrowser::LoadedThumbnail AssetBrowser::loadThumbnail(ModelCache& cache, const QUrl& root,
+                                                         const QString& path, LoadedThumbnail thumbnail)
 {
     try {
-        const auto prepared = kinetik::forge::prepareGltfModel(localPath(root), std::filesystem::path{path.toStdWString()});
-        thumbnail.imageKey = thumbnail.source.id + QLatin1Char('/') + thumbnailRevision(prepared.dependencies());
-        thumbnail.model = std::make_shared<const kinetik::forge::GltfModel>(prepared.compileSolid());
+        auto visual = cache.resolve(localPath(root), std::filesystem::path{path.toStdWString()});
+        thumbnail.imageKey = thumbnail.source.id + QLatin1Char('/') + visual.revision;
+        thumbnail.model = std::move(visual.model);
     } catch (const std::exception& error) {
         thumbnail.error = QString::fromUtf8(error.what());
     }
@@ -363,9 +427,10 @@ void AssetBrowser::startThumbnail()
     thumbnailLoading_ = true;
     QPromise<LoadedThumbnail> promise;
     thumbnailWatcher_.setFuture(promise.future());
-    worker_.start([promise = std::move(promise), root = root_, path, thumbnail = std::move(thumbnail)]() mutable {
+    worker_.start([promise = std::move(promise), cache = cache_.get(), root = root_,
+                   path, thumbnail = std::move(thumbnail)]() mutable {
         promise.start();
-        promise.addResult(loadThumbnail(root, path, std::move(thumbnail)));
+        promise.addResult(loadThumbnail(*cache, root, path, std::move(thumbnail)));
         promise.finish();
     }, -1);
 }
@@ -475,11 +540,14 @@ void AssetBrowser::start(QUrl root, QUrl source, QString previewId)
 
     QPromise<Result> promise;
     watcher_.setFuture(promise.future());
-    // The pool task owns its inputs and never accesses the model or its watcher.
-    worker_.start([promise = std::move(promise), root = std::move(root), source = std::move(source),
-                   previewId = std::move(previewId)]() mutable {
+    const bool rescan = previewId.isEmpty();
+    if (rescan && root == root_) {
+        previewId = previewId_;
+    }
+    worker_.start([promise = std::move(promise), cache = cache_.get(), root = std::move(root),
+                   source = std::move(source), previewId = std::move(previewId), rescan]() mutable {
         promise.start();
-        promise.addResult(load(root, source, previewId));
+        promise.addResult(load(*cache, root, source, previewId, rescan));
         promise.finish();
     });
 }
@@ -511,8 +579,9 @@ void AssetBrowser::finish()
                 ++sceneRequest_;
             }
             setStatus(std::move(result->status));
-            if (result->preview) {
+            if (!result->catalogRescanned || (preview_ && result->previewId == previewId_ && preview_ != result->preview)) {
                 preview_ = std::move(result->preview);
+                previewId_ = preview_ ? std::move(result->previewId) : QString{};
                 emit previewChanged();
             }
         } else {

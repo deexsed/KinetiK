@@ -13,7 +13,8 @@ namespace {
 using namespace kinetik::serialization;
 
 const Mesh quad{
-    {{.position = {0.0f, 0.0f, 0.0f}, .texcoord = {0.0f, 1.0f}, .normal = {0.0f, 0.0f, 1.0f}},
+    {{.position = {0.0f, 0.0f, 0.0f}, .texcoord = {0.0f, 1.0f}, .normal = {0.0f, 0.0f, 1.0f},
+      .tangent = {1.0f, 0.0f, 0.0f, -1.0f}},
      {.position = {1.0f, 0.0f, 0.0f}, .texcoord = {1.0f, 1.0f}, .normal = {0.0f, 0.0f, 1.0f}},
      {.position = {1.0f, 1.0f, 0.0f}, .texcoord = {1.0f, 0.0f}, .normal = {0.0f, 0.0f, 1.0f}},
      {.position = {0.0f, 1.0f, 0.0f}, .texcoord = {0.0f, 0.0f}, .normal = {0.0f, 0.0f, 1.0f}}},
@@ -22,20 +23,24 @@ const Mesh quad{
 };
 
 constexpr char goldenBytes[] =
-    "KMSH\x05\x00\x00\x00\x04\x00\x00\x00\x06\x00\x00\x00\x02\x00\x00\x00"
+    "KMSH\x06\x00\x00\x00\x04\x00\x00\x00\x06\x00\x00\x00\x02\x00\x00\x00"
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f"
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f"
+    "\x00\x00\x80\x3f\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\xbf"
     "\x00\x00\x80\x3f\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f\x00\x00\x80\x3f"
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f"
+    "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     "\x00\x00\x80\x3f\x00\x00\x80\x3f\x00\x00\x00\x00\x00\x00\x80\x3f\x00\x00\x00\x00"
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f"
+    "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     "\x00\x00\x00\x00\x00\x00\x80\x3f\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f"
+    "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     "\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00"
     "\x00\x00\x00\x00\x03\x00\x00\x00\x2a\x00\x00\x00\x03\x00\x00\x00\x03\x00\x00\x00\xff\xff\xff\xff";
 constexpr std::string_view golden{goldenBytes, sizeof(goldenBytes) - 1};
 constexpr std::size_t verticesOffset = 20;
-constexpr std::size_t indicesOffset = verticesOffset + 4 * 32;
+constexpr std::size_t indicesOffset = verticesOffset + 4 * 48;
 constexpr std::size_t primitivesOffset = indicesOffset + 6 * 4;
 static_assert(golden.size() == primitivesOffset + 2 * 12);
 
@@ -84,9 +89,9 @@ int main() try
 {
     std::ostringstream output;
     writeMesh(output, quad);
-    require(output.view() == golden, "Encoded mesh bytes differ from the KMSH v5 contract");
+    require(output.view() == golden, "Encoded mesh bytes differ from the KMSH v6 contract");
     std::istringstream input{std::string{golden}};
-    require(readMesh(input) == quad, "KMSH v5 decoded a different mesh");
+    require(readMesh(input) == quad, "KMSH v6 decoded a different mesh");
 
     Mesh wideIndexMesh{{}, {0, 1, 65'536}, {{0, 3}}};
     wideIndexMesh.vertices.resize(65'537, quad.vertices[0]);
@@ -94,10 +99,10 @@ int main() try
     wideIndexMesh.vertices[65'536] = quad.vertices[2];
     std::stringstream wideIndexBytes;
     writeMesh(wideIndexBytes, wideIndexMesh);
-    require(readMesh(wideIndexBytes) == wideIndexMesh, "KMSH v5 lost an index above the uint16 range");
+    require(readMesh(wideIndexBytes) == wideIndexMesh, "KMSH v6 lost an index above the uint16 range");
 
     expectBadField(0, "XMSH", "magic");
-    expectBadField(4, "\x04\x00\x00\x00", "version");
+    expectBadField(4, "\x05\x00\x00\x00", "version");
     expectBadField(8, "\x00\x00\x00\x00", "counts");
     expectBadField(8, "\xff\xff\xff\xff", "counts");
     expectBadField(12, "\x04\x00\x00\x00", "counts");
@@ -112,6 +117,8 @@ int main() try
     expectBadField(verticesOffset + 12, "\x00\x00\xc0\x7f", "Non-finite");
     expectBadField(verticesOffset + 20, "\x00\x00\xc0\x7f", "Non-finite");
     expectBadField(verticesOffset + 28, "\x00\x00\x00\x00", "unit length");
+    expectBadField(verticesOffset + 40, "\x00\x00\x80\x3f", "orthonormal");
+    expectBadField(verticesOffset + 44, "\x00\x00\x00\x00", "must be zero");
     expectBadField(indicesOffset, "\x04\x00\x00\x00", "index out of bounds");
     expectBadField(primitivesOffset + 4, "\x02\x00\x00\x00", "primitive range");
     expectBadField(primitivesOffset + 4, "\xff\xff\xff\xff", "primitive range");
