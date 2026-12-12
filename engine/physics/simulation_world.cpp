@@ -7,11 +7,16 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <algorithm>
@@ -33,6 +38,48 @@ JPH::Vec3 vector3(const std::array<float, 3>& v)
 {
     return {v[0], v[1], v[2]};
 }
+
+std::array<float, 3> components(JPH::Vec3Arg value)
+{
+    return {value.GetX(), value.GetY(), value.GetZ()};
+}
+
+float boxRadius(const world::BoxHalfExtents& extents)
+{
+    return std::min(JPH::cDefaultConvexRadius, std::ranges::min(extents) * 0.5f);
+}
+
+void validateCast(const std::array<float, 3>& origin, const std::array<float, 3>& displacement)
+{
+    for (std::size_t i = 0; i < origin.size(); ++i) {
+        constexpr double limit = 100'000;
+        if (!(std::abs(origin[i]) <= limit && std::abs(double{origin[i]} + displacement[i]) <= limit)) {
+            throw std::invalid_argument{"Physics cast endpoint outside world bounds"};
+        }
+    }
+    if (std::hypot(displacement[0], displacement[1], displacement[2]) < 1e-6f) {
+        throw std::invalid_argument{"Physics cast needs a nonzero displacement"};
+    }
+}
+
+class CastFilter final : public JPH::BodyFilter {
+public:
+    CastFilter(const QueryFilter& filter, const std::array<core::Uuid, maxBodies>& ids) : filter_{filter}, ids_{ids} {}
+
+    bool ShouldCollide(const JPH::BodyID& body) const override
+    {
+        return !filter_.ignore || *filter_.ignore != ids_[body.GetIndex()];
+    }
+
+    bool ShouldCollideLocked(const JPH::Body& body) const override
+    {
+        return body.IsStatic() ? filter_.staticBodies : body.IsDynamic() ? filter_.dynamicBodies : filter_.kinematicBodies;
+    }
+
+private:
+    const QueryFilter& filter_;
+    const std::array<core::Uuid, maxBodies>& ids_;
+};
 
 struct Binding {
     world::EntityHandle entity;
@@ -94,12 +141,7 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
         std::map<world::BoxHalfExtents, JPH::RefConst<JPH::Shape>> shapes;
         for (auto& state : states) {
             const auto entity = scene->find(state.id).value();
-            for (auto parent = scene->parent(entity).value(); parent; parent = scene->parent(*parent).value()) {
-                const auto ancestor = scene->rigidBody(*parent).value();
-                if (ancestor && ancestor->motion != world::MotionType::staticBody) {
-                    throw std::runtime_error{"Collider under a moving body: " + core::uuidString(state.id)};
-                }
-            }
+            validateColliderHierarchy(*scene, entity);
             const auto matrix = scene->worldMatrix(entity);
             if (!matrix) {
                 throw std::runtime_error{"Cannot resolve simulation pose: " + core::uuidString(state.id)};
@@ -107,8 +149,7 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
             const auto box = worldBox(state.id, scene->boxCollider(entity).value().value(), *matrix);
             auto& shape = shapes[box.halfExtents];
             if (!shape) {
-                const float radius = std::min(JPH::cDefaultConvexRadius, std::ranges::min(box.halfExtents) * 0.5f);
-                shape = new JPH::BoxShape{vector3(box.halfExtents), radius};
+                shape = new JPH::BoxShape{vector3(box.halfExtents), boxRadius(box.halfExtents)};
             }
             const auto config = scene->rigidBody(entity).value().value_or(world::RigidBody{});
             const bool fixed = config.motion == world::MotionType::staticBody;
@@ -189,13 +230,12 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
             JPH::Quat rotation;
             bodies.GetPositionAndRotation(id, position, rotation);
             auto pose = scene->localTransform(entity).value().value();
-            pose.position = {position.GetX(), position.GetY(), position.GetZ()};
+            pose.position = components(position);
             pose.rotation = {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()};
             if (!scene->setLocalTransform(entity, pose)) {
                 throw std::runtime_error{"Invalid simulated transform: " + core::uuidString(state.id)};
             }
-            const auto v = bodies.GetLinearVelocity(id);
-            state.velocityMps = {v.GetX(), v.GetY(), v.GetZ()};
+            state.velocityMps = components(bodies.GetLinearVelocity(id));
             state.active = bodies.IsActive(id);
         }
         time += core::simulationStep;
@@ -215,6 +255,59 @@ const world::World& SimulationWorld::world() const noexcept { return *impl_->sce
 core::SimulationTicks SimulationWorld::elapsed() const noexcept { return impl_->time; }
 std::span<const BodyState> SimulationWorld::bodies() const noexcept { return impl_->states; }
 std::span<const ContactEvent> SimulationWorld::contacts() const noexcept { return impl_->events; }
+
+std::optional<CastHit> SimulationWorld::raycast(std::array<float, 3> origin, std::array<float, 3> displacement,
+                                                QueryFilter filter) const
+{
+    validateCast(origin, displacement);
+    const JPH::RRayCast ray{vector3(origin), vector3(displacement)};
+    JPH::RayCastResult hit;
+    if (!impl_->system.GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, CastFilter{filter, impl_->ids})) {
+        return std::nullopt;
+    }
+    const JPH::BodyLockRead lock{impl_->system.GetBodyLockInterface(), hit.mBodyID};
+    if (!lock.Succeeded()) {
+        throw std::runtime_error{"Ray hit an unavailable simulation body"};
+    }
+    const auto point = ray.GetPointOnRay(hit.mFraction);
+    const auto normal = lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, point);
+    return CastHit{impl_->ids[hit.mBodyID.GetIndex()], hit.mFraction, components(point), components(normal)};
+}
+
+std::optional<CastHit> SimulationWorld::castBox(const QueryBox& box, std::array<float, 3> displacement,
+                                                QueryFilter filter) const
+{
+    validateCast(box.center, displacement);
+    double normSquared = 0;
+    for (const double component : box.rotationXYZW) {
+        normSquared += component * component;
+    }
+    if (!(std::abs(normSquared - 1.0) <= 1e-6) ||
+        !std::ranges::all_of(box.halfExtents, [](float extent) { return extent >= 0.001f && extent <= 10'000.0f; })) {
+        throw std::invalid_argument{"Invalid physics cast box extents or rotation"};
+    }
+    const auto& [x, y, z, w] = box.rotationXYZW;
+    const auto center = vector3(box.center);
+    const auto start = JPH::RMat44::sRotationTranslation(JPH::Quat{x, y, z, w}.Normalized(), center);
+    JPH::BoxShape shape{vector3(box.halfExtents), boxRadius(box.halfExtents)};
+    shape.SetEmbedded();
+    const JPH::RShapeCast cast{&shape, JPH::Vec3::sOne(), start, vector3(displacement)};
+    JPH::ShapeCastSettings settings;
+    settings.mBackFaceModeConvex = JPH::EBackFaceMode::CollideWithBackFaces;
+    // Retain the convex margin so coincident faces have a stable separating normal.
+    settings.mUseShrunkenShapeAndConvexRadius = true;
+    settings.mReturnDeepestPoint = true;
+    JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+    impl_->system.GetNarrowPhaseQuery().CastShape(cast, settings, center, collector, {}, {}, CastFilter{filter, impl_->ids});
+    if (!collector.HadHit()) {
+        return std::nullopt;
+    }
+    const auto& hit = collector.mHit;
+    // Jolt's axis points from the swept shape into its target. Contact points are relative to the base offset.
+    const auto normal = -hit.mPenetrationAxis.NormalizedOr(cast.mDirection.Normalized());
+    return CastHit{impl_->ids[hit.mBodyID2.GetIndex()], hit.mFraction, components(center + hit.mContactPointOn2),
+                   components(normal)};
+}
 
 bool SimulationWorld::setKinematicVelocity(const core::Uuid& id, std::array<float, 3> velocityMps)
 {

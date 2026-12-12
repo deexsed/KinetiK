@@ -3,7 +3,9 @@
 #include <kinetik/core/time.hpp>
 #include <kinetik/world/world.hpp>
 
+#include <array>
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace kinetik::physics {
@@ -25,6 +27,26 @@ struct BodyState {
     bool active = false;
 };
 
+struct QueryFilter {
+    bool staticBodies = true;
+    bool dynamicBodies = true;
+    bool kinematicBodies = true;
+    std::optional<core::Uuid> ignore{};
+};
+
+struct QueryBox {
+    std::array<float, 3> center{};
+    world::BoxHalfExtents halfExtents{};
+    std::array<float, 4> rotationXYZW{0, 0, 0, 1};
+};
+
+struct CastHit {
+    core::Uuid entity;
+    float fraction; // Travel along the displacement in [0, 1]. Initial overlap yields zero.
+    std::array<float, 3> point; // Contact on the target in world metres, or the ray origin if inside.
+    std::array<float, 3> normal; // World-space outward unit normal of the target.
+};
+
 // Single-threaded simulation. The runtime must outlive this instance. The source
 // is borrowed only during construction. Invalid geometry throws std::runtime_error.
 // Read-only views remain valid until the next step or destruction.
@@ -39,6 +61,15 @@ public:
     [[nodiscard]] core::SimulationTicks elapsed() const noexcept;
     [[nodiscard]] std::span<const BodyState> bodies() const noexcept;
     [[nodiscard]] std::span<const ContactEvent> contacts() const noexcept;
+
+    // Synchronous closest-hit queries on the owner thread. The box keeps its
+    // orientation throughout the sweep. A miss returns nullopt. Invalid inputs
+    // throw std::invalid_argument: endpoints outside ±100 km, travel under 1 µm,
+    // half-extents outside [0.001, 10000] metres or a non-unit XYZW rotation.
+    [[nodiscard]] std::optional<CastHit> raycast(std::array<float, 3> origin, std::array<float, 3> displacement,
+                                                 QueryFilter filter = {}) const;
+    [[nodiscard]] std::optional<CastHit> castBox(const QueryBox& box, std::array<float, 3> displacement,
+                                                 QueryFilter filter = {}) const;
 
     // Set a persistent world-space velocity in m/s. Rejects non-kinematic bodies,
     // missing UUIDs and invalid velocities without changing the simulation.

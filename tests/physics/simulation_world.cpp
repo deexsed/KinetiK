@@ -175,6 +175,93 @@ void kinematicMotion(const JoltRuntime& runtime)
             "Stopped platform continued moving");
 }
 
+void castQueries(const JoltRuntime& runtime)
+{
+    World editor;
+    prepareDrop(editor, 0);
+    const auto platform = addBox(editor, platformId, {.position = {0, 7, 0}}, cube);
+    editor.setRigidBody(platform, RigidBody{MotionType::kinematic}).value();
+    SimulationWorld simulation{runtime, editor};
+    constexpr std::array start{0.0f, 10.0f, 0.0f};
+    constexpr std::array down{0.0f, -12.0f, 0.0f};
+    const auto check = [](const std::optional<CastHit>& hit, const Uuid& id, float distance, float surface) {
+        require(hit && hit->entity == id, "Query selected the wrong body");
+        require(std::abs(hit->fraction * 12 - distance) < 0.002f && std::abs(hit->point[1] - surface) < 0.002f,
+                "Hit lost the travel fraction or target contact point");
+        require(std::abs(hit->normal[0]) < 0.002f && std::abs(hit->normal[1] - 1) < 0.002f &&
+                    std::abs(hit->normal[2]) < 0.002f, "Incorrect outward surface normal");
+    };
+    const auto checkColumn = [&](QueryFilter filter, const Uuid& id, float surface) {
+        check(simulation.raycast(start, down, filter), id, 10 - surface, surface);
+        check(simulation.castBox({start, cube}, down, filter), id, 9.5f - surface, surface);
+    };
+    checkColumn({}, platformId, 7.5f);
+    checkColumn({.ignore = platformId}, boxId, 5);
+    checkColumn({.kinematicBodies = false}, boxId, 5);
+    checkColumn({.dynamicBodies = false, .kinematicBodies = false}, floorId, 0);
+    constexpr QueryFilter noBodies{false, false, false};
+    require(!simulation.raycast(start, down, noBodies) && !simulation.castBox({start, cube}, down, noBodies),
+            "Disabled query layers still received a hit");
+    require(!simulation.raycast({9, 10, 0}, down) && !simulation.castBox({{9, 10, 0}, cube}, down),
+            "An empty column returned a hit");
+    constexpr QueryFilter onlyBox{.staticBodies = false, .kinematicBodies = false};
+    require(!simulation.raycast({0.75f, 10, 0}, down, onlyBox), "Ray hit outside the box");
+    check(simulation.castBox({{0.75f, 10, 0}, cube}, down, onlyBox), boxId, 4.5f, 5);
+    check(simulation.castBox({start, {1, 0.2f, 0.4f}, {0, 0, 0.70710677f, 0.70710677f}}, down, onlyBox),
+          boxId, 4, 5);
+    const auto inside = simulation.raycast({0, 7.25f, 0}, {0, 1, 0});
+    const auto overlap = simulation.castBox({{0, 7.75f, 0}, cube}, {0, 1, 0});
+    require(inside && inside->entity == platformId && inside->fraction == 0 && inside->normal[1] == 1 &&
+                overlap && overlap->entity == platformId && overlap->fraction == 0 && overlap->normal[1] > 0.999f,
+            "Query moving out of an initial overlap did not report it");
+
+    const auto reject = [](const auto& query) {
+        try {
+            static_cast<void>(query());
+        } catch (const std::invalid_argument&) {
+            return;
+        }
+        throw std::runtime_error{"Invalid cast was not rejected"};
+    };
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    reject([&] { return simulation.raycast(start, {}); });
+    reject([&] { return simulation.raycast({nan, 10, 0}, down); });
+    reject([&] { return simulation.raycast(start, {0, 100'000, 0}); });
+    reject([&] { return simulation.castBox({start, cube}, {0, nan, 0}); });
+    reject([&] { return simulation.castBox({start, {0, 1, 1}}, down); });
+    reject([&] { return simulation.castBox({start, {1, nan, 1}}, down); });
+    reject([&] { return simulation.castBox({start, cube, {0, 0, 0, 2}}, down); });
+    require(simulation.contacts().empty() && simulation.elapsed().count() == 0 &&
+                pose(simulation.world(), platformId) == pose(editor, platformId), "A cast changed the simulation");
+    require(simulation.setKinematicVelocity(platformId, {180, 0, 0}), "Could not move query target");
+    simulation.step();
+    const auto top = pose(simulation.world(), boxId).position[1] + 1;
+    checkColumn({}, boxId, top);
+    const auto x = pose(simulation.world(), platformId).position[0];
+    check(simulation.raycast({x, 10, 0}, down), platformId, 2.5f, 7.5f);
+}
+
+void rotatedSurface(const JoltRuntime& runtime)
+{
+    World editor;
+    constexpr std::array rotation{0.0f, 0.0f, 0.38268343f, 0.92387953f};
+    addBox(editor, floorId, {.position = {5, 1, -2}, .rotation = rotation}, {1, 0.5f, 0.5f});
+    const SimulationWorld simulation{runtime, editor};
+    constexpr float diagonal = 0.70710677f;
+    constexpr std::array origin{5 + 3 * diagonal, 1 + 3 * diagonal, -2.0f};
+    constexpr std::array travel{-4 * diagonal, -4 * diagonal, 0.0f};
+    const auto ray = simulation.raycast(origin, travel);
+    const auto box = simulation.castBox({origin, cube, rotation}, travel);
+    require(ray && box && std::abs(ray->fraction - 0.5f) < 0.001f && std::abs(box->fraction - 0.375f) < 0.001f,
+            "Rotated query travelled the wrong distance");
+    for (const auto& hit : {*ray, *box}) {
+        require(hit.entity == floorId && std::abs(hit.normal[0] - diagonal) < 0.002f &&
+                    std::abs(hit.normal[1] - diagonal) < 0.002f && std::abs(hit.normal[2]) < 0.002f &&
+                    std::abs((hit.point[0] - 5 + hit.point[1] - 1) * diagonal - 1) < 0.002f,
+                "Query returned a local normal or a contact outside the rotated face");
+    }
+}
+
 void invalidHierarchy(const JoltRuntime& runtime)
 {
     World editor;
@@ -206,6 +293,8 @@ int main() try
     fallingAndSleeping(runtime);
     bounceAndSeparate(runtime);
     kinematicMotion(runtime);
+    castQueries(runtime);
+    rotatedSurface(runtime);
     invalidHierarchy(runtime);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
