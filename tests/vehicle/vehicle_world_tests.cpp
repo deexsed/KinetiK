@@ -317,30 +317,37 @@ float movingTurn(const JoltRuntime& runtime, float throttle, float steering)
 
 float accelerate(const JoltRuntime& runtime, VehicleTuning tuning, SurfaceProfile surface)
 {
+    const auto id = tuning.kind == VehicleKind::tracked ? trackedId : wheeledId;
     World source;
     ground(source, surface);
-    chassis(source, wheeledId, tuning.kind);
+    chassis(source, id, tuning.kind);
     SimulationWorld simulation{runtime, source};
-    require(simulation.attachVehicle(wheeledId, tuning), "Unsupported axle configuration");
-    drive(simulation, wheeledId, {}, 90);
-    const auto settled = simulation.vehicleState(wheeledId).value();
+    require(simulation.attachVehicle(id, tuning), "Unsupported axle configuration");
+    drive(simulation, id, {}, 90);
+    const auto settled = simulation.vehicleState(id).value();
     require(settled.contacts == 2 * tuning.axles && settled.suspensionCompression > 0 &&
             settled.suspensionCompression < 1 && std::abs(settled.surfaceFriction - surfaceFriction(surface)) < 1e-5f,
             "Suspension or surface contact state differs from the configured chassis and ground");
-    drive(simulation, wheeledId, {1}, 60);
-    const auto speed = simulation.vehicleState(wheeledId).value().speed;
-    std::cout << "axles=" << tuning.axles << " friction=" << settled.surfaceFriction
+    drive(simulation, id, {1}, 60);
+    const auto speed = simulation.vehicleState(id).value().speed;
+    std::cout << "tracked=" << (id == trackedId) << " axles=" << tuning.axles << " friction=" << settled.surfaceFriction
               << " compression=" << settled.suspensionCompression << " speed=" << speed << '\n';
-    require(speed > 0 && speed <= tuning.maxSpeed + 0.001f && pose(simulation, wheeledId).position[2] < 0,
+    require(speed > 0 && speed <= tuning.maxSpeed + 0.001f && pose(simulation, id).position[2] < 0,
             "Driven wheels did not move forward within speed limits");
     return speed;
 }
 
 void surfaces(const JoltRuntime& runtime)
 {
-    const auto asphaltSpeed = accelerate(runtime, wheeled, SurfaceProfile::asphalt);
-    const auto iceSpeed = accelerate(runtime, wheeled, SurfaceProfile::ice);
-    require(asphaltSpeed > iceSpeed + 0.25f, "Ice and asphalt did not change forward traction");
+    for (const auto& chassisTuning : {tracked, wheeled}) {
+        const auto asphaltSpeed = accelerate(runtime, chassisTuning, SurfaceProfile::asphalt);
+        const auto iceSpeed = accelerate(runtime, chassisTuning, SurfaceProfile::ice);
+        require(asphaltSpeed > iceSpeed + 0.25f, "Ice and asphalt did not change forward traction");
+        for (const auto surface : {SurfaceProfile::concrete, SurfaceProfile::sand, SurfaceProfile::mud,
+                                   SurfaceProfile::snow, SurfaceProfile::rubble, SurfaceProfile::water}) {
+            accelerate(runtime, chassisTuning, surface);
+        }
+    }
     for (unsigned count : {3u, 4u}) {
         auto tuning = wheeled;
         tuning.axles = count;
