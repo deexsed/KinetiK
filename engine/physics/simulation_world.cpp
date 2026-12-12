@@ -313,6 +313,9 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
 
     void step()
     {
+        if (scene->readInProgress()) {
+            throw std::logic_error{"Cannot advance physics during world iteration"};
+        }
         if (time == core::SimulationTicks::max()) {
             throw std::runtime_error{"Simulation tick counter exhausted"};
         }
@@ -361,8 +364,7 @@ SimulationWorld::SimulationWorld(const JoltRuntime& runtime, const world::World&
     for (std::size_t i = 0; i < snapshot.size(); ++i) {
         const auto& initial = impl_->segments[i];
         const auto& saved = snapshot[i];
-        if (initial.id != saved.id || saved.health > initial.health ||
-            (tick.count() == 0 && saved.health != initial.health)) {
+        if (!saved.matches(initial.id, initial.health, tick)) {
             throw std::runtime_error{"Destruction snapshot does not match the scene"};
         }
         impl_->pendingDamage[i] = initial.health - saved.health;
@@ -396,6 +398,33 @@ bool SimulationWorld::queueDamage(const core::Uuid& id, std::uint32_t amount)
     }
     pending += std::min(amount, found->health - pending);
     impl_->hasDamage = true;
+    return true;
+}
+
+bool SimulationWorld::replayStep(core::SimulationTicks tick, std::span<const SegmentChange> changes)
+{
+    if (impl_->scene->readInProgress() || impl_->hasDamage || changes.size() > impl_->segments.size() ||
+        impl_->time == core::SimulationTicks::max() || tick != impl_->time + core::simulationStep) {
+        return false;
+    }
+    auto states = segments();
+    for (const auto& change : changes) {
+        const auto& saved = change.remaining;
+        const auto it = std::ranges::lower_bound(states, saved.id, {}, &SegmentState::id);
+        if (change.tick != tick || it == states.end() ||
+            it->id != saved.id || it->health <= saved.health) {
+            return false;
+        }
+        states = states.subspan(static_cast<std::size_t>(it - states.begin()) + 1);
+    }
+    // The complete batch is valid. Stage it before step clears the last event buffer.
+    for (const auto& change : changes) {
+        const auto& saved = change.remaining;
+        const auto it = std::ranges::lower_bound(impl_->segments, saved.id, {}, &SegmentState::id);
+        impl_->pendingDamage[static_cast<std::size_t>(it - impl_->segments.begin())] = it->health - saved.health;
+    }
+    impl_->hasDamage = !changes.empty();
+    step();
     return true;
 }
 

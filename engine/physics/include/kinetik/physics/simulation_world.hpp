@@ -84,6 +84,11 @@ public:
     // unknown segments and segments that are already exhausted.
     [[nodiscard]] bool queueDamage(const core::Uuid& id, std::uint32_t amount);
 
+    // Advance one tick using the authoritative segment changes for that tick.
+    // Requires the same map revision and baseline. Rejects unsorted, stale or
+    // conflicting changes without stepping. An empty batch advances a quiet tick.
+    [[nodiscard]] bool replayStep(core::SimulationTicks tick, std::span<const SegmentChange> changes);
+
     // Synchronous closest-hit queries on the owner thread. The box keeps its
     // orientation throughout the sweep. A miss returns nullopt. Invalid inputs
     // throw std::invalid_argument: endpoints outside ±100 km, travel under 1 µm,

@@ -48,6 +48,7 @@ void passage(const JoltRuntime& runtime)
     const auto original = add(source, barrier, {});
     source.setRigidBody(original, RigidBody{}).value();
     SimulationWorld simulation{runtime, source};
+    SimulationWorld replay{runtime, source};
     require(blocked(simulation, 0) && blocked(simulation, 1.5f), "The original route was open");
     require(!simulation.queueDamage(barrier, 0) && !simulation.queueDamage(mesh, 1) &&
             simulation.queueDamage(barrier, 30) && simulation.queueDamage(barrier, 20),
@@ -58,14 +59,40 @@ void passage(const JoltRuntime& runtime)
     require(simulation.segmentChanges().size() == 1 && simulation.segmentChanges().front().tick.count() == 1 &&
             simulation.segmentChanges().front().remaining == SegmentState{barrier, 50} && blocked(simulation, 0),
             "Partial damage changed collision or was not aggregated");
+    const auto first = kinetik::core::simulationStep;
+    require(replay.replayStep(first, simulation.segmentChanges()) && blocked(replay, 0) &&
+            !replay.replayStep(first, simulation.segmentChanges()) && replay.elapsed() == simulation.elapsed(),
+            "Replay accepted stale damage or prematurely removed a barrier");
     require(simulation.queueDamage(neighbour, 10) &&
             simulation.queueDamage(barrier, std::numeric_limits<std::uint32_t>::max()) &&
             !simulation.queueDamage(barrier, 1) && blocked(simulation, 0), "Non-saturating or immediate destruction");
+    simulation.world().forEach([&](const auto&, const auto&) {
+        try {
+            simulation.step();
+        } catch (const std::logic_error&) {
+            return;
+        }
+        throw std::runtime_error{"Step allowed during World iteration"};
+    });
+    require(simulation.elapsed() == first && blocked(simulation, 0) && simulation.segments()[0].health == 50,
+            "Rejected nested step mutated segment state");
     simulation.step();
     const auto changes = simulation.segmentChanges();
     require(changes.size() == 2 && changes[0].remaining == SegmentState{barrier, 0} &&
             changes[1].remaining == SegmentState{neighbour, 90} && changes[0].tick.count() == 2,
             "Destruction events lost stable order or identity");
+    const std::array duplicate{changes[0], changes[0]};
+    const std::array reversed{changes[1], changes[0]};
+    auto healing = changes[1];
+    healing.remaining.health = 101;
+    const std::array invalid{changes[0], healing};
+    const auto second = 2 * first;
+    require(!replay.replayStep(second, duplicate) && !replay.replayStep(second, reversed) &&
+            !replay.replayStep(second, invalid) && blocked(replay, 0) && replay.replayStep(second, changes) &&
+            !blocked(replay, 0) && blocked(replay, 1.5f) && replay.segments()[1].health == 90 &&
+            replay.replayStep(3 * first, {}) && replay.segmentChanges().empty() && !replay.replayStep(3 * first, {}) &&
+            replay.queueDamage(neighbour, 10) && !replay.replayStep(4 * first, {}),
+            "Invalid replay mutated the baseline or replay diverged");
     const auto& scene = simulation.world();
     const auto handle = scene.find(barrier).value();
     require(!scene.meshAsset(handle).value() && !scene.boxCollider(handle).value() &&
