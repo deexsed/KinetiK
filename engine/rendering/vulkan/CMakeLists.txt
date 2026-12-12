@@ -47,8 +47,8 @@ kinetik_compile_scene_shader(debug-line debug_line.hlsl ps PSMain)
 add_custom_target(kinetik-triangle-shaders DEPENDS ${shader_outputs})
 add_library(kinetik-vulkan STATIC color_texture.cpp debug_line_pass.cpp triangle_renderer.cpp vulkan_validation.cpp)
 target_include_directories(kinetik-vulkan PUBLIC include)
-target_link_libraries(kinetik-vulkan PUBLIC Vulkan::Vulkan kinetik-rendering-debug-draw
-    PRIVATE kinetik-core kinetik-rendering-camera kinetik-mesh-format kinetik-visual-material ktx)
+target_link_libraries(kinetik-vulkan PUBLIC Vulkan::Vulkan kinetik-rendering-debug-draw kinetik-rendering-surface-material
+    PRIVATE kinetik-core kinetik-rendering-camera kinetik-visual-material ktx)
 target_compile_definitions(kinetik-vulkan PRIVATE
     KINETIK_TRIANGLE_RESOURCES=u8"${shader_directory}")
 add_dependencies(kinetik-vulkan kinetik-triangle-shaders kinetik-triangle-mesh kinetik-triangle-albedo kinetik-triangle-materials)

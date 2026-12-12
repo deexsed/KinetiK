@@ -1,5 +1,6 @@
 #include <kinetik/rendering/camera.hpp>
 #include <kinetik/rendering/color_texture.hpp>
+#include <kinetik/rendering/surface_material.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/visual_material.hpp>
 #include <kinetik/serialization/mesh.hpp>
@@ -280,6 +281,13 @@ struct detail::TriangleGeometry {
     std::vector<serialization::MeshPrimitive> primitives;
 };
 
+struct detail::SolidMaterials {
+    std::vector<std::shared_ptr<ColorTexture>> textures;
+    std::vector<std::unique_ptr<HostBuffer>> uniforms;
+    vk::UniqueDescriptorPool pool;
+    std::vector<vk::DescriptorSet> sets;
+};
+
 struct detail::SolidMesh {
     SolidMesh(vk::PhysicalDevice adapter, vk::Device device, const serialization::Mesh& mesh)
         : geometry{adapter, device, mesh}
@@ -287,10 +295,7 @@ struct detail::SolidMesh {
     }
 
     TriangleGeometry geometry;
-    std::vector<std::shared_ptr<ColorTexture>> textures;
-    std::vector<std::unique_ptr<HostBuffer>> uniforms;
-    vk::UniqueDescriptorPool pool;
-    std::vector<vk::DescriptorSet> sets;
+    SolidMaterials materials;
 };
 
 std::filesystem::path defaultTriangleResourceDirectory()
@@ -461,17 +466,29 @@ std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const Solid
         throw std::invalid_argument{"Mesh material table exceeds the primitive limit"};
     }
     auto result = std::make_unique<detail::SolidMesh>(adapter_, device_, mesh);
-    const auto count = static_cast<std::uint32_t>(source.materials.size()) + 1;
+    result->materials = uploadMaterials(source.materials, source.textures, uploads);
+    return result;
+}
+
+detail::SolidMaterials TriangleRenderer::uploadMaterials(std::span<const serialization::MeshMaterial> materials,
+                                                        std::span<const serialization::MeshTexture> textures,
+                                                        Uploads& uploads) const
+{
+    if (materials.empty()) {
+        return {};
+    }
+    detail::SolidMaterials result;
+    const auto count = static_cast<std::uint32_t>(materials.size());
     const std::array poolSizes{vk::DescriptorPoolSize{uniformType, count},
         vk::DescriptorPoolSize{imageType, count * materialTextureCount},
         vk::DescriptorPoolSize{samplerType, count * materialTextureCount}};
-    result->pool = device_.createDescriptorPoolUnique({{}, count, poolSizes});
+    result.pool = device_.createDescriptorPoolUnique({{}, count, poolSizes});
     const std::vector<vk::DescriptorSetLayout> layouts(count, *solidMaterialLayout_);
-    result->sets = device_.allocateDescriptorSets({*result->pool, layouts});
-    result->uniforms.reserve(count);
+    result.sets = device_.allocateDescriptorSets({*result.pool, layouts});
+    result.uniforms.reserve(count);
 
     for (std::uint32_t index = 0; index < count; ++index) {
-        const auto& material = index < source.materials.size() ? source.materials[index] : serialization::MeshMaterial{};
+        const auto& material = materials[index];
         if (!serialization::validMeshMaterialFactors(material)) {
             throw std::runtime_error{"Invalid mesh material factors"};
         }
@@ -479,23 +496,23 @@ std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const Solid
             {material.emissive[0], material.emissive[1], material.emissive[2], material.metallic},
             {material.roughness, material.normalScale,
              material.textures[static_cast<std::size_t>(serialization::TextureRole::normal)] ? 1.0f : 0.0f, 0}};
-        const auto& uniform = result->uniforms.emplace_back(std::make_unique<detail::HostBuffer>(
+        const auto& uniform = result.uniforms.emplace_back(std::make_unique<detail::HostBuffer>(
             adapter_, device_, vk::BufferUsageFlagBits::eUniformBuffer, &factors, sizeof(factors)));
         const vk::DescriptorBufferInfo buffer{*uniform->buffer, 0, sizeof(factors)};
         std::array<vk::DescriptorImageInfo, materialTextureCount> images{};
         std::array<vk::DescriptorImageInfo, materialTextureCount> samplers{};
         std::array<vk::WriteDescriptorSet, 1 + 2 * materialTextureCount> writes{};
-        const auto set = result->sets[index];
+        const auto set = result.sets[index];
         writes[0] = {set, 0, 0, 1, uniformType, nullptr, &buffer};
         for (std::uint32_t slot = 0; slot < materialTextureCount; ++slot) {
             const auto role = static_cast<serialization::TextureRole>(slot);
             const auto reference = material.textures[slot];
             const ColorTexture* texture = neutralTexture_.get();
             if (reference) {
-                if (*reference >= source.textures.size() || source.textures[*reference].role != role) {
+                if (*reference >= textures.size() || textures[*reference].role != role) {
                     throw std::runtime_error{"Mesh material references an invalid texture role or index"};
                 }
-                const auto& asset = source.textures[*reference];
+                const auto& asset = textures[*reference];
                 auto& resource = uploads.textures[&asset];
                 if (!resource) {
                     resource = std::make_shared<ColorTexture>(adapter_, device_, queue_, queueFamily_, asset.bytes,
@@ -503,7 +520,7 @@ std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const Solid
                         uploads.remainingTextureBytes);
                     uploads.remainingTextureBytes -= resource->decodedBytes();
                 }
-                result->textures.push_back(resource);
+                result.textures.push_back(resource);
                 texture = resource.get();
             }
             images[slot] = {{}, texture->view(), vk::ImageLayout::eShaderReadOnlyOptimal};
@@ -532,6 +549,13 @@ void TriangleRenderer::ensureSolidPipeline()
         constexpr std::array white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
         neutralTexture_ = std::make_unique<ColorTexture>(adapter_, device_, queue_, queueFamily_, white);
         solidMaterialLayout_ = std::move(materialLayout);
+        // The last entry is shared by primitives with no authored material.
+        std::array<serialization::MeshMaterial, world::surfaceFinishes.size() + 1> shared{};
+        for (const auto finish : world::surfaceFinishes) {
+            shared[static_cast<std::size_t>(finish)] = surfaceMaterial(finish);
+        }
+        Uploads uploads;
+        sharedMaterials_ = std::make_unique<detail::SolidMaterials>(uploadMaterials(shared, {}, uploads));
         solidPipelineLayout_ = std::move(layout);
         solidPipeline_ = std::move(pipeline);
     }
@@ -574,6 +598,7 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
     struct SolidDraw {
         const detail::SolidMesh& mesh;
         SolidPushConstants transform;
+        vk::DescriptorSet finish{};
     };
     std::vector<SolidDraw> solidDraws;
     if (solidMesh_) {
@@ -584,7 +609,15 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
             if (instance.meshIndex >= solidScene_.size()) {
                 throw std::invalid_argument{"Solid mesh instance references an unknown mesh"};
             }
-            solidDraws.push_back({*solidScene_[instance.meshIndex], solidTransform(clipFromWorld, instance.worldFromModel)});
+            vk::DescriptorSet finish{};
+            if (instance.finish) {
+                if (!world::validSurfaceFinish(*instance.finish)) {
+                    throw std::invalid_argument{"Solid mesh instance references an unknown finish"};
+                }
+                finish = sharedMaterials_->sets[static_cast<std::size_t>(*instance.finish)];
+            }
+            solidDraws.push_back({*solidScene_[instance.meshIndex], solidTransform(clipFromWorld, instance.worldFromModel),
+                                  finish});
         }
     }
 
@@ -625,8 +658,11 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
             commands.pushConstants(*solidPipelineLayout_, shaderStages, 0,
                                    static_cast<std::uint32_t>(sizeof(draw.transform)), &draw.transform);
             for (const auto& primitive : geometry.primitives) {
-                const auto set = primitive.materialSlot == serialization::noMeshMaterial
-                    ? draw.mesh.sets.back() : draw.mesh.sets[primitive.materialSlot];
+                auto set = draw.finish;
+                if (!set) {
+                    set = primitive.materialSlot == serialization::noMeshMaterial
+                        ? sharedMaterials_->sets.back() : draw.mesh.materials.sets[primitive.materialSlot];
+                }
                 commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *solidPipelineLayout_, 0, set, {});
                 commands.drawIndexed(primitive.indexCount, 1, primitive.firstIndex, 0, 0);
             }

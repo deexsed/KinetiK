@@ -20,3 +20,8 @@ add_executable(kinetik-debris-tests cosmetic_debris.cpp)
 target_link_libraries(kinetik-debris-tests PRIVATE kinetik-rendering-debug-draw kinetik-world kinetik-collision-format)
 add_test(NAME rendering.cosmetic-debris COMMAND kinetik-debris-tests)
 set_tests_properties(rendering.cosmetic-debris PROPERTIES TIMEOUT 15)
+
+add_executable(kinetik-surface-material-tests surface_material.cpp)
+target_link_libraries(kinetik-surface-material-tests PRIVATE kinetik-rendering-surface-material)
+add_test(NAME rendering.surface-material COMMAND kinetik-surface-material-tests)
+set_tests_properties(rendering.surface-material PROPERTIES TIMEOUT 15)

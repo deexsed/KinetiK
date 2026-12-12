@@ -2,6 +2,7 @@
 
 #include <kinetik/rendering/debug_draw.hpp>
 #include <kinetik/serialization/mesh_material.hpp>
+#include <kinetik/world/surface_finish.hpp>
 
 #include <vulkan/vulkan.hpp>
 
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <memory>
 #include <map>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -24,6 +26,7 @@ class ColorTexture;
 namespace detail {
 class DebugLinePass;
 struct TriangleGeometry;
+struct SolidMaterials;
 struct SolidMesh;
 }
 
@@ -83,6 +86,8 @@ struct SolidMeshInstance {
     std::size_t meshIndex;
     // Column-major affine matrix, acting on column vectors. Translation is in metres.
     std::array<double, 16> worldFromModel;
+    // Replaces every primitive's material for this instance only. Null keeps the authored materials.
+    std::optional<world::SurfaceFinish> finish = std::nullopt;
 };
 
 // All methods are render-thread only. The caller owns the device, targets and
@@ -122,6 +127,9 @@ private:
         std::size_t remainingTextureBytes{512 * 1024 * 1024};
     };
     [[nodiscard]] std::unique_ptr<detail::SolidMesh> uploadSolidMesh(const SolidMeshSource& source, Uploads& uploads) const;
+    [[nodiscard]] detail::SolidMaterials uploadMaterials(std::span<const serialization::MeshMaterial> materials,
+                                                        std::span<const serialization::MeshTexture> textures,
+                                                        Uploads& uploads) const;
     void ensureSolidPipeline();
 
     static constexpr auto samples_ = vk::SampleCountFlagBits::e4;
@@ -143,6 +151,7 @@ private:
     vk::UniquePipelineLayout solidPipelineLayout_;
     vk::UniquePipeline solidPipeline_;
     std::unique_ptr<ColorTexture> neutralTexture_;
+    std::unique_ptr<detail::SolidMaterials> sharedMaterials_;
     std::unique_ptr<detail::SolidMesh> solidMesh_;
     std::vector<std::unique_ptr<detail::SolidMesh>> solidScene_;
     std::unique_ptr<detail::DebugLinePass> debugLines_;
