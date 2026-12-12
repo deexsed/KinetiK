@@ -74,14 +74,14 @@ bool testTrackedPivot(std::span<const StaticBox> geometry, std::size_t barrierIn
     float maximumDrift = 0.0f;
     auto prior = yaw(initial);
     for (std::size_t tick = 0; tick < 120; ++tick) {
-        rig.step({0.55f, 1.0f, 0.0f});
+        rig.step({.steering = 1.0f});
         const auto state = rig.state();
         const auto now = yaw(state);
         sweptYaw += std::remainder(now - prior, 2.0f * std::numbers::pi_v<float>);
         maximumDrift = std::max(maximumDrift, horizontalDistance(initial.position, state.position));
         prior = now;
     }
-    std::cout << "tracked_pivot ticks=120 throttle=0.55 steering=1"
+    std::cout << "tracked_pivot ticks=120 throttle=0 steering=1"
               << " yaw_rad=" << sweptYaw << " drift_m=" << maximumDrift
               << " contacts=" << rig.suspensionContacts() << '\n';
     return sweptYaw > 0.65f && maximumDrift < 0.45f && rig.suspensionContacts() >= 4;

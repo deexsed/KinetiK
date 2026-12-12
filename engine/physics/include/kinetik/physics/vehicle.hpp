@@ -2,6 +2,7 @@
 
 #include <kinetik/core/time.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -59,11 +60,11 @@ struct VehicleTuning {
     float suspensionMaxLength = 0.48f;
     float suspensionFrequency = 2.0f; // Hz
     float suspensionDamping = 0.65f; // fraction of critical damping
-    float engineTorque = 900.0f; // N m
+    float engineTorque = 560.0f; // N m
     float brakeTorque = 6000.0f; // N m per track or per wheel
     float maxSteerAngle = 0.0f; // radians, wheeled front axle only
     float grip = 1.0f; // traction multiplier
-    float maxSpeed = 18.0f; // m/s
+    float maxSpeed = 10.0f; // m/s
     float turretSpeed = std::numbers::pi_v<float> * 0.5f; // rad/s, visual node only
     float suspensionMountY = -0.16f;
     float trackHalfWidth = 0.78f;
@@ -86,7 +87,7 @@ struct VehicleTuning {
     case VehicleKind::wheeled:
         tuning.kind = kind;
         tuning.axles = 2;
-        tuning.engineTorque = 560.0f;
+        tuning.maxSpeed = 18.0f;
         tuning.brakeTorque = 2000.0f;
         tuning.maxSteerAngle = 28.0f * std::numbers::pi_v<float> / 180.0f;
         tuning.wheelbase = 2.20f;
@@ -97,6 +98,37 @@ struct VehicleTuning {
         throw std::invalid_argument{"Unknown vehicle kind"};
     }
     return tuning;
+}
+
+// Nominal deceleration on asphalt in m/s². Jolt limits braking by actual contact grip.
+inline constexpr float trackedDeceleration = 16.0f;
+inline constexpr float trackLateralFriction = 0.65f;
+inline constexpr float pivotSpeed = 0.65f;
+
+[[nodiscard]] inline bool trackedStopping(const VehicleControl& control, float speed)
+{
+    return control.throttle == 0 || (speed * control.throttle < 0 && std::abs(speed) >= pivotSpeed);
+}
+
+// Signed target yaw in rad/s. Prediction uses level asphalt when no contact data is available.
+[[nodiscard]] inline float trackedYawRate(const VehicleTuning& tuning, const VehicleControl& control, float speed,
+                                          float lateralAcceleration = 9.81f * std::sqrt(trackLateralFriction))
+{
+    if (control.brake > 0 || control.steering == 0) {
+        return 0;
+    }
+    const auto magnitude = std::abs(speed);
+    const auto target = tuning.maxYawRate * control.steering;
+    if (control.throttle == 0) {
+        return magnitude < pivotSpeed ? target : 0;
+    }
+    if (trackedStopping(control, speed)) {
+        return 0;
+    }
+    // A moving turn keeps the inner track driving in the same direction.
+    const auto limit = magnitude > 0 ? std::min(0.9f * magnitude / tuning.trackHalfWidth,
+                                                lateralAcceleration / magnitude) : 0.0f;
+    return std::copysign(1.0f, control.throttle) * std::clamp(target, -limit, limit);
 }
 
 // Bounds for the 60 Hz controller. Reject overlapping supports and degenerate

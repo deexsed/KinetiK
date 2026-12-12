@@ -209,6 +209,31 @@ void fullThrottleImpact(const JoltRuntime& runtime)
             "Full throttle impact left the chassis tilted or out of reach of the wall");
 }
 
+void stationaryWheels(const JoltRuntime& runtime)
+{
+    for (unsigned axles : {2u, 3u, 4u}) {
+        auto tuning = wheeled;
+        tuning.axles = axles;
+        World source;
+        ground(source);
+        chassis(source, wheeledId, tuning.kind);
+        SimulationWorld simulation{runtime, source};
+        require(simulation.attachVehicle(wheeledId, tuning), "Could not attach wheeled chassis");
+        drive(simulation, wheeledId, {}, 90);
+        const auto start = pose(simulation, wheeledId);
+        for (float steering : {-1.0f, 1.0f, 0.0f}) {
+            for (unsigned tick = 0; tick < 60; ++tick) {
+                drive(simulation, wheeledId, {.steering = steering}, 1);
+                const auto current = pose(simulation, wheeledId);
+                require(simulation.vehicleState(wheeledId)->steering == steering &&
+                        std::abs(wrapVehicleAngle(heading(current) - heading(start))) < 0.0001f &&
+                        std::hypot(current.position[0] - start.position[0], current.position[2] - start.position[2]) < 0.001f,
+                        "Steering must turn the front wheels without pivoting the stationary chassis");
+            }
+        }
+    }
+}
+
 void steeringAndBraking(const JoltRuntime& runtime)
 {
     World source;
@@ -233,7 +258,7 @@ void steeringAndBraking(const JoltRuntime& runtime)
             std::abs(simulation.vehicleState(wheeledId).value().speed) <= 0.2f, "Brakes failed to stop the chassis");
 }
 
-void pivot(const JoltRuntime& runtime, float throttle, float steering)
+void pivot(const JoltRuntime& runtime, float steering)
 {
     World source;
     ground(source);
@@ -247,7 +272,7 @@ void pivot(const JoltRuntime& runtime, float throttle, float steering)
     float turn = 0, left = 0, right = 0;
     float finalRate = 0, secondTurn = 0, drift = 0;
     for (unsigned i = 0; i < 120; ++i) {
-        drive(simulation, trackedId, {throttle, steering}, 1);
+        drive(simulation, trackedId, {.steering = steering}, 1);
         const auto state = simulation.vehicleState(trackedId).value();
         const auto poseNow = pose(simulation, trackedId);
         left += wrapVehicleAngle(state.wheelAngle - previous.wheelAngle);
@@ -265,19 +290,37 @@ void pivot(const JoltRuntime& runtime, float throttle, float steering)
         drift = std::max(drift, distance);
     }
     const auto meanRate = secondTurn / (60.0f * kinetik::core::simulationStepSeconds);
-    std::cout << "pivot=" << steering << " throttle=" << throttle << " tracked_turn=" << turn
+    std::cout << "pivot=" << steering << " tracked_turn=" << turn
               << " left=" << left << " right=" << right << " drift=" << drift
               << " mean_rad_s=" << meanRate << " final_rad_s=" << finalRate << '\n';
     require(drift < 0.45f, "Tracked pivot drifted across the ground");
     require(turn * steering > 0 && left * steering > 0 && right * steering < 0 && previous.contacts >= 4,
             "Tracked pivot did not rotate both sides in opposite directions");
-    if (throttle == 0) {
-        const auto expected = steering * tracked.maxYawRate;
-        require(std::abs(meanRate - expected) <= 0.15f * std::abs(expected) &&
-                std::abs(finalRate - expected) <= 0.20f * std::abs(expected),
-                "Stationary steering did not produce the requested proportional turn rate");
-    } else {
-        require(turn > 0.65f, "Full steering with throttle barely turned the chassis");
+    const auto expected = steering * tracked.maxYawRate;
+    require(std::abs(meanRate - expected) <= 0.15f * std::abs(expected) &&
+            std::abs(finalRate - expected) <= 0.20f * std::abs(expected),
+            "Stationary steering did not produce the requested proportional turn rate");
+}
+
+void turningLaunch(const JoltRuntime& runtime)
+{
+    for (const auto throttle : {0.55f, 1.0f, -1.0f}) {
+        World source;
+        ground(source);
+        chassis(source, trackedId, tracked.kind);
+        SimulationWorld simulation{runtime, source};
+        require(simulation.attachVehicle(trackedId, tracked), "Could not attach tracked chassis");
+        drive(simulation, trackedId, {}, 90);
+        drive(simulation, trackedId, {throttle, 1}, 60);
+        const auto forward = -pose(simulation, trackedId).position[2];
+        drive(simulation, trackedId, {throttle, 1}, 60);
+        const auto current = pose(simulation, trackedId);
+        const auto turn = heading(current);
+        const auto speed = simulation.vehicleState(trackedId)->speed;
+        std::cout << "turning_launch throttle=" << throttle << " yaw=" << turn << " speed=" << speed
+                  << " z=" << current.position[2] << '\n';
+        require(std::copysign(1.0f, throttle) * turn > 0.65f && throttle * speed > 1 &&
+                throttle * forward > 0.5f && std::abs(current.position[0]) > 1.0f, "Turning launch pivoted instead of driving an arc");
     }
 }
 
@@ -335,6 +378,53 @@ float accelerate(const JoltRuntime& runtime, VehicleTuning tuning, SurfaceProfil
     require(speed > 0 && speed <= tuning.maxSpeed + 0.001f && pose(simulation, id).position[2] < 0,
             "Driven wheels did not move forward within speed limits");
     return speed;
+}
+
+void trackedHandling(const JoltRuntime& runtime)
+{
+    bool responsive = true;
+    for (const float direction : {1.0f, -1.0f}) {
+        for (const auto input : {VehicleControl{}, VehicleControl{-direction}, VehicleControl{0, 1},
+                                 VehicleControl{direction, 1}}) {
+            World source;
+            ground(source);
+            chassis(source, trackedId, tracked.kind);
+            SimulationWorld simulation{runtime, source};
+            require(simulation.attachVehicle(trackedId, tracked), "Could not attach tracked chassis");
+            drive(simulation, trackedId, {}, 90);
+            drive(simulation, trackedId, {direction}, 60);
+            const auto start = pose(simulation, trackedId);
+            const auto entry = simulation.vehicleState(trackedId)->speed * direction;
+            auto previous = heading(start);
+            float travel = 0, turn = 0, wrongWay = 0, finalSpeed = 0;
+            unsigned stopTick = 0;
+            for (unsigned tick = 1; tick <= 90; ++tick) {
+                drive(simulation, trackedId, input, 1);
+                const auto current = pose(simulation, trackedId);
+                const float delta = wrapVehicleAngle(heading(current) - previous);
+                previous = heading(current);
+                turn += delta;
+                wrongWay += std::max(0.0f, -delta * (input.throttle == direction ? direction : 1.0f));
+                travel = std::max(travel, direction * (start.position[2] - current.position[2]));
+                finalSpeed = simulation.vehicleState(trackedId)->speed * direction;
+                if (!stopTick && finalSpeed < 0.1f) {
+                    stopTick = tick;
+                }
+            }
+            std::cout << "handling entry=" << entry << " throttle=" << input.throttle << " steer=" << input.steering
+                      << " stop_tick=" << stopTick << " travel=" << travel << " speed=" << finalSpeed
+                      << " turn=" << turn << " wrong_way=" << wrongWay << '\n';
+            responsive &= entry > 3 && wrongWay < 0.03f;
+            if (input.throttle == direction) {
+                responsive &= turn * direction > 0.5f && !stopTick;
+            } else {
+                responsive &= stopTick && stopTick <= 40 && travel < 3.0f;
+                responsive &= input.throttle ? finalSpeed < -1 : std::abs(finalSpeed) < 0.1f;
+                responsive &= input.steering ? turn > 1 : std::abs(turn) < 0.03f;
+            }
+        }
+    }
+    require(responsive, "Tracked stop, reversal or steering response outside limits");
 }
 
 void surfaces(const JoltRuntime& runtime)
@@ -417,12 +507,14 @@ int main() try
 {
     const JoltRuntime runtime;
     rejectedCommands(runtime);
+    trackedHandling(runtime);
     trackedLaunches(runtime);
     sharedPassage(runtime);
+    stationaryWheels(runtime);
     steeringAndBraking(runtime);
-    pivot(runtime, 0.55f, 1.0f);
+    turningLaunch(runtime);
     for (const float steering : {-1.0f, -0.5f, -0.25f, 0.25f, 0.5f, 1.0f}) {
-        pivot(runtime, 0, steering);
+        pivot(runtime, steering);
     }
     const auto mild = movingTurn(runtime, 0.6f, 0.25f);
     const auto medium = movingTurn(runtime, 0.6f, 0.5f);

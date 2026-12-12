@@ -14,7 +14,6 @@ namespace kinetik::physics::detail {
 namespace {
 
 const JPH::Vec3 forward{0, 0, -1};
-constexpr float trackLateralFriction = 0.65f;
 
 void configureWheel(JPH::WheelSettings& wheel, const VehicleTuning& tuning, unsigned axle, bool left)
 {
@@ -45,6 +44,12 @@ JPH::VehicleConstraintSettings configureVehicle(const VehicleTuning& tuning)
     if (tuning.kind == VehicleKind::tracked) {
         JPH::Ref<JPH::TrackedVehicleControllerSettings> controller = new JPH::TrackedVehicleControllerSettings;
         controller->mEngine.mMaxTorque = tuning.engineTorque;
+        // Direction changes should be limited by grip, not a simulated gear-change pause.
+        controller->mTransmission.mGearRatios = {1.78f};
+        controller->mTransmission.mReverseGearRatios = {-1.78f};
+        controller->mTransmission.mSwitchTime = 0;
+        controller->mTransmission.mClutchReleaseTime = 0;
+        controller->mTransmission.mSwitchLatency = 0;
         for (unsigned side = 0; side < 2; ++side) {
             auto& track = controller->mTracks[side];
             track.mDifferentialRatio = tuning.differentialRatio;
@@ -154,26 +159,26 @@ void VehicleDrive::beforeStep()
 {
     auto& bodies = system_.GetBodyInterface();
     const bool tracked = tuning_.kind == VehicleKind::tracked;
-    const bool pivot = tracked && input_.throttle == 0 && input_.steering != 0 && input_.brake == 0;
-    const auto throttle = pivot ? std::abs(input_.steering) : input_.throttle * (1.0f - input_.brake);
+    auto throttle = input_.throttle * (1.0f - input_.brake);
     if (tracked) {
-        // Jolt's drivetrain requires a nonzero ratio even as the inner track reverses.
-        const auto steering = std::abs(input_.steering);
-        const auto maxDelta = tuning_.trackHalfWidth * tuning_.maxYawRate;
         const auto speed = std::abs(state_.speed);
-        pivoting_ = pivot || (steering == 1 && speed < maxDelta && input_.brake == 0);
-        // Keep the requested lateral acceleration within the grip of the supports.
+        const auto steering = std::abs(input_.steering);
         const auto lateralAcceleration = system_.GetGravity().Length() * tuning_.grip *
                                          JPH::Sqrt(trackLateralFriction * state_.surfaceFriction);
-        const auto yaw = tuning_.maxYawRate * steering;
-        trackDelta_ = tuning_.trackHalfWidth *
-            (pivoting_ || speed == 0 ? yaw : std::min(yaw, lateralAcceleration / speed));
-        const auto outer = std::max(maxDelta, speed + trackDelta_);
-        const auto inner = pivoting_ ? -1.0f : 1.0f - 2.0f * trackDelta_ / outer;
-        const auto ratio = std::copysign(std::max(std::abs(inner), 0.01f), inner);
+        const auto yaw = trackedYawRate(tuning_, input_, state_.speed, lateralAcceleration);
+        pivoting_ = input_.throttle == 0 && yaw != 0;
+        trackDelta_ = tuning_.trackHalfWidth * std::abs(yaw);
+        const bool stopping = !pivoting_ && trackedStopping(input_, state_.speed);
+        if (pivoting_) {
+            throttle = steering;
+        } else if (stopping) {
+            throttle = 0;
+        }
+        // Only counter-rotate at rest. Jolt cancels common track velocity for opposite ratios.
+        const float ratio = pivoting_ ? -1.0f : trackDelta_ > 0 ? (speed - trackDelta_) / (speed + trackDelta_) : 1.0f;
         auto* controller = static_cast<JPH::TrackedVehicleController*>(vehicle_->GetController());
         controller->SetDriverInput(throttle, input_.steering < 0 ? ratio : 1.0f,
-                                   input_.steering > 0 ? ratio : 1.0f, input_.brake);
+                                   input_.steering > 0 ? ratio : 1.0f, stopping ? 1.0f : input_.brake);
     } else {
         auto* controller = static_cast<JPH::WheeledVehicleController*>(vehicle_->GetController());
         controller->SetDriverInput(throttle, input_.steering, input_.brake, 0.0f);
@@ -213,7 +218,8 @@ void VehicleDrive::afterStep()
     state_.speed = bodies.GetLinearVelocity(chassis_).Dot(heading);
     if (state_.contacts) {
         state_.surfaceFriction /= static_cast<float>(state_.contacts);
-        if (input_.throttle == 0 && input_.steering == 0 && input_.brake == 0 && bodies.IsActive(chassis_)) {
+        if (tuning_.kind == VehicleKind::wheeled && input_.throttle == 0 && input_.steering == 0 &&
+            input_.brake == 0 && bodies.IsActive(chassis_)) {
             const auto resistance = std::min(tuning_.rollingResistance, state_.surfaceFriction);
             const auto delta = resistance * system_.GetGravity().Length() * core::simulationStepSeconds;
             const auto loss = std::clamp(state_.speed, -delta, delta);
