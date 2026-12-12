@@ -35,10 +35,25 @@ class StudioDocument final : public QAbstractListModel {
     Q_PROPERTY(QString selectedMeshAsset READ selectedMeshAsset NOTIFY selectionChanged)
     Q_PROPERTY(bool hasSelectedBoxCollider READ hasSelectedBoxCollider NOTIFY selectionChanged)
     Q_PROPERTY(QVector3D selectedBoxHalfExtents READ selectedBoxHalfExtents NOTIFY selectionChanged)
+    Q_PROPERTY(bool hasSelectedRigidBody READ hasSelectedRigidBody NOTIFY selectionChanged)
+    Q_PROPERTY(int selectedBodyMotion READ selectedBodyMotion NOTIFY selectionChanged)
+    Q_PROPERTY(float selectedBodyMassKg READ selectedBodyMassKg NOTIFY selectionChanged)
+    Q_PROPERTY(float selectedBodyFriction READ selectedBodyFriction NOTIFY selectionChanged)
+    Q_PROPERTY(float selectedBodyRestitution READ selectedBodyRestitution NOTIFY selectionChanged)
+    Q_PROPERTY(bool selectedBodyContinuous READ selectedBodyContinuous NOTIFY selectionChanged)
+    Q_PROPERTY(float minBodyMassKg READ minBodyMassKg CONSTANT)
+    Q_PROPERTY(float maxBodyMassKg READ maxBodyMassKg CONSTANT)
+    Q_PROPERTY(float maxBodyFriction READ maxBodyFriction CONSTANT)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
 
 public:
     using LocalTransform = kinetik::world::LocalTransform;
+    enum BodyMotion {
+        StaticBody = static_cast<int>(kinetik::world::MotionType::staticBody),
+        DynamicBody = static_cast<int>(kinetik::world::MotionType::dynamic),
+        KinematicBody = static_cast<int>(kinetik::world::MotionType::kinematic)
+    };
+    Q_ENUM(BodyMotion)
     explicit StudioDocument(QObject* parent = nullptr);
 
     [[nodiscard]] int rowCount(const QModelIndex& parent = {}) const override;
@@ -66,6 +81,16 @@ public:
     [[nodiscard]] QString selectedMeshAsset() const;
     [[nodiscard]] bool hasSelectedBoxCollider() const;
     [[nodiscard]] QVector3D selectedBoxHalfExtents() const;
+    // Unassigned fields read the World defaults so adding a body uses the same material.
+    [[nodiscard]] bool hasSelectedRigidBody() const { return selectedBody().has_value(); }
+    [[nodiscard]] int selectedBodyMotion() const { return static_cast<int>(bodySettings().motion); }
+    [[nodiscard]] float selectedBodyMassKg() const { return bodySettings().massKg; }
+    [[nodiscard]] float selectedBodyFriction() const { return bodySettings().friction; }
+    [[nodiscard]] float selectedBodyRestitution() const { return bodySettings().restitution; }
+    [[nodiscard]] bool selectedBodyContinuous() const { return bodySettings().continuous; }
+    [[nodiscard]] static constexpr float minBodyMassKg() noexcept { return kinetik::world::minBodyMassKg; }
+    [[nodiscard]] static constexpr float maxBodyMassKg() noexcept { return kinetik::world::maxBodyMassKg; }
+    [[nodiscard]] static constexpr float maxBodyFriction() noexcept { return kinetik::world::maxBodyFriction; }
     struct MeshInstance {
         kinetik::core::Uuid asset;
         kinetik::world::AffineMatrix worldFromModel;
@@ -104,6 +129,9 @@ public:
     Q_INVOKABLE bool setSelectedMeshAsset(const QString& assetId);
     Q_INVOKABLE bool setSelectedBoxCollider(double x, double y, double z);
     Q_INVOKABLE bool removeSelectedBoxCollider();
+    Q_INVOKABLE bool setSelectedRigidBody(const QString& expectedId, int motion, double massKg, double friction,
+                                          double restitution, bool continuous);
+    Q_INVOKABLE bool removeSelectedRigidBody(const QString& expectedId);
     Q_INVOKABLE bool createEntity(bool asChild);
     Q_INVOKABLE bool deleteSelected();
     Q_INVOKABLE bool setSelectedPosition(double x, double y, double z);
@@ -134,6 +162,12 @@ private:
     [[nodiscard]] std::optional<LocalTransform> selectedTransform() const;
     [[nodiscard]] std::optional<kinetik::world::BoxHalfExtents> selectedBox() const;
     void applySelectedBox(std::optional<kinetik::world::BoxHalfExtents> box);
+    [[nodiscard]] std::optional<kinetik::world::RigidBody> selectedBody() const;
+    [[nodiscard]] kinetik::world::RigidBody bodySettings() const
+    {
+        return selectedBody().value_or(kinetik::world::RigidBody{});
+    }
+    void applySelectedBody(const QString& expectedId, std::optional<kinetik::world::RigidBody> body);
     [[nodiscard]] LocalTransform transformForEdit(const QString& expectedId) const;
     [[nodiscard]] LocalTransform scaledTransform(const QString& expectedId, std::size_t axis,
                                                   double factor, double anchor) const;

@@ -737,6 +737,39 @@ bool StudioDocument::removeSelectedBoxCollider()
     return attempt([&] { applySelectedBox(std::nullopt); });
 }
 
+std::optional<kinetik::world::RigidBody> StudioDocument::selectedBody() const
+{
+    const auto& world = document_->world();
+    const auto entity = selected_ ? world.find(*selected_) : std::nullopt;
+    return entity ? world.rigidBody(*entity).value_or(std::nullopt) : std::nullopt;
+}
+
+void StudioDocument::applySelectedBody(const QString& expectedId, std::optional<kinetik::world::RigidBody> body)
+{
+    if (!selected_ || expectedId != selectedId()) {
+        throw std::runtime_error{"Rigid body selection changed"};
+    }
+    if (document_->setRigidBody(*selected_, body)) {
+        publishEdit(false);
+    }
+}
+
+bool StudioDocument::setSelectedRigidBody(const QString& expectedId, int motion, double massKg, double friction,
+                                          double restitution, bool continuous)
+{
+    return attempt([&] {
+        constexpr auto diagnostic = "Rigid body settings must be finite and representable";
+        applySelectedBody(expectedId, kinetik::world::RigidBody{
+            static_cast<kinetik::world::MotionType>(motion), representableValue(massKg, diagnostic),
+            representableValue(friction, diagnostic), representableValue(restitution, diagnostic), continuous});
+    });
+}
+
+bool StudioDocument::removeSelectedRigidBody(const QString& expectedId)
+{
+    return attempt([&] { applySelectedBody(expectedId, std::nullopt); });
+}
+
 bool StudioDocument::createEntity(bool asChild)
 {
     return attempt([&] {

@@ -268,6 +268,42 @@ void checkInspectorTransforms(StudioDocument& document, const QTemporaryDir& fol
             "Saved inspector transform edits did not roundtrip");
 }
 
+void checkBodyEdits()
+{
+    StudioDocument document;
+    require(document.createEntity(false), "Could not create rigid body owner");
+    const auto root = document.selectedId();
+    const auto setDynamic = [&] { return document.setSelectedRigidBody(root, StudioDocument::DynamicBody,
+                                                                       12.5, 0.75, 0.25, true); };
+    require(!setDynamic() && !document.hasSelectedRigidBody() && !document.errorMessage().isEmpty(),
+            "Accepted body without collider");
+    require(document.setSelectedBoxCollider(1, 1, 1) && setDynamic() && document.hasSelectedRigidBody() &&
+                document.selectedBodyMotion() == StudioDocument::DynamicBody && document.selectedBodyMassKg() == 12.5f &&
+                document.selectedBodyFriction() == 0.75f && document.selectedBodyRestitution() == 0.25f &&
+                document.selectedBodyContinuous(), "Inspector did not publish dynamic body settings");
+    require(!document.removeSelectedBoxCollider() && document.hasSelectedBoxCollider() &&
+                !document.setSelectedRigidBody(root, 999, 1, 1, 1, false) &&
+                !document.setSelectedRigidBody(root, StudioDocument::StaticBody, 0, 1, 0, false) &&
+                !document.setSelectedRigidBody(root, StudioDocument::StaticBody, 1, 11, 0, false) &&
+                !document.setSelectedRigidBody(root, StudioDocument::StaticBody, 1, 0, 1.5, false) &&
+                !document.setSelectedRigidBody(root, StudioDocument::StaticBody, 1,
+                                               std::numeric_limits<double>::quiet_NaN(), 0, false) &&
+                document.selectedBodyMotion() == StudioDocument::DynamicBody && document.undo() &&
+                !document.hasSelectedRigidBody() && document.redo() && document.selectedBodyContinuous(),
+            "Rejected edits affected the inspector or its history");
+    require(document.setSelectedRigidBody(root, StudioDocument::KinematicBody, 1, 0.5, 0, false) &&
+                document.undo() && document.selectedBodyMassKg() == 12.5f && document.redo() &&
+                document.selectedBodyMotion() == StudioDocument::KinematicBody,
+            "Updating a body did not form a single command");
+    require(document.createEntity(true) && document.setSelectedBoxCollider(1, 1, 1), "Could not create child");
+    const auto child = document.selectedId();
+    require(!setDynamic() && !document.removeSelectedRigidBody(root) &&
+                !document.setSelectedRigidBody(child, StudioDocument::DynamicBody, 1, 1, 0, false) &&
+                document.setSelectedRigidBody(child, StudioDocument::StaticBody, 1, 1, 0, false) &&
+                document.removeSelectedRigidBody(child) && !document.hasSelectedRigidBody() &&
+                document.hasSelectedBoxCollider(), "Child or stale selection changed an unintended body");
+}
+
 void checkPrefabFiles(const QTemporaryDir& folder)
 {
     StudioDocument document;
@@ -292,6 +328,8 @@ void checkPrefabFiles(const QTemporaryDir& folder)
             "Assigning a box collider did not form one undoable command");
     require(!document.setSelectedBoxCollider(0.0, 1.0, 1.0) && document.selectedBoxHalfExtents() == box,
             "Invalid box collider changed the selected component");
+    require(document.setSelectedRigidBody(sourceRoot, StudioDocument::DynamicBody, 2, 0.5, 0.125, true),
+            "Could not assign prefab body");
     require(document.setSelectedPosition(2, 0, 0) && document.createEntity(true), "Could not create the prefab child");
     const auto sourceChild = document.selectedId();
     require(document.setSelectedPosition(1, 0, 0), "Could not set prefab child position");
@@ -311,6 +349,9 @@ void checkPrefabFiles(const QTemporaryDir& folder)
     require(prefab.world->boxCollider(prefab.world->find(sourceRootId).value()).value() ==
                 kinetik::world::BoxHalfExtents{box.x(), box.y(), box.z()},
             "Prefab JSON lost its authored box collider");
+    require(prefab.world->rigidBody(prefab.world->find(sourceRootId).value()).value() ==
+                kinetik::world::RigidBody{kinetik::world::MotionType::dynamic, 2, 0.5f, 0.125f, true},
+            "Prefab JSON lost the rigid body");
     require(document.savePrefab(prefabUrl) && kinetik::serialization::loadPrefab(prefabFile).id == prefab.id,
             "Overwriting the prefab changed its stable UUID");
 
@@ -337,6 +378,9 @@ void checkPrefabFiles(const QTemporaryDir& folder)
                     document.selectedPosition() == QVector3D{2, 0, 0} && document.selectedMeshAsset() == meshUuid &&
                     document.selectedBoxHalfExtents() == box,
                 "Reopened scene did not preserve a placed root, Transform, mesh, and box");
+        require(document.hasSelectedRigidBody() && document.selectedBodyMotion() == StudioDocument::DynamicBody &&
+                    document.selectedBodyMassKg() == 2 && document.selectedBodyRestitution() == 0.125f &&
+                    document.selectedBodyContinuous(), "Reopened scene lost a placed body");
     }
 }
 
@@ -394,6 +438,7 @@ int main(int argc, char** argv) try
     checkGizmoTransforms(document, folder);
     checkAnchoredScale();
     checkInspectorTransforms(document, folder);
+    checkBodyEdits();
     checkPrefabFiles(folder);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {

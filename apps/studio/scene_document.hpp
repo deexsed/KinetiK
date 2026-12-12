@@ -35,6 +35,8 @@ public:
     // value removes the reference. Resource loading belongs to the caller.
     [[nodiscard]] bool setMeshAsset(const core::Uuid& id, std::optional<core::Uuid> asset);
     [[nodiscard]] bool setBoxCollider(const core::Uuid& id, std::optional<world::BoxHalfExtents> box);
+    // A body requires a collider. Removal restores the implicit static collider.
+    [[nodiscard]] bool setRigidBody(const core::Uuid& id, std::optional<world::RigidBody> body);
     [[nodiscard]] bool setName(const core::Uuid& id, std::optional<std::string> name);
 
     // Returns an independent snapshot with template IDs and components preserved.
@@ -61,6 +63,7 @@ private:
         std::optional<core::Uuid> parent;
         std::optional<core::Uuid> meshAsset;
         std::optional<world::BoxHalfExtents> boxCollider;
+        std::optional<world::RigidBody> body;
         std::optional<std::string> name;
     };
     struct Create { EntityState entity; };
@@ -94,10 +97,18 @@ private:
         std::optional<std::string> previous;
         std::optional<std::string> next;
     };
-    using Command = std::variant<Create, Erase, SetTransform, Reparent, PlacePrefab, SetMeshAsset, SetBoxCollider, SetName>;
+    struct SetRigidBody {
+        core::Uuid id;
+        std::optional<world::RigidBody> previous;
+        std::optional<world::RigidBody> next;
+    };
+    using Command = std::variant<Create, Erase, SetTransform, Reparent, PlacePrefab, SetMeshAsset, SetBoxCollider,
+                                 SetName, SetRigidBody>;
 
     [[nodiscard]] world::EntityHandle entity(const core::Uuid& id) const;
     [[nodiscard]] std::optional<core::Uuid> parentOf(const world::EntityHandle& child) const;
+    [[nodiscard]] static EntityState captureEntity(const world::World& source, const world::EntityHandle& handle,
+                                                    const core::Uuid& id);
     [[nodiscard]] static std::vector<EntityState> prefabSubtree(const world::World& source,
                                                                std::optional<core::Uuid> root);
     static void createEntity(world::World& target, const EntityState& state);

@@ -105,6 +105,32 @@ void editingAndHistory()
             "Reparent did not replay both relationships");
 }
 
+void bodyHistory()
+{
+    using namespace kinetik::world;
+    SceneDocument document{sceneId};
+    const RigidBody body{MotionType::dynamic, 10.0f, 0.375f, 0.625f, true};
+    require(document.create(first), "Could not create body owner");
+    rejects([&] { static_cast<void>(document.setRigidBody(first, body)); }, "requires a collider");
+    require(document.setBoxCollider(first, BoxHalfExtents{1, 2, 3}) && document.setRigidBody(first, body),
+            "Could not assign body to collider");
+    const auto current = [&] { return document.world().rigidBody(document.world().find(first).value()).value(); };
+    document.markSaved();
+    require(!document.setRigidBody(first, body) && !document.dirty(), "Identical body edit created a command");
+    require(document.setRigidBody(first, std::nullopt) && !current() && document.undo() && current() == body &&
+                !document.dirty(), "Undo did not restore the saved body");
+    rejects([&] { static_cast<void>(document.setBoxCollider(first, std::nullopt)); }, "requires a collider");
+    require(!document.dirty() && document.redo() && !current() && document.undo() && current() == body,
+            "Failed collider removal discarded the redo branch");
+    require(document.erase(first) && document.undo() && current() == body, "Undelete lost body properties");
+    const auto prefab = document.copyPrefab(first, fourth);
+    require(document.create(second), "Could not create placement parent");
+    document.markSaved();
+    const std::array<Uuid, 1> child{third};
+    rejects([&] { static_cast<void>(document.instantiatePrefab(prefab, child, second)); }, "root");
+    require(!document.dirty() && !document.world().find(third), "Invalid moving child left a partial placement");
+}
+
 void loadedWithoutTransformAndReadScope()
 {
     auto world = std::make_unique<kinetik::world::World>();
@@ -202,6 +228,7 @@ void prefabSubtreeAndPlacement()
 int main() try
 {
     editingAndHistory();
+    bodyHistory();
     loadedWithoutTransformAndReadScope();
     boundedHistory();
     prefabSubtreeAndPlacement();

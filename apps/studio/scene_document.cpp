@@ -27,6 +27,9 @@ std::string_view describe(world::WorldError error) noexcept
     case missingTransform: return "entity requires a Transform";
     case invalidTransform: return "transform must be finite with a unit quaternion";
     case invalidCollider: return "box half-extents must be finite and positive";
+    case missingCollider: return "a rigid body requires a collider";
+    case invalidRigidBody: return "invalid motion, mass, friction or restitution";
+    case movingBodyRequiresRoot: return "dynamic and kinematic bodies must be scene roots";
     case invalidName: return "use a single-line UTF-8 name of up to 256 bytes";
     case parentCycle: return "parenting would create a cycle";
     case transformOverflow: return "world transform overflow";
@@ -96,18 +99,25 @@ std::optional<core::Uuid> SceneDocument::parentOf(const world::EntityHandle& chi
 
 bool SceneDocument::create(const core::Uuid& id, std::optional<core::Uuid> parent)
 {
-    return record(Create{{id, world::LocalTransform{}, parent, {}, {}, {}}});
+    return record(Create{{id, world::LocalTransform{}, parent, {}, {}, {}, {}}});
+}
+
+SceneDocument::EntityState SceneDocument::captureEntity(const world::World& source, const world::EntityHandle& handle,
+                                                        const core::Uuid& id)
+{
+    const auto local = checked(source.localTransform(handle), "Read scene transform");
+    return {id, local, local ? readParent(source, handle) : std::nullopt,
+            checked(source.meshAsset(handle), "Read scene mesh asset"),
+            checked(source.boxCollider(handle), "Read scene box collider"),
+            checked(source.rigidBody(handle), "Read scene rigid body"),
+            checked(source.entityName(handle), "Read scene entity name")};
 }
 
 bool SceneDocument::erase(const core::Uuid& id)
 {
     const auto selected = entity(id);
-    Erase command{{id, checked(world_->localTransform(selected), "Read scene transform"), {},
-                   checked(world_->meshAsset(selected), "Read scene mesh asset"),
-                   checked(world_->boxCollider(selected), "Read scene box collider"),
-                   checked(world_->entityName(selected), "Read scene entity name")}, {}};
+    Erase command{captureEntity(*world_, selected, id), {}};
     if (command.entity.local) {
-        command.entity.parent = parentOf(selected);
         world_->forEach([&](const world::EntityHandle& candidate, const core::Uuid& candidateId) {
             const auto parent = world_->parent(candidate);
             if (parent && *parent == selected) {
@@ -157,6 +167,15 @@ bool SceneDocument::setBoxCollider(const core::Uuid& id, std::optional<world::Bo
     return record(SetBoxCollider{id, previous, box});
 }
 
+bool SceneDocument::setRigidBody(const core::Uuid& id, std::optional<world::RigidBody> body)
+{
+    const auto previous = checked(world_->rigidBody(entity(id)), "Read scene rigid body");
+    if (previous == body) {
+        return false;
+    }
+    return record(SetRigidBody{id, previous, body});
+}
+
 bool SceneDocument::setName(const core::Uuid& id, std::optional<std::string> name)
 {
     auto previous = checked(world_->entityName(entity(id)), "Read scene entity name");
@@ -176,21 +195,18 @@ std::vector<SceneDocument::EntityState> SceneDocument::prefabSubtree(const world
         if (++count > serialization::maxSceneEntities) {
             throw std::runtime_error{"Prefab source exceeds the entity limit"};
         }
-        auto local = checked(source.localTransform(handle), "Read prefab transform");
-        if (!local) {
+        auto state = captureEntity(source, handle, id);
+        if (!state.local) {
             if (!root || id == root) {
                 throw std::runtime_error{"Prefab entities require a Transform"};
             }
             return;
         }
-        const auto meshAsset = checked(source.meshAsset(handle), "Read prefab mesh asset");
-        const auto box = checked(source.boxCollider(handle), "Read prefab box collider");
-        auto name = checked(source.entityName(handle), "Read prefab entity name");
         if (root && id == *root) {
-            result.push_back({id, local, {}, meshAsset, box, std::move(name)});
+            state.parent.reset();
+            result.push_back(std::move(state));
         } else {
-            const auto parent = readParent(source, handle);
-            children[parent].push_back({id, local, parent, meshAsset, box, std::move(name)});
+            children[state.parent].push_back(std::move(state));
         }
     });
 
@@ -286,6 +302,9 @@ void SceneDocument::createEntity(world::World& target, const EntityState& state)
         if (state.boxCollider) {
             checked(target.setBoxCollider(created, state.boxCollider), "Set scene box collider");
         }
+        if (state.body) {
+            checked(target.setRigidBody(created, state.body), "Set scene rigid body");
+        }
         if (state.name) {
             checked(target.setEntityName(created, state.name), "Set scene entity name");
         }
@@ -374,6 +393,9 @@ void SceneDocument::apply(const Command& command, bool forward)
         } else if constexpr (std::is_same_v<Edit, SetBoxCollider>) {
             checked(world_->setBoxCollider(entity(edit.id), forward ? edit.next : edit.previous),
                     "Set scene box collider");
+        } else if constexpr (std::is_same_v<Edit, SetRigidBody>) {
+            checked(world_->setRigidBody(entity(edit.id), forward ? edit.next : edit.previous),
+                    "Set scene rigid body");
         } else if constexpr (std::is_same_v<Edit, SetName>) {
             checked(world_->setEntityName(entity(edit.id), forward ? edit.next : edit.previous),
                     "Set scene entity name");
