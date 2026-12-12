@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
@@ -71,6 +72,62 @@ QString providerKey(const QUrl& url)
     require(url.scheme() == QStringLiteral("image") && url.host() == QStringLiteral("kinetik-asset"),
             "Thumbnail did not expose a URL for the Studio image provider");
     return url.path().mid(1);
+}
+
+void checkProjects(AssetBrowser& browser, const QString& source, const QString& parent)
+{
+    QSignalSpy completed{&browser, &AssetBrowser::projectOperationFinished};
+    const auto location = QUrl::fromLocalFile(parent);
+    const auto projectName = QStringLiteral("Старая мельница 東");
+    const auto checkResult = [&](bool success) {
+        waitForIdle(browser);
+        require(completed.size() == 1 && completed.takeFirst().at(0).toBool() == success,
+                "Project operation did not report exactly one expected result");
+    };
+    require(browser.createProject(location, projectName) && browser.busy() &&
+                !browser.createProject(location, QStringLiteral("Concurrent")),
+            "Project jobs did not run exclusively");
+    checkResult(true);
+    const auto id = browser.projectId();
+    const auto file = browser.projectFile();
+    const QDir folder{QDir{parent}.filePath(projectName)};
+    require(!QUuid::fromString(id).isNull() && browser.projectName() == projectName &&
+                browser.rootPath() == folder.filePath(QStringLiteral("assets")) &&
+                browser.mapsFolder().toLocalFile() == folder.filePath(QStringLiteral("maps")) &&
+                file.toLocalFile() == folder.filePath(QStringLiteral("project.kinproj")) && browser.rowCount() == 0,
+            "New project did not expose its identity and content folders");
+    const auto gltf = QDir{browser.rootPath()}.filePath(QStringLiteral("Макет.gltf"));
+    require(QFile::copy(source, gltf), "Cannot prepare a project asset");
+    browser.importGltf(QUrl::fromLocalFile(gltf));
+    waitForIdle(browser);
+    const auto assetId = metadataId(gltf + QStringLiteral(".asset.meta"));
+    browser.refresh();
+    waitForIdle(browser);
+    require(browser.projectId() == id && browser.rowCount() == 1 && completed.isEmpty(),
+            "Asset import or refresh detached the project");
+    require(browser.createProject(location, projectName), "Could not submit repeat creation");
+    checkResult(false);
+    require(browser.createProject(location, QStringLiteral("../outside")), "Could not submit invalid project name");
+    checkResult(false);
+    require(browser.openProject(QUrl::fromLocalFile(gltf)), "Could not submit invalid manifest");
+    checkResult(false);
+    require(browser.projectId() == id && browser.projectFile() == file && browser.rowCount() == 1,
+            "Failed project switch discarded the previous catalogue");
+    require(browser.createProject(location, QStringLiteral("Other")), "Could not create another project");
+    checkResult(true);
+    require(browser.projectId() != id && browser.rowCount() == 0, "New project retained the previous catalogue");
+    const auto other = browser.projectId();
+    const auto invalid = gltf + QStringLiteral(".invalid.asset.meta");
+    writeFixture(invalid, QByteArrayLiteral("{invalid metadata"));
+    require(browser.openProject(file), "Could not submit a project with invalid metadata");
+    checkResult(false);
+    require(browser.projectId() == other && browser.rowCount() == 0 && QFile::remove(invalid),
+            "A registry error replaced the current project");
+    require(browser.openProject(file), "Could not reopen an existing project");
+    checkResult(true);
+    require(browser.projectId() == id && browser.projectFile() == file &&
+                rowValue(browser, browser.roleNames().key("assetId", -1)) == assetId,
+            "Reopening a project lost the project ID or asset registry");
 }
 
 void checkTextureRevision(AssetBrowser& browser, const QString& source, const QString& directory)
@@ -256,10 +313,12 @@ try {
     require(idRole >= Qt::UserRole && pathRole >= Qt::UserRole && idRole != pathRole,
             "The QML model roles are missing");
 
+    checkProjects(browser, arguments.at(1), temporary.path());
     browser.openRoot(root);
     require(browser.busy(), "Opening the asset root did not start asynchronous work");
     waitForIdle(browser);
-    require(browser.root() == root && browser.rootPath() == directory && browser.rowCount() == 0,
+    require(browser.root() == root && browser.rootPath() == directory && browser.rowCount() == 0 &&
+                browser.projectFile().isEmpty() && browser.mapsFolder().isEmpty() && browser.projectId().isEmpty(),
             "Opening the asset root did not produce an empty registry");
 
     browser.importGltf(QUrl::fromLocalFile(gltf));

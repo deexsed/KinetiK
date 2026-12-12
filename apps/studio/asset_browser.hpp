@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kinetik/core/uuid.hpp>
+#include <kinetik/serialization/project.hpp>
 
 #include <QAbstractListModel>
 #include <QFutureWatcher>
@@ -43,6 +44,10 @@ class AssetBrowser final : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QUrl root READ root NOTIFY rootChanged)
     Q_PROPERTY(QString rootPath READ rootPath NOTIFY rootChanged)
+    Q_PROPERTY(QUrl projectFile READ projectFile NOTIFY projectChanged)
+    Q_PROPERTY(QUrl mapsFolder READ mapsFolder NOTIFY projectChanged)
+    Q_PROPERTY(QString projectName READ projectName NOTIFY projectChanged)
+    Q_PROPERTY(QString projectId READ projectId NOTIFY projectChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(bool previewActive READ previewActive NOTIFY previewChanged)
@@ -58,6 +63,10 @@ public:
 
     [[nodiscard]] QUrl root() const { return root_; }
     [[nodiscard]] QString rootPath() const { return root_.toLocalFile(); }
+    [[nodiscard]] QUrl projectFile() const;
+    [[nodiscard]] QUrl mapsFolder() const;
+    [[nodiscard]] QString projectName() const;
+    [[nodiscard]] QString projectId() const;
     [[nodiscard]] bool busy() const noexcept { return busy_; }
     [[nodiscard]] QString status() const { return status_; }
     [[nodiscard]] bool previewActive() const noexcept { return static_cast<bool>(preview_); }
@@ -85,6 +94,10 @@ public:
     Q_INVOKABLE quint64 requestThumbnail(int row, const QString& assetId);
     Q_INVOKABLE void releaseThumbnail(quint64 subscription);
     Q_INVOKABLE void openRoot(const QUrl& root);
+    // False means another job is active. Otherwise projectOperationFinished
+    // reports the result after the manifest and asset registry have been read.
+    Q_INVOKABLE bool createProject(const QUrl& parentFolder, const QString& name);
+    Q_INVOKABLE bool openProject(const QUrl& file);
     Q_INVOKABLE void refresh();
     // Forge validates geometry and textures inside the selected root before
     // publishing metadata. Each job reads a fresh snapshot of all source bytes.
@@ -94,6 +107,8 @@ public:
 
 signals:
     void rootChanged();
+    void projectChanged();
+    void projectOperationFinished(bool success);
     void busyChanged();
     void statusChanged();
     void previewChanged();
@@ -114,6 +129,7 @@ private:
         Model preview;
         QString previewId;
         bool catalogRescanned{};
+        std::optional<kinetik::serialization::Project> project;
     };
     using Result = std::expected<Snapshot, QString>;
     struct ResolvedScene {
@@ -151,10 +167,14 @@ private:
     void resetThumbnails();
     [[nodiscard]] bool isThumbnailSubscribed(const QString& assetId) const;
     void start(QUrl root, QUrl source, QString previewId = {});
+    bool startProject(const QUrl& location, std::optional<QString> name);
+    template <class Operation> void submit(QString status, Operation operation);
     void finish();
     void setStatus(QString status);
 
     QUrl root_;
+    std::optional<kinetik::serialization::Project> project_;
+    bool openingProject_{};
     std::vector<Row> rows_;
     QString status_;
     Model preview_;

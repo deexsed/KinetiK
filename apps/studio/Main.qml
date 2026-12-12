@@ -23,6 +23,7 @@ Controls.ApplicationWindow {
                                          || boxX.activeFocus || boxY.activeFocus || boxZ.activeFocus
                                          || bodyInspector.editing || entityNameField.activeFocus
     readonly property bool documentModalOpen: discardDialog.visible || openDialog.visible || saveDialog.visible
+                                               || projects.modalOpen
                                                || assetFolderDialog.visible || importAssetDialog.visible
                                                || savePrefabDialog.visible || placePrefabDialog.visible || prefabMenu.visible
     readonly property bool playing: document.playing
@@ -32,7 +33,8 @@ Controls.ApplicationWindow {
     readonly property string transformFieldLabel: viewport.transformTool === VulkanViewport.Rotate ? qsTr("Local rotation (°)")
                                                 : viewport.transformTool === VulkanViewport.Scale ? qsTr("Local scale") : qsTr("Local position (m)")
     visible: false
-    title: qsTr("%1 · KinetiK Studio").arg(sceneTitle)
+    title: assets.projectName.length ? qsTr("%1 · %2 · KinetiK Studio").arg(sceneTitle).arg(assets.projectName)
+                                     : qsTr("%1 · KinetiK Studio").arg(sceneTitle)
     color: StudioTheme.windowBackground
     font.family: StudioTheme.fontFamily
     font.pixelSize: StudioTheme.bodyPixelSize
@@ -53,9 +55,13 @@ Controls.ApplicationWindow {
     function performAction(action: string) {
         if (action === "new")
             document.newScene()
-        else if (action === "open")
+        else if (action === "newProject" || action === "openProject")
+            projects.begin(action)
+        else if (action === "open") {
+            if (assets.mapsFolder.toString().length)
+                openDialog.currentFolder = assets.mapsFolder
             openDialog.open()
-        else if (action === "close") {
+        } else if (action === "close") {
             allowClose = true
             close()
         }
@@ -78,6 +84,8 @@ Controls.ApplicationWindow {
     function requestSave(action: string, chooseFile: bool) {
         if (chooseFile || document.url.toString().length === 0) {
             saveDialog.followingAction = action
+            if (assets.mapsFolder.toString().length)
+                saveDialog.currentFolder = assets.mapsFolder
             saveDialog.open()
         } else {
             save(document.url, action)
@@ -244,7 +252,7 @@ Controls.ApplicationWindow {
             anchors.fill: parent
             spacing: 6
             Image {
-                visible: studio.width >= 800
+                visible: studio.width >= 900
                 source: "qrc:/studio/branding/studio-dark.svg"
                 fillMode: Image.PreserveAspectFit
                 sourceSize.width: 108
@@ -257,6 +265,12 @@ Controls.ApplicationWindow {
                 visible: !studio.playing
                 enabled: visible
                 spacing: StudioTheme.gap
+                ProjectMenu {
+                    id: projects
+                    assets: studio.assets
+                    onRequested: action => studio.requestAction(action)
+                    onActivated: studio.document.newScene()
+                }
                 EditorButton { objectName: "newSceneControl"; text: qsTr("New"); onClicked: studio.requestAction("new") }
                 EditorButton { objectName: "openSceneControl"; text: qsTr("Open…"); onClicked: studio.requestAction("open") }
                 EditorButton { objectName: "saveSceneControl"; text: qsTr("Save"); onClicked: studio.requestSave("", false) }

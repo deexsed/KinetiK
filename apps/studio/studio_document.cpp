@@ -1,4 +1,5 @@
 #include "studio_document.hpp"
+#include "studio_uuid.hpp"
 
 #include <kinetik/physics/jolt_runtime.hpp>
 #include <kinetik/physics/simulation_world.hpp>
@@ -7,12 +8,10 @@
 
 #include <QFileInfo>
 #include <QSaveFile>
-#include <QUuid>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <map>
@@ -25,14 +24,7 @@
 namespace {
 
 using kinetik::core::Uuid;
-
-Uuid newUuid()
-{
-    const auto bytes = QUuid::createUuid().toRfc4122();
-    Uuid id;
-    std::memcpy(id.data(), bytes.constData(), id.size());
-    return id;
-}
+using kinetik::studio::newUuid;
 
 QString uuidText(const Uuid& id)
 {

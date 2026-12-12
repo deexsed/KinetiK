@@ -7,7 +7,7 @@ target_link_libraries(kinetik-studio-document PUBLIC kinetik-scene-format)
 add_library(kinetik-studio-assets STATIC asset_browser.cpp asset_browser.hpp)
 set_target_properties(kinetik-studio-assets PROPERTIES AUTOMOC ON)
 target_include_directories(kinetik-studio-assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core Qt6::Gui kinetik-core
+target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core Qt6::Gui kinetik-core kinetik-scene-format
     PRIVATE kinetik-forge-registry kinetik-forge-gltf kinetik-forge-texture)
 
 qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp
@@ -35,6 +35,7 @@ endforeach()
 qt_add_resources(kinetik-studio-spike "studio-spike"
     PREFIX "/"
     FILES Main.qml PlayControls.qml EditorButton.qml InspectorField.qml NumericField.qml RigidBodyInspector.qml
+          ProjectMenu.qml
           "${studio_logo}" "${studio_icon}" ${studio_icons})
 
 if(BUILD_TESTING)

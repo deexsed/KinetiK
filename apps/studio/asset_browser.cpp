@@ -1,4 +1,5 @@
 #include "asset_browser.hpp"
+#include "studio_uuid.hpp"
 
 #include <kinetik/core/uuid.hpp>
 #include <kinetik/forge/asset_registry.hpp>
@@ -20,17 +21,27 @@
 
 namespace {
 
-std::filesystem::path localPath(const QUrl& url)
+std::filesystem::path absolutePath(const QUrl& url)
 {
     const auto local = url.toLocalFile();
     const std::filesystem::path path{local.toStdWString()};
     if (!url.isLocalFile() || url.hasQuery() || url.hasFragment() || local.contains(QChar::Null) ||
-        !path.is_absolute()) {
-        throw std::runtime_error{"Choose an absolute local asset path"};
+        !local.isValidUtf16() || !path.is_absolute()) {
+        throw std::runtime_error{"Choose an absolute local path"};
     }
-    auto normalized = path.lexically_normal();
+    return path;
+}
+
+std::filesystem::path localPath(const QUrl& url)
+{
+    auto normalized = absolutePath(url).lexically_normal();
     normalized.make_preferred();
     return normalized;
+}
+
+QUrl localUrl(const std::filesystem::path& path)
+{
+    return QUrl::fromLocalFile(QString::fromStdWString(path.generic_wstring()));
 }
 
 QString modelRevision(std::span<const kinetik::forge::GltfSourceFile> inputs)
@@ -178,6 +189,36 @@ void AssetBrowser::openRoot(const QUrl& root)
     }
 }
 
+QUrl AssetBrowser::projectFile() const
+{
+    return project_ ? localUrl(project_->file) : QUrl{};
+}
+
+QUrl AssetBrowser::mapsFolder() const
+{
+    return project_ ? localUrl(project_->maps) : QUrl{};
+}
+
+QString AssetBrowser::projectName() const
+{
+    return project_ ? QString::fromStdWString(project_->file.parent_path().filename().wstring()) : QString{};
+}
+
+QString AssetBrowser::projectId() const
+{
+    return project_ ? QString::fromStdString(kinetik::core::uuidString(project_->id)) : QString{};
+}
+
+bool AssetBrowser::createProject(const QUrl& parentFolder, const QString& name)
+{
+    return startProject(parentFolder, name);
+}
+
+bool AssetBrowser::openProject(const QUrl& file)
+{
+    return startProject(file, std::nullopt);
+}
+
 void AssetBrowser::refresh()
 {
     if (!root_.isEmpty()) {
@@ -219,7 +260,7 @@ void AssetBrowser::clearPreview()
 }
 
 AssetBrowser::Result AssetBrowser::load(ModelCache& cache, const QUrl& root, const QUrl& source,
-                                        const QString& previewId, bool rescan) try
+                                        const QString& previewId, bool rescan)
 {
     const auto nativeRoot = localPath(root);
     auto registry = kinetik::forge::AssetRegistry::scan(nativeRoot);
@@ -253,7 +294,7 @@ AssetBrowser::Result AssetBrowser::load(ModelCache& cache, const QUrl& root, con
     if (registry.assets().size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         return std::unexpected{tr("The asset folder contains too many assets.")};
     }
-    Snapshot snapshot{root, {}, std::move(status), {}, previewId, rescan};
+    Snapshot snapshot{root, {}, std::move(status), {}, previewId, rescan, {}};
     if (!previewId.isEmpty()) {
         const kinetik::forge::AssetUuid id{kinetik::core::parseUuid(previewId.toStdString())};
         const auto* asset = registry.find(id);
@@ -286,8 +327,6 @@ AssetBrowser::Result AssetBrowser::load(ModelCache& cache, const QUrl& root, con
         snapshot.status = tr("Assets: %1").arg(snapshot.rows.size());
     }
     return snapshot;
-} catch (const std::exception& error) {
-    return std::unexpected{QString::fromUtf8(error.what())};
 }
 
 void AssetBrowser::resolveSceneMeshes(std::vector<kinetik::core::Uuid> assets)
@@ -531,29 +570,67 @@ void AssetBrowser::resetThumbnails()
     thumbnailImages_->clear();
 }
 
-void AssetBrowser::start(QUrl root, QUrl source, QString previewId)
+template <class Operation>
+void AssetBrowser::submit(QString status, Operation operation)
 {
     busy_ = true;
     emit busyChanged();
-    setStatus(!previewId.isEmpty() ? tr("Loading preview…") :
-              source.isEmpty() ? tr("Scanning assets…") : tr("Importing glTF…"));
-
+    setStatus(std::move(status));
     QPromise<Result> promise;
     watcher_.setFuture(promise.future());
+    worker_.start([promise = std::move(promise), cache = cache_.get(), operation = std::move(operation)]() mutable {
+        promise.start();
+        try {
+            promise.addResult(operation(*cache));
+        } catch (const std::exception& error) {
+            promise.addResult(Result{std::unexpected{QString::fromUtf8(error.what())}});
+        }
+        promise.finish();
+    });
+}
+
+bool AssetBrowser::startProject(const QUrl& location, std::optional<QString> name)
+{
+    if (busy_) {
+        return false;
+    }
+    openingProject_ = true;
+    const auto status = name ? tr("Creating project…") : tr("Opening project…");
+    submit(status, [location, name = std::move(name)](ModelCache& cache) -> Result {
+        const auto path = absolutePath(location);
+        if (name && (name->isEmpty() || !name->isValidUtf16() || name->contains(QChar::Null) ||
+                     name->contains('/') || name->contains('\\') || name->contains(':'))) {
+            return std::unexpected{tr("Choose one folder name for the new project.")};
+        }
+        auto project = name ? kinetik::serialization::createProject(path / name->toStdWString(), kinetik::studio::newUuid())
+                            : kinetik::serialization::loadProject(path);
+        auto result = load(cache, localUrl(project.assets), {}, {}, true);
+        if (result) {
+            result->project = std::move(project);
+        }
+        return result;
+    });
+    return true;
+}
+
+void AssetBrowser::start(QUrl root, QUrl source, QString previewId)
+{
+    const auto status = !previewId.isEmpty() ? tr("Loading preview…") :
+                        source.isEmpty() ? tr("Scanning assets…") : tr("Importing glTF…");
     const bool rescan = previewId.isEmpty();
     if (rescan && root == root_) {
         previewId = previewId_;
     }
-    worker_.start([promise = std::move(promise), cache = cache_.get(), root = std::move(root),
-                   source = std::move(source), previewId = std::move(previewId), rescan]() mutable {
-        promise.start();
-        promise.addResult(load(*cache, root, source, previewId, rescan));
-        promise.finish();
+    submit(status, [root = std::move(root), source = std::move(source),
+                    previewId = std::move(previewId), rescan](ModelCache& cache) {
+        return load(cache, root, source, previewId, rescan);
     });
 }
 
 void AssetBrowser::finish()
 {
+    const bool projectOperation = std::exchange(openingProject_, false);
+    bool projectOpened = false;
     auto future = watcher_.future();
     if (future.resultCount() == 0) {
         setStatus(tr("The asset operation ended without a result."));
@@ -561,19 +638,29 @@ void AssetBrowser::finish()
         auto result = future.takeResult();
         if (result) {
             const bool rootChangedValue = result->root != root_;
+            projectOpened = result->project.has_value();
+            const bool projectChangedValue = projectOpened || (rootChangedValue && project_);
             if (result->catalogRescanned) {
                 beginResetModel();
                 resetThumbnails();
                 root_ = std::move(result->root);
+                if (projectChangedValue) {
+                    project_ = std::move(result->project);
+                }
                 rows_ = std::move(result->rows);
                 endResetModel();
             }
-            if (rootChangedValue) {
+            if (rootChangedValue || projectOpened) {
                 clearPreview();
                 sceneMeshes_.clear();
                 sceneAssetError_.clear();
                 emit sceneMeshesChanged();
+            }
+            if (rootChangedValue) {
                 emit rootChanged();
+            }
+            if (projectChangedValue) {
+                emit projectChanged();
             }
             if (result->catalogRescanned) {
                 ++sceneRequest_;
@@ -590,6 +677,9 @@ void AssetBrowser::finish()
     }
     busy_ = false;
     emit busyChanged();
+    if (projectOperation) {
+        emit projectOperationFinished(projectOpened);
+    }
     startSceneMeshes();
     startThumbnail();
 }
