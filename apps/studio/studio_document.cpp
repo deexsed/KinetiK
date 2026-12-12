@@ -277,6 +277,26 @@ QString StudioDocument::runtimeSelection() const
     return result;
 }
 
+int StudioDocument::runtimeSegmentHealth() const
+{
+    if (!play_ || !selected_) {
+        return -1;
+    }
+    const auto states = play_->simulation->segments();
+    const auto it = std::ranges::lower_bound(states, *selected_, {}, &kinetik::physics::SegmentState::id);
+    return it != states.end() && it->id == *selected_ ? static_cast<int>(it->health) : -1;
+}
+
+bool StudioDocument::damageSelectedSegment(const QString& expectedId, double amount)
+{
+    if (!play_ || !selected_ || expectedId != selectedId() || !std::isfinite(amount) ||
+        amount < 1 || amount > maxSegmentHealth() || std::trunc(amount) != amount ||
+        !play_->simulation->queueDamage(*selected_, static_cast<std::uint32_t>(amount))) {
+        return false;
+    }
+    return !paused() || singleStep();
+}
+
 void StudioDocument::publishPlayState()
 {
     emit playStateChanged();
@@ -341,6 +361,11 @@ bool StudioDocument::advanceSimulation(int steps)
     try {
         for (int i = 0; i < steps; ++i) {
             play_->simulation->step();
+            for (const auto& change : play_->simulation->segmentChanges()) {
+                if (change.remaining.health == 0) {
+                    emit segmentDestroyed(uuidText(change.remaining.id), change.tick.count());
+                }
+            }
         }
     } catch (const std::exception& error) {
         stop();

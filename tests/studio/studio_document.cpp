@@ -367,6 +367,28 @@ void checkSegmentEdits(const QTemporaryDir& folder)
                     document.selectedSegmentDebrisCount() == (left ? 0u : document.maxSegmentDebris()),
                 "Scene reload lost the fragment UUID, parent, health or debris setting");
     }
+    const auto target = document.selectedSegmentHealth() > 1 ? childB : childA;
+    document.setSelectedId(target);
+    int events = 0;
+    QObject::connect(&document, &StudioDocument::segmentDestroyed, &document,
+        [&](const QString& id, qulonglong tick) {
+            require(id == target && tick == 2, "Incorrect destruction event identity or tick");
+            ++events;
+        });
+    const int health = static_cast<int>(document.maxSegmentHealth());
+    require(!document.damageSelectedSegment(target, 1) && document.play() && document.pause() &&
+                document.runtimeSegmentHealth() == health && !document.damageSelectedSegment(group, 1) &&
+                !document.damageSelectedSegment(target, 0.25) && !document.damageSelectedSegment(target, -1) &&
+                !document.damageSelectedSegment(target, std::numeric_limits<double>::quiet_NaN()) &&
+                !document.damageSelectedSegment(target, health + 1) && document.simulationTick() == 0,
+            "Invalid damage advanced Play or damaged a segment");
+    require(document.damageSelectedSegment(target, 25) && document.runtimeSegmentHealth() == health - 25 &&
+                document.paused() && events == 0 && document.damageSelectedSegment(target, health) &&
+                document.runtimeSegmentHealth() == 0 && events == 1 && !document.damageSelectedSegment(target, 1) &&
+                document.simulationTick() == 2 && document.restart() && document.runtimeSegmentHealth() == health &&
+                document.stop() && document.runtimeSegmentHealth() == -1 && !document.dirty() &&
+                document.selectedSegmentHealth() == document.maxSegmentHealth(),
+            "Play failed to isolate, break or restore the selected segment");
 }
 
 void checkPlayInEditor(const QTemporaryDir& folder)

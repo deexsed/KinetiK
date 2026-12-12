@@ -35,7 +35,7 @@ endforeach()
 qt_add_resources(kinetik-studio-spike "studio-spike"
     PREFIX "/"
     FILES Main.qml PlayControls.qml EditorButton.qml InspectorField.qml NumericField.qml RigidBodyInspector.qml
-          ProjectMenu.qml
+          SegmentInspector.qml ProjectMenu.qml
           "${studio_logo}" "${studio_icon}" ${studio_icons})
 
 if(BUILD_TESTING)

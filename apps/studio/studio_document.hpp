@@ -22,6 +22,7 @@ class StudioDocument final : public QAbstractListModel {
     Q_PROPERTY(qulonglong simulationTick READ simulationTick NOTIFY simulationChanged)
     Q_PROPERTY(int contactCount READ contactCount NOTIFY simulationChanged)
     Q_PROPERTY(QString runtimeSelection READ runtimeSelection NOTIFY simulationChanged)
+    Q_PROPERTY(int runtimeSegmentHealth READ runtimeSegmentHealth NOTIFY simulationChanged)
     Q_PROPERTY(QUrl url READ url NOTIFY documentStateChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY documentStateChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY documentStateChanged)
@@ -72,6 +73,8 @@ public:
     [[nodiscard]] qulonglong simulationTick() const noexcept;
     [[nodiscard]] int contactCount() const noexcept;
     [[nodiscard]] QString runtimeSelection() const;
+    [[nodiscard]] int runtimeSegmentHealth() const;
+    Q_INVOKABLE bool damageSelectedSegment(const QString& expectedId, double amount);
     [[nodiscard]] const kinetik::world::World& displayWorld() const noexcept;
     Q_INVOKABLE bool play();
     Q_INVOKABLE bool pause();
@@ -174,6 +177,7 @@ public:
 signals:
     void playStateChanged();
     void simulationChanged();
+    void segmentDestroyed(const QString& id, qulonglong tick);
     void documentStateChanged();
     void worldChanged();
     void selectionChanged();

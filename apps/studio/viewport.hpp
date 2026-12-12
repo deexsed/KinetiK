@@ -3,6 +3,7 @@
 #include "rotate_gizmo.hpp"
 
 #include <kinetik/core/uuid.hpp>
+#include <kinetik/rendering/cosmetic_debris.hpp>
 #include <kinetik/rendering/editor_camera.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
 #include <kinetik/world/world.hpp>
@@ -12,8 +13,11 @@
 #include <QQuickItem>
 #include <QVector3D>
 
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -83,10 +87,14 @@ protected:
     void geometryChange(const QRectF& geometry, const QRectF& previous) override;
 
 private:
+    struct DebrisSource {
+        kinetik::serialization::StaticBox box;
+        std::uint32_t count;
+    };
     void refreshSelection();
     void refreshSimulation();
     void refreshSimulationVisuals();
-    void refreshColliders(const kinetik::world::LocalTransform* preview = nullptr);
+    void refreshColliders(const kinetik::world::LocalTransform* preview = nullptr, bool captureDebrisSources = false);
     [[nodiscard]] const std::vector<SceneVisual>& displayedVisuals() const;
     bool framePreview();
     void endCameraDrag();
@@ -128,6 +136,9 @@ private:
     std::vector<SceneVisual> sceneVisuals_;
     std::vector<SceneVisual> simulationVisuals_;
     std::vector<SceneCollider> colliders_;
+    std::map<QString, DebrisSource> debrisSources_;
+    kinetik::rendering::CosmeticDebris debris_;
+    std::span<const kinetik::rendering::DebrisPose> debrisPoses_;
     QString colliderError_;
     std::optional<std::vector<SceneVisual>> scalePreviewVisuals_;
     std::optional<kinetik::rendering::EditorCamera> sceneCamera_;

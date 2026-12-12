@@ -21,7 +21,7 @@ Controls.ApplicationWindow {
     readonly property string sceneTitle: document.fileName.length ? document.fileName : qsTr("Untitled")
     readonly property bool editingField: axisX.activeFocus || axisY.activeFocus || axisZ.activeFocus
                                          || boxX.activeFocus || boxY.activeFocus || boxZ.activeFocus
-                                         || bodyInspector.editing || entityNameField.activeFocus
+                                         || bodyInspector.editing || segmentInspector.editing || entityNameField.activeFocus
     readonly property bool documentModalOpen: discardDialog.visible || openDialog.visible || saveDialog.visible
                                                || projects.modalOpen
                                                || assetFolderDialog.visible || importAssetDialog.visible
@@ -742,6 +742,33 @@ Controls.ApplicationWindow {
                         wrapMode: Text.Wrap
                         text: studio.document.runtimeSelection
                     }
+                    PanelTitle {
+                        objectName: "segmentStatus"
+                        visible: studio.document.runtimeSegmentHealth >= 0
+                        text: studio.document.runtimeSegmentHealth === 0 ? qsTr("Destroyed")
+                            : qsTr("Health %1").arg(studio.document.runtimeSegmentHealth)
+                    }
+                    ColumnLayout {
+                        visible: studio.document.runtimeSegmentHealth > 0
+                        spacing: StudioTheme.gap
+                        EditorButton {
+                            objectName: "damageSegmentControl"
+                            text: qsTr("Damage (25)")
+                            onClicked: studio.document.damageSelectedSegment(studio.document.selectedId, 25)
+                        }
+                        EditorButton {
+                            objectName: "breakSegmentControl"
+                            text: qsTr("Break segment")
+                            onClicked: studio.document.damageSelectedSegment(studio.document.selectedId,
+                                studio.document.runtimeSegmentHealth)
+                        }
+                        PlainLabel {
+                            visible: studio.document.paused
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: qsTr("Damage advances one tick while paused.")
+                        }
+                    }
                 }
             }
             Controls.ScrollView {
@@ -922,7 +949,7 @@ Controls.ApplicationWindow {
                         EditorButton {
                             objectName: "removeBoxColliderControl"
                             text: qsTr("Remove box")
-                            enabled: !studio.document.hasSelectedRigidBody
+                            enabled: !studio.document.hasSelectedRigidBody && !studio.document.hasSelectedDestructibleSegment
                             onClicked: studio.document.removeSelectedBoxCollider()
                         }
                     }
@@ -930,6 +957,13 @@ Controls.ApplicationWindow {
                         id: bodyInspector
                         Layout.fillWidth: true
                         visible: studio.document.hasSelectedBoxCollider
+                        document: studio.document
+                    }
+                    SegmentInspector {
+                        id: segmentInspector
+                        Layout.fillWidth: true
+                        visible: studio.document.hasSelectedBoxCollider
+                                 && studio.document.selectedBodyMotion === StudioDocument.StaticBody
                         document: studio.document
                     }
                 }

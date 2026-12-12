@@ -209,10 +209,10 @@ public:
         preview_ = preview;
     }
 
-    void setSceneVisuals(std::span<const Viewport::SceneVisual> visuals)
+    void setSceneVisuals(std::span<const Viewport::SceneVisual> scene, std::span<const Viewport::SceneVisual> visuals)
     {
         // Simulation and gizmo previews change transforms while retaining mesh bindings.
-        if (visuals.size() == sceneInstances_.size() &&
+        if (scene.empty() == sceneMeshes_.empty() && visuals.size() == sceneInstances_.size() &&
             std::ranges::equal(visuals, sceneInstances_, [this](const auto& visual, const auto& instance) {
                 return visual.model == sceneMeshes_[instance.meshIndex];
             })) {
@@ -225,12 +225,14 @@ public:
         std::vector<std::shared_ptr<const kinetik::forge::CompiledGltfModel>> models;
         std::vector<kinetik::rendering::SolidMeshInstance> instances;
         instances.reserve(visuals.size());
-        for (const auto& visual : visuals) {
-            const auto [slot, inserted] = meshIndices.try_emplace(visual.model.get(), models.size());
-            if (inserted) {
+        // Keep the document meshes resident across destruction and restart. Only instances disappear.
+        for (const auto& visual : scene) {
+            if (meshIndices.try_emplace(visual.model.get(), models.size()).second) {
                 models.push_back(visual.model);
             }
-            instances.push_back({slot->second, visual.worldFromModel});
+        }
+        for (const auto& visual : visuals) {
+            instances.push_back({meshIndices.at(visual.model.get()), visual.worldFromModel});
         }
         if (sceneMeshes_ != models) {
             std::vector<kinetik::rendering::SolidMeshSource> sources;
@@ -250,12 +252,16 @@ public:
         sceneInstances_ = std::move(instances);
     }
     void setGuides(bool enabled, std::span<const Viewport::SceneCollider> colliders,
+                   std::span<const kinetik::rendering::DebrisPose> debris,
                    const std::optional<QVector3D>& selection, TransformTool tool,
                    const Viewport::TranslateHandles& handles, const Viewport::RotateHandles& rings,
                    std::optional<std::size_t> activeAxis, const std::optional<WorldPoint>& spoke,
                    std::optional<double> activeScaleRadius)
     {
         guides_.clear();
+        if (kinetik::rendering::drawDebris(guides_, debris) != debris.size()) {
+            throw std::logic_error{"Studio debris do not fit the debug draw batch"};
+        }
         for (const auto& [box, motion] : colliders) {
             const auto color = kinetik::rendering::colliderColor(motion);
             if (!guides_.orientedBox(box.center, box.halfExtents, box.rotation, color)) {
@@ -569,9 +575,17 @@ void Viewport::setDocument(StudioDocument* document)
         disconnect(document_, nullptr, this, nullptr);
     }
     document_ = document;
+    playing_ = false;
     if (document_) {
         connect(document_, &StudioDocument::selectionChanged, this, &Viewport::refreshSelection);
         connect(document_, &StudioDocument::simulationChanged, this, &Viewport::refreshSimulation);
+        connect(document_, &StudioDocument::segmentDestroyed, this, [this](const QString& id, qulonglong tick) {
+            if (const auto source = debrisSources_.find(id); source != debrisSources_.end()) {
+                const auto& [box, count] = source->second;
+                debrisPoses_ = {};
+                static_cast<void>(debris_.spawn(box, count, kinetik::core::SimulationTicks{tick}));
+            }
+        });
         connect(document_, &StudioDocument::worldChanged, this, [this] { refreshColliders(); });
         connect(document_, &QObject::destroyed, this, [this] {
             refreshSimulation();
@@ -584,13 +598,22 @@ void Viewport::setDocument(StudioDocument* document)
 
 void Viewport::refreshSimulation()
 {
+    const bool wasPlaying = playing_;
     playing_ = document_ && document_->playing();
+    const kinetik::core::SimulationTicks tick{playing_ ? document_->simulationTick() : 0};
+    const bool newSession = !wasPlaying || tick == kinetik::core::SimulationTicks::zero();
+    if (newSession) {
+        debrisPoses_ = {};
+        debris_.reset();
+        debrisSources_.clear();
+    }
     if (playing_ && preview_) {
         setPreview({});
     }
     refreshSelection();
     refreshSimulationVisuals();
-    refreshColliders();
+    refreshColliders(nullptr, playing_ && newSession);
+    debrisPoses_ = debris_.poses(tick);
 }
 
 void Viewport::refreshSimulationVisuals()
@@ -603,6 +626,9 @@ void Viewport::refreshSimulationVisuals()
     simulationVisuals_.reserve(sceneVisuals_.size());
     for (const auto& visual : sceneVisuals_) {
         if (const auto entity = world.find(visual.entityId)) {
+            if (const auto mesh = world.meshAsset(*entity); !mesh || !*mesh) {
+                continue;
+            }
             if (const auto transform = world.worldMatrix(*entity)) {
                 simulationVisuals_.push_back({visual.model, *transform, visual.entityId});
             }
@@ -618,7 +644,7 @@ const std::vector<Viewport::SceneVisual>& Viewport::displayedVisuals() const
     return scalePreviewVisuals_ ? *scalePreviewVisuals_ : sceneVisuals_;
 }
 
-void Viewport::refreshColliders(const kinetik::world::LocalTransform* preview)
+void Viewport::refreshColliders(const kinetik::world::LocalTransform* preview, bool captureDebrisSources)
 {
     // Only the GUI thread reads the World. The scene graph sees copied poses during sync.
     colliders_.clear();
@@ -640,6 +666,14 @@ void Viewport::refreshColliders(const kinetik::world::LocalTransform* preview)
                 const auto body = world.rigidBody(entity);
                 const auto motion = body && *body ? (**body).motion : kinetik::world::MotionType::staticBody;
                 colliders_.push_back({kinetik::physics::worldBox(id, **collider, *matrix), motion});
+                // Simulation removes the collider before publishing a destruction event.
+                if (captureDebrisSources) {
+                    const auto segment = world.destructibleSegment(entity);
+                    if (segment && *segment && (**segment).debrisCount != 0) {
+                        const auto key = QString::fromStdString(kinetik::core::uuidString(id));
+                        debrisSources_.emplace(key, DebrisSource{colliders_.back().box, (**segment).debrisCount});
+                    }
+                }
             } catch (const std::runtime_error& failure) {
                 if (error.isEmpty()) {
                     error = tr("Box collider %1: %2").arg(QString::fromStdString(kinetik::core::uuidString(id)),
@@ -1114,7 +1148,7 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         node->resize(pixels.expandedTo({1, 1}));
         node->setPreview(preview_);
         node->setThumbnail(this, thumbnailTicket_, thumbnailModel_);
-        node->setSceneVisuals(displayedVisuals());
+        node->setSceneVisuals(sceneVisuals_, displayedVisuals());
         node->setRect(boundingRect());
         auto handles = transformDrag_ ? transformDrag_->originalHandles : translationHandles();
         const auto rings = rotationHandles();
@@ -1145,8 +1179,8 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         }
         const auto colliders = !preview_ && (debugDraw_ || playing_)
             ? std::span<const SceneCollider>{colliders_} : std::span<const SceneCollider>{};
-        node->setGuides(debugDraw_, colliders, displayedSelection(), transformTool_, handles, rings, activeAxis, spoke,
-                        activeScaleRadius);
+        node->setGuides(debugDraw_, colliders, debrisPoses_, displayedSelection(), transformTool_, handles, rings,
+                        activeAxis, spoke, activeScaleRadius);
         node->setCamera(camera_);
         return created ? created.release() : previous;
     } catch (const std::exception& error) {

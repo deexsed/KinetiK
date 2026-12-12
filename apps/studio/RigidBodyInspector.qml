@@ -10,6 +10,7 @@ ColumnLayout {
     required property StudioDocument document
     readonly property bool editing: mass.activeFocus || friction.activeFocus || restitution.activeFocus
     readonly property bool isRoot: document.selectedParentId.length === 0
+    readonly property bool canMove: isRoot && !document.hasSelectedDestructibleSegment
     readonly property bool dynamicBody: motion.currentIndex === StudioDocument.DynamicBody
     property string editedId
     spacing: StudioTheme.gap
@@ -50,17 +51,17 @@ ColumnLayout {
         visible: !inspector.document.hasSelectedRigidBody
         text: qsTr("Add rigid body")
         onClicked: inspector.document.setSelectedRigidBody(inspector.editedId,
-            inspector.isRoot ? StudioDocument.DynamicBody : StudioDocument.StaticBody,
+            inspector.canMove ? StudioDocument.DynamicBody : StudioDocument.StaticBody,
             inspector.document.selectedBodyMassKg, inspector.document.selectedBodyFriction,
             inspector.document.selectedBodyRestitution, inspector.document.selectedBodyContinuous)
     }
     Controls.Label {
         Layout.fillWidth: true
-        visible: !inspector.document.hasSelectedRigidBody || !inspector.isRoot
+        visible: !inspector.document.hasSelectedRigidBody || !inspector.canMove
         color: StudioTheme.textSecondary
         wrapMode: Text.Wrap
-        text: inspector.isRoot ? qsTr("Colliders without a body are static.")
-                               : qsTr("Use Make root to enable motion.")
+        text: inspector.document.hasSelectedDestructibleSegment ? qsTr("Destructible segments must stay static.")
+            : inspector.isRoot ? qsTr("Colliders without a body are static.") : qsTr("Use Make root to enable motion.")
     }
     ColumnLayout {
         visible: inspector.document.hasSelectedRigidBody
@@ -77,7 +78,7 @@ ColumnLayout {
             palette.dark: StudioTheme.textSecondary
             Layout.fillWidth: true
             Accessible.name: qsTr("Body motion")
-            enabled: inspector.isRoot
+            enabled: inspector.canMove
             model: [qsTr("Static"), qsTr("Dynamic"), qsTr("Kinematic")]
         }
         GridLayout {
