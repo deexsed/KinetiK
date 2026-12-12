@@ -15,6 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'child-process.ps1')
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
 $collisionPath = (Resolve-Path -LiteralPath $Collision).Path
 $serverEndpoint = if ($RemoteServer) {
@@ -35,40 +36,8 @@ $delayMs = 50
 $dropProbability = 0.01
 
 function Start-Peer([string] $Role, [Net.IPEndPoint] $Endpoint) {
-    $start = [Diagnostics.ProcessStartInfo]::new($executablePath)
-    foreach ($argument in $Role, $collisionPath, $Endpoint.ToString()) {
-        $start.ArgumentList.Add($argument)
-    }
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $outFile = [IO.FileStream]::new((Join-Path $logRoot.FullName "$Role.out"), [IO.FileMode]::CreateNew,
-        [IO.FileAccess]::Write, [IO.FileShare]::Read, 1)
-    $errFile = $null
-    $process = $null
-    try {
-        $errFile = [IO.FileStream]::new((Join-Path $logRoot.FullName "$Role.err"), [IO.FileMode]::CreateNew,
-            [IO.FileAccess]::Write, [IO.FileShare]::Read, 1)
-        $process = [Diagnostics.Process]::Start($start)
-        $children.Add(@{
-            Role = $Role
-            Process = $process
-            Out = $outFile
-            Err = $errFile
-            CopyOut = $process.StandardOutput.BaseStream.CopyToAsync($outFile)
-            CopyErr = $process.StandardError.BaseStream.CopyToAsync($errFile)
-        })
-    } catch {
-        if ($process -and -not $process.HasExited) {
-            $process.Kill()
-            $process.WaitForExit()
-        }
-        if ($process) { $process.Dispose() }
-        if ($errFile) { $errFile.Dispose() }
-        $outFile.Dispose()
-        throw
-    }
+    $arguments = @($Role, $collisionPath, $Endpoint.ToString())
+    $children.Add((Start-NetworkChild $executablePath $arguments $Role $logRoot.FullName))
 }
 
 function New-UdpSocket {
@@ -149,17 +118,7 @@ function Receive-Packets($Relay, [bool] $ClientToServer) {
 }
 
 function Test-ServerReady([string] $LogPath) {
-    $stream = [IO.FileStream]::new($LogPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-    try {
-        $reader = [IO.StreamReader]::new($stream)
-        try {
-            $reader.ReadToEnd().Contains('listening_udp=')
-        } finally {
-            $reader.Dispose()
-        }
-    } finally {
-        $stream.Dispose()
-    }
+    return (Read-NetworkLog $LogPath).Contains('listening_udp=')
 }
 
 try {
@@ -207,15 +166,7 @@ try {
     }
 } finally {
     foreach ($child in $children) {
-        if (-not $child.Process.HasExited) {
-            $child.Process.Kill()
-            $child.Process.WaitForExit()
-        }
-        [void] $child.CopyOut.GetAwaiter().GetResult()
-        [void] $child.CopyErr.GetAwaiter().GetResult()
-        $child.Out.Dispose()
-        $child.Err.Dispose()
-        $child.Process.Dispose()
+        Close-NetworkChild $child
     }
     foreach ($relay in $relays) {
         $relay.ClientSocket.Dispose()

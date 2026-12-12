@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "sceneId": "c261aa31-d621-4cce-90a4-d32544e7b1d8",
+  "entities": [
+    {
+      "id": "091b5df9-da15-46dc-84fe-bb58b1bcc307",
+      "components": [
+        { "type": "kinetik.transform", "version": 1, "parent": null, "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 2, 2] },
+        { "type": "kinetik.box_collider", "version": 1, "halfExtents": [0.5, 0.5, 0.5] },
+        { "type": "kinetik.destructible_segment", "version": 1, "health": 100, "debrisCount": 8 },
+        { "type": "kinetik.mesh", "version": 1, "asset": "de632e51-b011-4c43-8dec-81282a6f4295", "finish": "chalk" }
+      ]
+    },
+    {
+      "id": "9e0eba35-97a8-4619-a430-34b375ec5ba0",
+      "components": [
+        { "type": "kinetik.transform", "version": 1, "parent": null, "position": [-3, 0, 0], "rotation": [0, 0, 0, 1], "scale": [0.5, 0.5, 0.5] },
+        { "type": "kinetik.box_collider", "version": 1, "halfExtents": [0.5, 0.5, 0.5] },
+        { "type": "kinetik.rigid_body", "version": 1, "motion": "kinematic", "massKg": 1, "friction": 0.5, "restitution": 0, "continuous": false },
+        { "type": "kinetik.mesh", "version": 1, "asset": "de632e51-b011-4c43-8dec-81282a6f4295", "finish": "clay" }
+      ]
+    }
+  ]
+}
