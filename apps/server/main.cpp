@@ -7,6 +7,10 @@
 #include <kinetik/serialization/map_world.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
 #include <kinetik/serialization/map_package.hpp>
+#ifdef KINETIK_NETWORK_RUNTIME
+#include "session.hpp"
+#include <kinetik/network/endpoint_argument.hpp>
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -17,22 +21,41 @@
 #include <stdexcept>
 #include <string_view>
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) try
+#else
 int main(int argc, char** argv) try
+#endif
 {
     using namespace kinetik::core;
     if (!writeLog(*stdout, LogLevel::info, std::format("KinetiK Dedicated Server {}", version()))) {
         return EXIT_FAILURE;
     }
     if (argc != 1) {
-        const bool restore = argc == 5 && std::string_view{argv[1]} == "--map" &&
-                             std::string_view{argv[3]} == "--destruction";
-        if (argc != 3 && !restore) {
-            static_cast<void>(writeLog(*stderr, LogLevel::error,
-                "Usage: kinetik-game-server [--map <linux-server directory> [--destruction <snapshot.kdst>] | --collision <map.kcol>]"));
-            return EXIT_FAILURE;
-        }
         using namespace kinetik::serialization;
-        const auto option = std::string_view{argv[1]};
+        const std::filesystem::path option{argv[1]};
+        std::filesystem::path snapshot;
+#ifdef KINETIK_NETWORK_RUNTIME
+        std::string endpoint;
+#endif
+        if (argc < 3 || argc % 2 == 0 || (argc > 3 && option != "--map")) {
+            throw std::invalid_argument{"Expected --map <server directory> or --collision <map.kcol>"};
+        }
+        for (int i = 3; i < argc; i += 2) {
+            const std::filesystem::path flag{argv[i]};
+            if (!argv[i + 1][0]) {
+                throw std::invalid_argument{"Empty server argument"};
+            }
+            if (flag == "--destruction" && snapshot.empty()) {
+                snapshot = argv[i + 1];
+#ifdef KINETIK_NETWORK_RUNTIME
+            } else if (flag == "--listen-test" && endpoint.empty()) {
+                endpoint = kinetik::network::asciiArgument(argv[i + 1]);
+#endif
+            } else {
+                throw std::invalid_argument{"Unknown or duplicate server option"};
+            }
+        }
         if (option == "--map") {
             const std::filesystem::path path{argv[2]};
             const auto map = readMapPackage(path / "manifest.kmap");
@@ -42,9 +65,9 @@ int main(int argc, char** argv) try
             const auto collision = readMapCollision(path, map);
             const auto source = makeMapWorld(map, collision);
             const kinetik::physics::JoltRuntime runtime;
-            const auto simulation = [&] {
-                if (restore) {
-                    const auto state = readDestructionState(argv[4], map);
+            auto simulation = [&] {
+                if (!snapshot.empty()) {
+                    const auto state = readDestructionState(snapshot, map);
                     return kinetik::physics::SimulationWorld{runtime, *source, state.tick, state.segments};
                 }
                 return kinetik::physics::SimulationWorld{runtime, *source};
@@ -66,6 +89,11 @@ int main(int argc, char** argv) try
             for (const auto& id : map.entityIds) {
                 std::cout << "entity=" << uuidString(id) << '\n';
             }
+#ifdef KINETIK_NETWORK_RUNTIME
+            if (!endpoint.empty()) {
+                serve(endpoint.c_str(), map, collision, simulation);
+            }
+#endif
         } else if (option == "--collision") {
             const auto resource = readCollisionAsset(argv[2]);
             std::cout << "map=" << uuidString(resource.mapId) << " revision=" << revisionHex(resource.revision)

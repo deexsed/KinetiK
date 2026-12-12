@@ -1,5 +1,10 @@
 add_executable(kinetik-game-server main.cpp)
 target_link_libraries(kinetik-game-server PRIVATE kinetik-core kinetik-destruction-state kinetik-physics)
+if(KINETIK_NETWORK_RUNTIME)
+    target_sources(kinetik-game-server PRIVATE session.cpp)
+    target_compile_definitions(kinetik-game-server PRIVATE KINETIK_NETWORK_RUNTIME)
+    target_link_libraries(kinetik-game-server PRIVATE kinetik-transport kinetik-replication)
+endif()
 
 include(GNUInstallDirs)
 install(TARGETS kinetik-game-server RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

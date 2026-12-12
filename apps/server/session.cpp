@@ -1,0 +1,246 @@
+#include "session.hpp"
+
+#include <kinetik/network/replication.hpp>
+#include <kinetik/network/transport.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <iostream>
+#include <map>
+#include <thread>
+
+namespace {
+using namespace kinetik;
+using namespace kinetik::network;
+using namespace std::chrono_literals;
+using Clock = core::MonotonicClock;
+
+std::atomic_flag stopping{};
+void stop(int) { stopping.test_and_set(); }
+
+struct Peer {
+    bool driver;
+    bool ready{};
+    Clock::time_point windowStart = Clock::now();
+    unsigned messages{};
+    InputQueue input;
+};
+
+class Session {
+public:
+    Session(const serialization::MapPackage& map, const serialization::CollisionAsset& collision,
+            physics::SimulationWorld& simulation)
+        : map_{map}, roster_{map}, world_{simulation}
+    {
+        if (roster_.seat) {
+            const auto id = map_.entityIds[roster_.seat - 1];
+            const auto box = std::ranges::find(collision.boxes, id, &serialization::StaticBox::id);
+            if (box == collision.boxes.end()) {
+                throw std::runtime_error{"Controlled body lacks collision geometry"};
+            }
+            seat_ = *box;
+        }
+    }
+
+    void run(const char* endpoint)
+    {
+        std::cout << "listening_udp=" << transport_.listen(parseEndpoint(endpoint))
+                  << " test_session=1 seat=" << roster_.seat << std::endl;
+        constexpr auto interval = std::chrono::duration_cast<Clock::duration>(core::simulationStep);
+        auto next = Clock::now() + interval;
+        auto report = Clock::now() + 1s;
+        while (!stopping.test()) {
+            transport_.pump([this](Received packet) { receive(packet); });
+            std::erase_if(peers_, [this](const auto& pair) { return !transport_.owns(pair.first); });
+            const auto now = Clock::now();
+            if (now - next > 3 * interval) {
+                ++overruns_;
+                next = now - 3 * interval;
+            }
+            while (now >= next) {
+                step();
+                next += interval;
+            }
+            if (now >= report) {
+                diagnostics();
+                report = now + 1s;
+            }
+            std::this_thread::sleep_until(std::min(next, now + 2ms));
+        }
+        diagnostics();
+    }
+
+private:
+    const serialization::MapPackage& map_;
+    Roster roster_;
+    physics::SimulationWorld& world_;
+    serialization::StaticBox seat_{};
+    Transport transport_;
+    std::map<Connection, Peer> peers_;
+    std::uint64_t generation_{}, sequence_{}, rejected_{}, overruns_{};
+    core::SimulationTicks nextInteraction_{};
+
+    void diagnostics() const
+    {
+        const auto& stats = transport_.diagnostics();
+        std::cout << "tick=" << world_.elapsed().count() << " peers=" << peers_.size()
+                  << " generation=" << generation_ << " snapshots=" << sequence_
+                  << " rejected=" << rejected_ << " overruns=" << overruns_
+                  << " tx_bytes=" << stats.sentBytes << " rx_bytes=" << stats.receivedBytes
+                  << " dropped=" << stats.droppedUnreliable << " expired=" << stats.expiredConnections;
+        for (const auto& [id, peer] : peers_) {
+            if (peer.driver) {
+                std::cout << " ack=" << peer.input.processed() << " duplicates=" << peer.input.duplicates()
+                          << " gaps=" << peer.input.gaps() << " outside_window=" << peer.input.rejected();
+            }
+        }
+        std::cout << std::endl;
+    }
+
+    std::vector<std::byte> destructionState() const
+    {
+        const auto segments = world_.segments();
+        return serialization::encodeDestructionState(
+            {map_.mapId, map_.revision, world_.elapsed(), {segments.begin(), segments.end()}});
+    }
+
+    void reject(Connection id, const char* reason)
+    {
+        ++rejected_;
+        transport_.close(id, reason);
+        peers_.erase(id);
+    }
+
+    void receive(Received packet)
+    {
+        const auto id = packet.connection;
+        const auto it = peers_.find(id);
+        // No client message can contain a snapshot or KDST payload.
+        if (packet.bytes.size() > 128) {
+            return reject(id, "client payload too large");
+        }
+        const auto message = decode(packet.bytes);
+        if (!message || reliable(*message) != packet.reliable) {
+            return reject(id, "invalid packet");
+        }
+        if (it == peers_.end()) {
+            const auto* hello = std::get_if<Hello>(&*message);
+            if (!hello || hello->map != map_.mapId || hello->revision != map_.revision) {
+                return reject(id, "session or content mismatch");
+            }
+            if (hello->driver && (!roster_.seat || std::ranges::any_of(peers_, [this](const auto& pair) {
+                    return pair.second.driver && transport_.owns(pair.first);
+                }))) {
+                return reject(id, "seat unavailable");
+            }
+            const Welcome welcome{hello->driver ? roster_.seat : 0U, generation_, destructionState()};
+            if (!transport_.send(id, encode(welcome), true)) {
+                return reject(id, "cannot send initial state");
+            }
+            peers_.try_emplace(id, hello->driver);
+            return;
+        }
+        auto& peer = it->second;
+        if (!peer.ready && std::holds_alternative<Ready>(*message)) {
+            peer.ready = true;
+            transport_.authorize(id);
+            return;
+        }
+        const auto* input = std::get_if<Input>(&*message);
+        if (!peer.driver || !peer.ready || !input) {
+            return reject(id, "unauthorized command");
+        }
+        const auto now = Clock::now();
+        if (now - peer.windowStart >= 100ms) {
+            peer.windowStart = now;
+            peer.messages = 0;
+        }
+        if (++peer.messages > 32) {
+            return reject(id, "input limit");
+        }
+        peer.input.receive(*input);
+    }
+
+    void drive(Command command)
+    {
+        const auto& scene = world_.world();
+        const auto pose = scene.localTransform(scene.find(seat_.id).value()).value().value();
+        const physics::QueryBox box{pose.position, seat_.halfExtents, pose.rotation};
+        const physics::QueryFilter obstacles{true, false, true, seat_.id};
+        float speed = command.axis * driveSpeedMps;
+        const float distance = speed * core::simulationStepSeconds;
+        const float direction = speed < 0 ? -1.0f : 1.0f;
+        // The client supplies an action edge, never a target UUID or damage.
+        if (command.interact && world_.elapsed() >= nextInteraction_) {
+            const auto nearby = world_.castBox(box, {direction * 0.25f, 0, 0}, obstacles);
+            if (nearby && world_.queueDamage(nearby->entity, world::maxSegmentHealth)) {
+                nextInteraction_ = world_.elapsed() + core::SimulationTicks{15};
+            }
+        }
+        if (std::abs(distance) < 0.000001f ||
+            std::abs(pose.position[0] + distance) > 99999.0f ||
+            world_.castBox(box, {distance, 0, 0}, obstacles)) {
+            speed = 0;
+        }
+        if (!world_.setKinematicVelocity(seat_.id, {speed, 0, 0})) {
+            throw std::runtime_error{"Unable to move the session body"};
+        }
+    }
+
+    void step()
+    {
+        if (roster_.seat) {
+            Command command{};
+            for (auto& [id, peer] : peers_) {
+                if (peer.ready && peer.driver) {
+                    command = peer.input.consume();
+                }
+            }
+            drive(command);
+        }
+        world_.step();
+        if (!world_.segmentChanges().empty()) {
+            const auto payload = encode(Destruction{++generation_, destructionState()});
+            for (const auto& [id, peer] : peers_) {
+                if (!transport_.send(id, payload, true)) {
+                    transport_.close(id, "reliable queue full");
+                }
+            }
+            std::cout << "destruction_tick=" << world_.elapsed().count() << " generation=" << generation_ << std::endl;
+        }
+        if (world_.elapsed().count() % 3 || peers_.empty()) {
+            return;
+        }
+        Snapshot snapshot{++sequence_, world_.elapsed().count(), 0, generation_, {}};
+        const auto& scene = world_.world();
+        const auto bodies = world_.bodies();
+        for (const auto id : roster_.actors) {
+            const auto& uuid = map_.entityIds[id - 1];
+            const auto pose = scene.localTransform(scene.find(uuid).value()).value().value();
+            const auto body = std::ranges::lower_bound(bodies, uuid, {}, &physics::BodyState::id);
+            if (body == bodies.end() || body->id != uuid) {
+                throw std::runtime_error{"Replicated body missing from simulation"};
+            }
+            snapshot.actors.push_back({id, pose.position, pose.rotation, body->velocityMps});
+        }
+        for (const auto& [id, peer] : peers_) {
+            if (peer.ready) {
+                snapshot.processed = peer.input.processed();
+                static_cast<void>(transport_.send(id, encode(snapshot), false));
+            }
+        }
+    }
+};
+
+} // namespace
+
+void serve(const char* endpoint, const serialization::MapPackage& map,
+           const serialization::CollisionAsset& collision, physics::SimulationWorld& simulation)
+{
+    std::signal(SIGINT, stop);
+    std::signal(SIGTERM, stop);
+    Session{map, collision, simulation}.run(endpoint);
+}

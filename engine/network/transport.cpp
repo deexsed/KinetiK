@@ -59,7 +59,25 @@ SteamNetworkingIPAddr parseEndpoint(const char* value)
         separator == 0 || text.find_first_not_of("0123456789abcdefABCDEF.:[]") != std::string_view::npos) {
         throw std::invalid_argument{error};
     }
-    // GNS accepts a numeric prefix for the IPv4 port; require the entire token.
+    // GNS's sscanf-based IPv4 parser accepts trailing text and signed octets.
+    // Check field lengths before handing it any untrusted decimal integers.
+    const auto host = text.substr(0, separator);
+    if (!host.starts_with('[')) {
+        auto remaining = host;
+        for (int i = 0; i < 4; ++i) {
+            const auto dot = remaining.find('.');
+            const auto field = remaining.substr(0, dot);
+            if ((dot == std::string_view::npos) != (i == 3) || field.empty() || field.size() > 3 ||
+                field.find_first_not_of("0123456789") != std::string_view::npos) {
+                throw std::invalid_argument{error};
+            }
+            if (i != 3) {
+                remaining.remove_prefix(dot + 1);
+            }
+        }
+    } else if (!host.ends_with(']')) {
+        throw std::invalid_argument{error};
+    }
     std::uint16_t port{};
     const auto end = text.data() + text.size();
     const auto [last, status] = std::from_chars(text.data() + separator + 1, end, port);
