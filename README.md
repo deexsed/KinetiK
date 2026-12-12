@@ -2,6 +2,8 @@
 
 Движок и инструменты для BTR: Build to Roll. [Проверки Phase 7](docs/roadmap/phase-7.md) охватывают создание проекта, сборку карты и разрушение подготовленных сегментов.
 
+[Сетевая сессия Phase 8](docs/roadmap/phase-8.md) позволяет запустить Sandbox с авторитетным сервером, проверить поздний вход и воспроизвести нагрузку на 16 подключений.
+
 ## Windows x64
 
 Из x64 Native Tools Command Prompt, в корне проекта. В PATH нужны CMake 3.25+, Ninja и Bash из Git for Windows для сборки KTX-Software. Visual Studio устанавливает Ninja с компонентом C++ CMake Tools. Если команда `where ninja` его не находит, добавьте каталог `Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja` из установки Visual Studio в PATH текущей сессии.
