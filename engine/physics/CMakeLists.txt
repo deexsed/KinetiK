@@ -42,5 +42,5 @@ add_library(kinetik-box-geometry STATIC box_geometry.cpp)
 target_include_directories(kinetik-box-geometry PUBLIC include)
 target_link_libraries(kinetik-box-geometry PUBLIC kinetik-world kinetik-collision-format)
 
-target_sources(kinetik-physics PRIVATE simulation_world.cpp)
-target_link_libraries(kinetik-physics PUBLIC kinetik-world PRIVATE kinetik-box-geometry)
+target_sources(kinetik-physics PRIVATE simulation_world.cpp vehicle_drive.cpp)
+target_link_libraries(kinetik-physics PUBLIC kinetik-world kinetik-vehicle-control PRIVATE kinetik-box-geometry)

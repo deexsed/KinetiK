@@ -1,0 +1,227 @@
+#include "vehicle_drive.hpp"
+
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Vehicle/TrackedVehicleController.h>
+#include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace kinetik::physics::detail {
+namespace {
+
+const JPH::Vec3 forward{0, 0, -1};
+constexpr float trackLateralFriction = 0.65f;
+
+void configureWheel(JPH::WheelSettings& wheel, const VehicleTuning& tuning, unsigned axle, bool left)
+{
+    wheel.mPosition = {left ? -tuning.trackHalfWidth : tuning.trackHalfWidth,
+                       tuning.suspensionMountY, axlePositionZ(tuning, axle)};
+    wheel.mWheelForward = forward;
+    wheel.mRadius = tuning.wheelRadius;
+    wheel.mWidth = tuning.wheelWidth;
+    wheel.mSuspensionMinLength = tuning.suspensionMinLength;
+    wheel.mSuspensionMaxLength = tuning.suspensionMaxLength;
+    wheel.mSuspensionSpring.mFrequency = tuning.suspensionFrequency;
+    wheel.mSuspensionSpring.mDamping = tuning.suspensionDamping;
+    // Apply track thrust between the mount and the fully compressed hub.
+    // A longer lever can unload the front supports even on level ground.
+    if (tuning.kind == VehicleKind::tracked) {
+        wheel.mEnableSuspensionForcePoint = true;
+        wheel.mSuspensionForcePoint = wheel.mPosition + wheel.mSuspensionDirection *
+            (0.5f * tuning.suspensionMinLength);
+    }
+}
+
+JPH::VehicleConstraintSettings configureVehicle(const VehicleTuning& tuning)
+{
+    JPH::VehicleConstraintSettings settings;
+    settings.mForward = forward;
+    settings.mMaxPitchRollAngle = tuning.maxPitchRollAngle;
+    settings.mWheels.reserve(2 * tuning.axles);
+    if (tuning.kind == VehicleKind::tracked) {
+        JPH::Ref<JPH::TrackedVehicleControllerSettings> controller = new JPH::TrackedVehicleControllerSettings;
+        controller->mEngine.mMaxTorque = tuning.engineTorque;
+        for (unsigned side = 0; side < 2; ++side) {
+            auto& track = controller->mTracks[side];
+            track.mDifferentialRatio = tuning.differentialRatio;
+            track.mMaxBrakeTorque = tuning.brakeTorque;
+            for (unsigned axle = 0; axle < tuning.axles; ++axle) {
+                JPH::Ref<JPH::WheelSettingsTV> wheel = new JPH::WheelSettingsTV;
+                configureWheel(*wheel, tuning, axle, side == 0);
+                wheel->mLongitudinalFriction = 3.0f;
+                wheel->mLateralFriction = trackLateralFriction;
+                track.mWheels.push_back(static_cast<JPH::uint>(settings.mWheels.size()));
+                settings.mWheels.push_back(wheel.GetPtr());
+            }
+            track.mDrivenWheel = track.mWheels.back();
+        }
+        settings.mController = controller.GetPtr();
+    } else {
+        JPH::Ref<JPH::WheeledVehicleControllerSettings> controller = new JPH::WheeledVehicleControllerSettings;
+        controller->mEngine.mMaxTorque = tuning.engineTorque;
+        for (unsigned axle = 0; axle < tuning.axles; ++axle) {
+            for (bool left : {true, false}) {
+                JPH::Ref<JPH::WheelSettingsWV> wheel = new JPH::WheelSettingsWV;
+                configureWheel(*wheel, tuning, axle, left);
+                wheel->mMaxSteerAngle = axle == 0 ? tuning.maxSteerAngle : 0.0f;
+                wheel->mMaxBrakeTorque = tuning.brakeTorque;
+                settings.mWheels.push_back(wheel.GetPtr());
+            }
+            auto& differential = controller->mDifferentials.emplace_back();
+            differential.mLeftWheel = static_cast<int>(axle * 2);
+            differential.mRightWheel = differential.mLeftWheel + 1;
+            differential.mDifferentialRatio = tuning.differentialRatio;
+            differential.mEngineTorqueRatio = 1.0f / static_cast<float>(tuning.axles);
+        }
+        settings.mController = controller.GetPtr();
+    }
+    return settings;
+}
+
+} // namespace
+
+VehicleDrive::VehicleDrive(JPH::PhysicsSystem& system, JPH::BodyID chassis, const VehicleTuning& tuning)
+    : system_{system}, chassis_{chassis}, tuning_{tuning}
+{
+    auto& bodies = system_.GetBodyInterface();
+    const auto shape = bodies.GetShape(chassis_);
+    const JPH::RefConst<JPH::Shape> offset =
+        new JPH::OffsetCenterOfMassShape(shape.GetPtr(), {0, tuning.centerOfMassY, 0});
+    {
+        const JPH::BodyLockWrite lock{system_.GetBodyLockInterface(), chassis_};
+        if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) {
+            throw std::invalid_argument{"Vehicle requires a live dynamic chassis"};
+        }
+        auto& body = lock.GetBody();
+        vehicle_ = new JPH::VehicleConstraint(body, configureVehicle(tuning));
+        vehicle_->SetVehicleCollisionTester(new JPH::VehicleCollisionTesterRay(body.GetObjectLayer()));
+        // Preserve Jolt's slip curves and geometric mean with the contacted surface.
+        vehicle_->SetCombineFriction([this](JPH::uint, float& longitudinal, float& lateral,
+                                            const JPH::Body& surface, const JPH::SubShapeID&) {
+            longitudinal = tuning_.grip * JPH::Sqrt(longitudinal * surface.GetFriction());
+            lateral = tuning_.grip * JPH::Sqrt(lateral * surface.GetFriction());
+            // A skid-steer turn requires the front and rear supports to slide sideways.
+            if (pivoting_) {
+                lateral *= 0.05f * std::abs(input_.steering);
+            }
+        });
+        if (tuning.kind == VehicleKind::tracked) {
+            // After the drivetrain applies torque, limit differential tread speed
+            // before Jolt solves tire impulses. Chassis motion still requires grip.
+            vehicle_->SetPostStepCallback([this](JPH::VehicleConstraint& vehicle, const auto&) {
+                auto& tracks = static_cast<JPH::TrackedVehicleController*>(vehicle.GetController())->GetTracks();
+                const auto limit = trackDelta_ / tuning_.wheelRadius;
+                const auto mean = 0.5f * (tracks[0].mAngularVelocity + tracks[1].mAngularVelocity);
+                const auto delta = std::clamp(0.5f * (tracks[0].mAngularVelocity - tracks[1].mAngularVelocity),
+                                              -limit, limit);
+                tracks[0].mAngularVelocity = mean + delta;
+                tracks[1].mAngularVelocity = mean - delta;
+            });
+        }
+        // Recalculate inertia about the shifted centre while keeping the authored mass.
+        auto* motion = body.GetMotionProperties();
+        auto mass = offset->GetMassProperties();
+        mass.ScaleToMass(1.0f / motion->GetInverseMass());
+        motion->SetMassProperties(motion->GetAllowedDOFs(), mass);
+        motion->SetMaxLinearVelocity(tuning.maxSpeed);
+    }
+    bodies.SetShape(chassis_, offset.GetPtr(), false, JPH::EActivation::Activate);
+    bodies.SetMotionQuality(chassis_, JPH::EMotionQuality::LinearCast);
+    system_.AddConstraint(vehicle_);
+    system_.AddStepListener(vehicle_);
+}
+
+VehicleDrive::~VehicleDrive()
+{
+    system_.RemoveStepListener(vehicle_);
+    system_.RemoveConstraint(vehicle_);
+}
+
+bool VehicleDrive::control(VehicleControl input) noexcept
+{
+    if (!validControl(input)) {
+        return false;
+    }
+    input_ = input;
+    return true;
+}
+
+void VehicleDrive::beforeStep()
+{
+    auto& bodies = system_.GetBodyInterface();
+    const bool tracked = tuning_.kind == VehicleKind::tracked;
+    const bool pivot = tracked && input_.throttle == 0 && input_.steering != 0 && input_.brake == 0;
+    const auto throttle = pivot ? std::abs(input_.steering) : input_.throttle * (1.0f - input_.brake);
+    if (tracked) {
+        // Jolt's drivetrain requires a nonzero ratio even as the inner track reverses.
+        const auto steering = std::abs(input_.steering);
+        const auto maxDelta = tuning_.trackHalfWidth * tuning_.maxYawRate;
+        const auto speed = std::abs(state_.speed);
+        pivoting_ = pivot || (steering == 1 && speed < maxDelta && input_.brake == 0);
+        // Keep the requested lateral acceleration within the grip of the supports.
+        const auto lateralAcceleration = system_.GetGravity().Length() * tuning_.grip *
+                                         JPH::Sqrt(trackLateralFriction * state_.surfaceFriction);
+        const auto yaw = tuning_.maxYawRate * steering;
+        trackDelta_ = tuning_.trackHalfWidth *
+            (pivoting_ || speed == 0 ? yaw : std::min(yaw, lateralAcceleration / speed));
+        const auto outer = std::max(maxDelta, speed + trackDelta_);
+        const auto inner = pivoting_ ? -1.0f : 1.0f - 2.0f * trackDelta_ / outer;
+        const auto ratio = std::copysign(std::max(std::abs(inner), 0.01f), inner);
+        auto* controller = static_cast<JPH::TrackedVehicleController*>(vehicle_->GetController());
+        controller->SetDriverInput(throttle, input_.steering < 0 ? ratio : 1.0f,
+                                   input_.steering > 0 ? ratio : 1.0f, input_.brake);
+    } else {
+        auto* controller = static_cast<JPH::WheeledVehicleController*>(vehicle_->GetController());
+        controller->SetDriverInput(throttle, input_.steering, input_.brake, 0.0f);
+    }
+    // A sleeping chassis may sit above a removed support outside its collision bounds.
+    if (!bodies.IsActive(chassis_) && (throttle != 0 || input_.brake != 0 ||
+        std::ranges::any_of(vehicle_->GetWheels(), [&](const auto* wheel) {
+            return wheel->HasContact() && !bodies.IsAdded(wheel->GetContactBodyID());
+        }))) {
+        bodies.ActivateBody(chassis_);
+    }
+    state_.steering = input_.steering;
+    state_.turretYaw = advanceTurretYaw(state_.turretYaw, input_.turret, tuning_);
+}
+
+void VehicleDrive::afterStep()
+{
+    auto& bodies = system_.GetBodyInterface();
+    const auto& wheels = vehicle_->GetWheels();
+    const auto right = tuning_.kind == VehicleKind::tracked ? tuning_.axles : 1u;
+    state_.wheelAngle = wrapVehicleAngle(wheels[0]->GetRotationAngle());
+    state_.rightWheelAngle = wrapVehicleAngle(wheels[right]->GetRotationAngle());
+    state_.contacts = 0;
+    state_.surfaceFriction = 0;
+    state_.suspensionCompression = 0;
+    const auto travel = tuning_.suspensionMaxLength - tuning_.suspensionMinLength;
+    for (const auto* wheel : wheels) {
+        if (wheel->HasContact()) {
+            ++state_.contacts;
+            state_.surfaceFriction += bodies.GetFriction(wheel->GetContactBodyID());
+            const float compression = (tuning_.suspensionMaxLength - wheel->GetSuspensionLength()) / travel;
+            state_.suspensionCompression += std::clamp(compression, 0.0f, 1.0f);
+        }
+    }
+    state_.suspensionCompression /= static_cast<float>(wheels.size());
+    const auto heading = bodies.GetRotation(chassis_) * forward;
+    state_.speed = bodies.GetLinearVelocity(chassis_).Dot(heading);
+    if (state_.contacts) {
+        state_.surfaceFriction /= static_cast<float>(state_.contacts);
+        if (input_.throttle == 0 && input_.steering == 0 && input_.brake == 0 && bodies.IsActive(chassis_)) {
+            const auto resistance = std::min(tuning_.rollingResistance, state_.surfaceFriction);
+            const auto delta = resistance * system_.GetGravity().Length() * core::simulationStepSeconds;
+            const auto loss = std::clamp(state_.speed, -delta, delta);
+            bodies.AddLinearVelocity(chassis_, -loss * heading);
+            state_.speed -= loss;
+        }
+    }
+    input_ = {};
+}
+
+} // namespace kinetik::physics::detail

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kinetik/core/time.hpp>
+#include <kinetik/physics/vehicle.hpp>
 #include <kinetik/world/segment_state.hpp>
 #include <kinetik/world/world.hpp>
 
@@ -78,6 +79,16 @@ public:
     [[nodiscard]] std::span<const ContactEvent> contacts() const noexcept;
     [[nodiscard]] std::span<const SegmentState> segments() const noexcept;
     [[nodiscard]] std::span<const SegmentChange> segmentChanges() const noexcept;
+
+    // Attach once to a dynamic root box with positive scale, before distance constraints.
+    // Suspension coordinates and the centre of mass are metres in the unscaled body frame.
+    // Invalid tuning, a missing chassis or a centre outside its box return false.
+    [[nodiscard]] bool attachVehicle(const core::Uuid& id, const VehicleTuning& tuning);
+    // The last valid input applies to the next fixed tick only. Missing input is neutral.
+    // Interactions are authorized separately by gameplay. Returns false for invalid input
+    // or an unattached body. The state is a copy from the last completed step.
+    [[nodiscard]] bool controlVehicle(const core::Uuid& id, VehicleControl control);
+    [[nodiscard]] std::optional<VehicleState> vehicleState(const core::Uuid& id) const;
 
     // Owner-thread input, after gameplay authorization. Damage accumulates
     // until the next tick without altering the current geometry. Rejects zero,

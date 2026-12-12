@@ -3,6 +3,8 @@
 #include <kinetik/physics/box_geometry.hpp>
 #include <kinetik/physics/jolt_runtime.hpp>
 
+#include "vehicle_drive.hpp"
+
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -108,6 +110,7 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
     JPH::TempAllocatorImplWithMallocFallback temporary{8 * 1024 * 1024};
     JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
     JPH::PhysicsSystem system;
+    std::map<core::Uuid, detail::VehicleDrive> vehicles;
 
     explicit Impl(const world::World& source) : scene{source.clone()}
     {
@@ -124,6 +127,7 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
 
     ~Impl() override
     {
+        vehicles.clear();
         system.SetContactListener(nullptr);
         for (const auto& entry : constraints) {
             system.RemoveConstraint(entry.second.GetPtr());
@@ -321,9 +325,15 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
         }
         events.clear();
         applyDamage();
+        for (auto& [id, drive] : vehicles) {
+            drive.beforeStep();
+        }
         if (system.Update(core::simulationStepSeconds, 1, &temporary, &jobs) != JPH::EPhysicsUpdateError::None ||
             overflow) {
             throw std::runtime_error{"Physics step exceeded contact capacity"};
+        }
+        for (auto& [id, drive] : vehicles) {
+            drive.afterStep();
         }
         const auto& bodies = system.GetBodyInterface();
         for (std::size_t i = 0; i < states.size(); ++i) {
@@ -384,6 +394,40 @@ std::span<const BodyState> SimulationWorld::bodies() const noexcept { return imp
 std::span<const ContactEvent> SimulationWorld::contacts() const noexcept { return impl_->events; }
 std::span<const SegmentState> SimulationWorld::segments() const noexcept { return impl_->segments; }
 std::span<const SegmentChange> SimulationWorld::segmentChanges() const noexcept { return impl_->changes; }
+
+bool SimulationWorld::attachVehicle(const core::Uuid& id, const VehicleTuning& tuning)
+{
+    const auto body = impl_->bodyId(id);
+    if (body.IsInvalid() || impl_->vehicles.contains(id) || !validTuning(tuning) ||
+        impl_->system.GetBodyInterface().GetMotionType(body) != JPH::EMotionType::Dynamic ||
+        std::ranges::any_of(impl_->constraints, [&](const auto& entry) {
+            return entry.first.first == id || entry.first.second == id;
+        })) {
+        return false;
+    }
+    const auto& scene = *impl_->scene;
+    const auto entity = scene.find(id).value();
+    const auto scale = scene.localTransform(entity).value().value().scale;
+    const auto extents = scene.boxCollider(entity).value().value();
+    if (!std::ranges::all_of(scale, [](float value) { return value > 0; }) ||
+        std::abs(tuning.centerOfMassY) >= extents[1] * scale[1]) {
+        return false;
+    }
+    impl_->vehicles.try_emplace(id, impl_->system, body, tuning);
+    return true;
+}
+
+bool SimulationWorld::controlVehicle(const core::Uuid& id, VehicleControl control)
+{
+    const auto it = impl_->vehicles.find(id);
+    return it != impl_->vehicles.end() && it->second.control(control);
+}
+
+std::optional<VehicleState> SimulationWorld::vehicleState(const core::Uuid& id) const
+{
+    const auto it = impl_->vehicles.find(id);
+    return it == impl_->vehicles.end() ? std::nullopt : std::optional{it->second.state()};
+}
 
 bool SimulationWorld::queueDamage(const core::Uuid& id, std::uint32_t amount)
 {

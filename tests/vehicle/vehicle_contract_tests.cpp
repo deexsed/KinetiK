@@ -94,7 +94,8 @@ void tuningBounds()
         &VehicleTuning::engineTorque, &VehicleTuning::brakeTorque, &VehicleTuning::maxSteerAngle,
         &VehicleTuning::grip, &VehicleTuning::maxSpeed, &VehicleTuning::turretSpeed, &VehicleTuning::suspensionMountY,
         &VehicleTuning::trackHalfWidth, &VehicleTuning::wheelbase, &VehicleTuning::differentialRatio,
-        &VehicleTuning::centerOfMassY, &VehicleTuning::rollingResistance, &VehicleTuning::maxPitchRollAngle};
+        &VehicleTuning::centerOfMassY, &VehicleTuning::rollingResistance, &VehicleTuning::maxPitchRollAngle,
+        &VehicleTuning::maxYawRate};
     for (const auto field : fields) {
         for (const float value : {-1e20f, 1e20f, std::numeric_limits<float>::quiet_NaN()}) {
             auto tuning = wheeled;

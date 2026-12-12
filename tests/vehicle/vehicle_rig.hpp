@@ -1,5 +1,6 @@
 #pragma once
 
+#include <kinetik/physics/vehicle.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
 
 #include <array>
@@ -11,16 +12,8 @@ namespace kinetik::test {
 
 using Vector3 = std::array<float, 3>;
 
-enum class VehicleKind {
-    tracked,
-    wheeled
-};
-
-struct DriverInput {
-    float throttle = 0.0f;  // Positive is forward, [-1, 1].
-    float steering = 0.0f;  // Positive turns right, [-1, 1].
-    float brake = 0.0f;     // [0, 1].
-};
+using physics::VehicleKind;
+using DriverInput = physics::VehicleControl;
 
 struct ChassisState {
     Vector3 position;         // m, right-handed, +Y up and -Z forward.

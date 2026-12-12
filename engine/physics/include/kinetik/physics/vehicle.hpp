@@ -72,6 +72,7 @@ struct VehicleTuning {
     float centerOfMassY = -0.17f;
     float rollingResistance = 0.025f; // fraction of g while coasting
     float maxPitchRollAngle = std::numbers::pi_v<float> / 3.0f;
+    float maxYawRate = 1.6f; // rad/s at full tracked steering input
 
     bool operator==(const VehicleTuning&) const = default;
 };
@@ -117,7 +118,8 @@ struct VehicleTuning {
            within(t.engineTorque, 1.0f, 100'000.0f) && within(t.brakeTorque, 1.0f, 100'000.0f) &&
            within(t.differentialRatio, 0.1f, 100.0f) && within(t.grip, 0.0f, 10.0f) &&
            within(t.maxSpeed, 0.1f, 500.0f) && within(t.rollingResistance, 0.0f, 1.0f) &&
-           within(t.maxPitchRollAngle, 0.0f, pi) && within(t.turretSpeed, 0.0f, 2.0f * pi);
+           within(t.maxPitchRollAngle, 0.0f, pi) && within(t.turretSpeed, 0.0f, 2.0f * pi) &&
+           within(t.maxYawRate, 0.1f, 2.0f * pi);
 }
 
 // Axle numbering starts at zero at the front. Requires validated tuning.

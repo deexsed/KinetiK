@@ -1,0 +1,433 @@
+#include <kinetik/physics/jolt_runtime.hpp>
+#include <kinetik/physics/simulation_world.hpp>
+#include <kinetik/physics/vehicle.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <numbers>
+#include <stdexcept>
+
+namespace {
+
+using namespace kinetik::physics;
+using namespace kinetik::world;
+using kinetik::core::Uuid;
+using Position = std::array<float, 3>;
+
+constexpr Uuid floorId{std::byte{1}};
+constexpr Uuid wallId{std::byte{2}};
+constexpr Uuid trackedId{std::byte{3}};
+constexpr Uuid wheeledId{std::byte{4}};
+constexpr auto tracked = vehicleTuning(VehicleKind::tracked);
+constexpr auto wheeled = vehicleTuning(VehicleKind::wheeled);
+
+void require(bool ok, const char* message)
+{
+    if (!ok) {
+        throw std::runtime_error{message};
+    }
+}
+
+EntityHandle box(World& source, Uuid id, Position center, BoxHalfExtents extents, RigidBody body)
+{
+    const auto entity = source.create(id).value();
+    source.setLocalTransform(entity, {.position = center}).value();
+    source.setBoxCollider(entity, extents).value();
+    source.setRigidBody(entity, body).value();
+    return entity;
+}
+
+void ground(World& source, SurfaceProfile profile = SurfaceProfile::asphalt)
+{
+    box(source, floorId, {0, -0.5f, 0}, {100, 0.5f, 150}, {.friction = surfaceFriction(profile)});
+}
+
+void chassis(World& source, Uuid id, VehicleKind kind, float x = 0)
+{
+    const float mass = kind == VehicleKind::tracked ? 2400.0f : 1250.0f;
+    box(source, id, {x, 0.88f, 0}, {0.78f, 0.26f, 1.5f},
+        {.motion = MotionType::dynamic, .massKg = mass, .continuous = true});
+}
+
+LocalTransform pose(const SimulationWorld& simulation, Uuid id)
+{
+    const auto& world = simulation.world();
+    return world.localTransform(world.find(id).value()).value().value();
+}
+
+float heading(const LocalTransform& transform)
+{
+    const auto& [x, y, z, w] = transform.rotation;
+    return std::atan2(-2.0f * (x * z + y * w), 1.0f - 2.0f * (x * x + y * y));
+}
+
+void drive(SimulationWorld& simulation, Uuid id, VehicleControl input, unsigned ticks)
+{
+    for (unsigned tick = 0; tick < ticks; ++tick) {
+        require(simulation.controlVehicle(id, input), "Valid control was rejected");
+        simulation.step();
+    }
+}
+
+void sharedPassage(const JoltRuntime& runtime)
+{
+    World source;
+    ground(source);
+    const auto wall = box(source, wallId, {0, 2, -8}, {15, 2, 0.5f}, {});
+    source.setDestructibleSegment(wall, DestructibleSegment{}).value();
+    chassis(source, trackedId, tracked.kind, -4);
+    chassis(source, wheeledId, wheeled.kind, 4);
+    SimulationWorld simulation{runtime, source};
+    require(simulation.attachVehicle(trackedId, tracked) && simulation.attachVehicle(wheeledId, wheeled),
+            "Could not attach both vehicle kinds in one world");
+    const auto advance = [&](float throttle, unsigned ticks) {
+        for (unsigned tick = 0; tick < ticks; ++tick) {
+            require(simulation.controlVehicle(trackedId, {throttle}) &&
+                    simulation.controlVehicle(wheeledId, {throttle}), "Shared controls failed");
+            simulation.step();
+        }
+    };
+    advance(0, 90);
+    advance(0.5f, 240);
+    for (const auto& id : {trackedId, wheeledId}) {
+        const auto z = pose(simulation, id).position[2];
+        std::cout << "blocked_z=" << z << " speed=" << simulation.vehicleState(id).value().speed << '\n';
+        require(z > -6.25f && z < -5.5f && std::abs(simulation.vehicleState(id).value().speed) < 0.5f,
+                "Vehicle did not stop against the intact wall");
+    }
+    require(simulation.queueDamage(wallId, 100), "Destruction request failed");
+    advance(0.5f, 1);
+    require(simulation.segmentChanges().size() == 1 && !simulation.segmentChanges()[0].remaining.health &&
+            !simulation.world().boxCollider(simulation.world().find(wallId).value()).value(),
+            "Barrier destruction did not remove the collision body");
+    advance(0.5f, 180);
+    for (const auto& id : {trackedId, wheeledId}) {
+        const auto z = pose(simulation, id).position[2];
+        const auto state = simulation.vehicleState(id).value();
+        std::cout << "cleared_z=" << z << " speed=" << state.speed << " contacts=" << state.contacts << '\n';
+        require(z < -10.5f && state.speed > 1.0f && state.contacts >= 2,
+                "Vehicle lost traction or remained blocked after wall removal");
+    }
+    require(source.destructibleSegment(wall).value().has_value(), "Simulation mutated the source map");
+}
+
+bool launchStability(const JoltRuntime& runtime, unsigned parkedTicks, float throttle, bool gaps)
+{
+    World source;
+    ground(source, SurfaceProfile::asphalt);
+    chassis(source, trackedId, tracked.kind);
+    SimulationWorld simulation{runtime, source};
+    require(simulation.attachVehicle(trackedId, tracked), "Failed to attach launch test chassis");
+    drive(simulation, trackedId, {.brake = 1}, parkedTicks);
+    const auto start = pose(simulation, trackedId).position;
+    float minY = start[1], maxY = start[1];
+    float minPitch = 0, maxPitch = 0;
+    unsigned minSupports = 2 * tracked.axles;
+    unsigned lostSupportTicks = 0;
+    // An empty input queue supplies a neutral command for one server tick.
+    // Include gaps during initial torque application as well as steady travel.
+    constexpr std::array missingTicks{2u, 7u, 19u, 42u, 73u, 104u};
+    for (unsigned tick = 1; tick <= 120; ++tick) {
+        const bool missing = gaps && std::ranges::contains(missingTicks, tick);
+        drive(simulation, trackedId, {missing ? 0.0f : throttle}, 1);
+        const auto current = pose(simulation, trackedId);
+        const auto& [x, y, z, w] = current.rotation;
+        // The Y component of rotated local -Z is positive when the nose lifts.
+        const float pitch = std::asin(std::clamp(2.0f * (x * w - y * z), -1.0f, 1.0f));
+        minPitch = std::min(minPitch, pitch);
+        maxPitch = std::max(maxPitch, pitch);
+        minY = std::min(minY, current.position[1]);
+        maxY = std::max(maxY, current.position[1]);
+        const auto supports = simulation.vehicleState(trackedId).value().contacts;
+        minSupports = std::min(minSupports, supports);
+        if (supports < 2 * tracked.axles) {
+            ++lostSupportTicks;
+        }
+    }
+    constexpr float degrees = 180.0f / std::numbers::pi_v<float>;
+    const auto distance = start[2] - pose(simulation, trackedId).position[2];
+    std::cout << "launch_brake_ticks=" << parkedTicks << " throttle=" << throttle
+              << " skipped_ticks=" << (gaps ? missingTicks.size() : 0)
+              << " forward_m=" << distance << " min_y=" << minY << " max_y=" << maxY
+              << " min_pitch_deg=" << minPitch * degrees << " max_pitch_deg=" << maxPitch * degrees
+              << " min_supports=" << minSupports << " lost_support_ticks=" << lostSupportTicks << '\n';
+    // On flat ground the chassis must accelerate without lifting either end.
+    return distance > 5.25f && maxY - minY < 0.05f && std::max(maxPitch, -minPitch) * degrees < 3.0f &&
+           minSupports == 2 * tracked.axles;
+}
+
+void trackedLaunches(const JoltRuntime& runtime)
+{
+    bool stable = true;
+    for (unsigned parkedTicks : {0u, 180u}) {
+        for (float throttle : {0.5f, 1.0f}) {
+            for (bool gaps : {false, true}) {
+                stable &= launchStability(runtime, parkedTicks, throttle, gaps);
+            }
+        }
+    }
+    require(stable, "Tracked launch rocked or unloaded suspension on flat asphalt");
+}
+
+void fullThrottleImpact(const JoltRuntime& runtime)
+{
+    // Fleet test lane, translated to the chassis origin. Reproduce W+E for
+    // 800 ms, W for another second, then brake for 400 ms against the wall.
+    World source;
+    ground(source);
+    chassis(source, trackedId, tracked.kind);
+    const auto wall = box(source, wallId, {0, 1, -7}, {2.475f, 1, 0.25f}, {});
+    source.setDestructibleSegment(wall, DestructibleSegment{}).value();
+    SimulationWorld simulation{runtime, source};
+    require(simulation.attachVehicle(trackedId, tracked), "Failed to attach fleet chassis");
+    drive(simulation, trackedId, {.brake = 1}, 180);
+    bool touched = false;
+    float minUp = 1;
+    for (unsigned tick = 0; tick < 132; ++tick) {
+        VehicleControl input{};
+        input.throttle = tick < 108 ? 1.0f : 0.0f;
+        input.turret = tick < 48 ? 1.0f : 0.0f;
+        input.brake = tick >= 108 ? 1.0f : 0.0f;
+        drive(simulation, trackedId, input, 1);
+        for (const auto& contact : simulation.contacts()) {
+            touched |= contact.first == wallId && contact.second == trackedId && contact.phase == ContactPhase::begin;
+        }
+        const auto rotation = pose(simulation, trackedId).rotation;
+        const float up = 1 - 2 * (rotation[0] * rotation[0] + rotation[2] * rotation[2]);
+        minUp = std::min(minUp, up);
+    }
+    const auto stopped = pose(simulation, trackedId);
+    const auto state = simulation.vehicleState(trackedId).value();
+    std::cout << "full_throttle_impact=" << touched << " min_up=" << minUp << " height=" << stopped.position[1]
+              << " stopped_z=" << stopped.position[2] << " supports=" << state.contacts << '\n';
+    require(touched && minUp > std::cos(tracked.maxPitchRollAngle) - 0.01f && state.contacts >= 4 &&
+            stopped.position[1] < 1.1f && std::abs(stopped.position[2] + 5.25f) < 0.25f,
+            "Full throttle impact left the chassis tilted or out of reach of the wall");
+}
+
+void steeringAndBraking(const JoltRuntime& runtime)
+{
+    World source;
+    ground(source);
+    chassis(source, wheeledId, wheeled.kind);
+    SimulationWorld simulation{runtime, source};
+    require(simulation.attachVehicle(wheeledId, wheeled), "Could not attach wheeled chassis");
+    drive(simulation, wheeledId, {}, 90);
+    drive(simulation, wheeledId, {0.48f}, 75);
+    const auto before = pose(simulation, wheeledId);
+    drive(simulation, wheeledId, {0.38f, 0.65f}, 45);
+    const auto after = pose(simulation, wheeledId);
+    const auto moving = simulation.vehicleState(wheeledId).value();
+    const auto turn = wrapVehicleAngle(heading(after) - heading(before));
+    drive(simulation, wheeledId, {.brake = 1}, 90);
+    const auto stopped = pose(simulation, wheeledId);
+    const float distance = std::hypot(after.position[0] - stopped.position[0], after.position[2] - stopped.position[2]);
+    std::cout << "wheeled_turn=" << turn << " initial_speed=" << moving.speed << " braking_m=" << distance << '\n';
+    require(before.position[2] < -0.5f && turn > 0.2f && moving.steering > 0 && moving.speed > 1.2f,
+            "Positive steering did not turn right while driving forward");
+    require(distance > 0.05f && distance < 8 &&
+            std::abs(simulation.vehicleState(wheeledId).value().speed) <= 0.2f, "Brakes failed to stop the chassis");
+}
+
+void pivot(const JoltRuntime& runtime, float throttle, float steering)
+{
+    World source;
+    ground(source);
+    chassis(source, trackedId, tracked.kind);
+    SimulationWorld simulation{runtime, source};
+    require(simulation.attachVehicle(trackedId, tracked), "Could not attach tracked chassis");
+    drive(simulation, trackedId, {}, 90);
+    const auto start = pose(simulation, trackedId);
+    auto previous = simulation.vehicleState(trackedId).value();
+    float priorYaw = heading(start);
+    float turn = 0, left = 0, right = 0;
+    float finalRate = 0, secondTurn = 0, drift = 0;
+    for (unsigned i = 0; i < 120; ++i) {
+        drive(simulation, trackedId, {throttle, steering}, 1);
+        const auto state = simulation.vehicleState(trackedId).value();
+        const auto poseNow = pose(simulation, trackedId);
+        left += wrapVehicleAngle(state.wheelAngle - previous.wheelAngle);
+        right += wrapVehicleAngle(state.rightWheelAngle - previous.rightWheelAngle);
+        const auto yaw = heading(poseNow);
+        const auto delta = wrapVehicleAngle(yaw - priorYaw);
+        turn += delta;
+        if (i >= 60) {
+            secondTurn += delta;
+        }
+        finalRate = delta / kinetik::core::simulationStepSeconds;
+        priorYaw = yaw;
+        previous = state;
+        const float distance = std::hypot(poseNow.position[0] - start.position[0], poseNow.position[2] - start.position[2]);
+        drift = std::max(drift, distance);
+    }
+    const auto meanRate = secondTurn / (60.0f * kinetik::core::simulationStepSeconds);
+    std::cout << "pivot=" << steering << " throttle=" << throttle << " tracked_turn=" << turn
+              << " left=" << left << " right=" << right << " drift=" << drift
+              << " mean_rad_s=" << meanRate << " final_rad_s=" << finalRate << '\n';
+    require(drift < 0.45f, "Tracked pivot drifted across the ground");
+    require(turn * steering > 0 && left * steering > 0 && right * steering < 0 && previous.contacts >= 4,
+            "Tracked pivot did not rotate both sides in opposite directions");
+    if (throttle == 0) {
+        const auto expected = steering * tracked.maxYawRate;
+        require(std::abs(meanRate - expected) <= 0.15f * std::abs(expected) &&
+                std::abs(finalRate - expected) <= 0.20f * std::abs(expected),
+                "Stationary steering did not produce the requested proportional turn rate");
+    } else {
+        require(turn > 0.65f, "Full steering with throttle barely turned the chassis");
+    }
+}
+
+float movingTurn(const JoltRuntime& runtime, float throttle, float steering)
+{
+    World source;
+    ground(source);
+    chassis(source, trackedId, tracked.kind);
+    SimulationWorld simulation{runtime, source};
+    require(simulation.attachVehicle(trackedId, tracked), "Could not attach tracked chassis");
+    drive(simulation, trackedId, {}, 90);
+    drive(simulation, trackedId, {throttle}, 60);
+    const auto start = pose(simulation, trackedId);
+    const auto entrySpeed = simulation.vehicleState(trackedId).value().speed;
+    auto priorYaw = heading(start);
+    float turn = 0;
+    float minimumSpeed = entrySpeed;
+    for (unsigned tick = 0; tick < 60; ++tick) {
+        drive(simulation, trackedId, {throttle, steering}, 1);
+        const auto yaw = heading(pose(simulation, trackedId));
+        turn += wrapVehicleAngle(yaw - priorYaw);
+        priorYaw = yaw;
+        minimumSpeed = std::min(minimumSpeed, simulation.vehicleState(trackedId).value().speed);
+    }
+    const auto finish = pose(simulation, trackedId);
+    const auto forward = start.position[2] - finish.position[2];
+    const auto lateral = finish.position[0] - start.position[0];
+    std::cout << "moving_steer=" << steering << " turn=" << turn << " entry_speed=" << entrySpeed
+              << " minimum_speed=" << minimumSpeed << " forward_m=" << forward
+              << " lateral_m=" << lateral << '\n';
+    const auto direction = std::copysign(1.0f, steering);
+    require(minimumSpeed > 0.5f * entrySpeed && minimumSpeed > 1.0f && forward > 1.0f &&
+            direction * turn > 0.05f && direction * lateral > 1.0f,
+            "Moving tracks did not follow a forward arc in the requested direction");
+    return turn;
+}
+
+float accelerate(const JoltRuntime& runtime, VehicleTuning tuning, SurfaceProfile surface)
+{
+    World source;
+    ground(source, surface);
+    chassis(source, wheeledId, tuning.kind);
+    SimulationWorld simulation{runtime, source};
+    require(simulation.attachVehicle(wheeledId, tuning), "Unsupported axle configuration");
+    drive(simulation, wheeledId, {}, 90);
+    const auto settled = simulation.vehicleState(wheeledId).value();
+    require(settled.contacts == 2 * tuning.axles && settled.suspensionCompression > 0 &&
+            settled.suspensionCompression < 1 && std::abs(settled.surfaceFriction - surfaceFriction(surface)) < 1e-5f,
+            "Suspension or surface contact state differs from the configured chassis and ground");
+    drive(simulation, wheeledId, {1}, 60);
+    const auto speed = simulation.vehicleState(wheeledId).value().speed;
+    std::cout << "axles=" << tuning.axles << " friction=" << settled.surfaceFriction
+              << " compression=" << settled.suspensionCompression << " speed=" << speed << '\n';
+    require(speed > 0 && speed <= tuning.maxSpeed + 0.001f && pose(simulation, wheeledId).position[2] < 0,
+            "Driven wheels did not move forward within speed limits");
+    return speed;
+}
+
+void surfaces(const JoltRuntime& runtime)
+{
+    const auto asphaltSpeed = accelerate(runtime, wheeled, SurfaceProfile::asphalt);
+    const auto iceSpeed = accelerate(runtime, wheeled, SurfaceProfile::ice);
+    require(asphaltSpeed > iceSpeed + 0.25f, "Ice and asphalt did not change forward traction");
+    for (unsigned count : {3u, 4u}) {
+        auto tuning = wheeled;
+        tuning.axles = count;
+        accelerate(runtime, tuning, SurfaceProfile::concrete);
+    }
+}
+
+void supportRemoval(const JoltRuntime& runtime)
+{
+    World source;
+    ground(source);
+    source.setDestructibleSegment(source.find(floorId).value(), DestructibleSegment{}).value();
+    chassis(source, trackedId, tracked.kind);
+    SimulationWorld simulation{runtime, source};
+    require(simulation.attachVehicle(trackedId, tracked), "Failed to attach on a destructible surface");
+    drive(simulation, trackedId, {}, 180);
+    const auto resting = pose(simulation, trackedId);
+    require(simulation.vehicleState(trackedId)->contacts == 8, "Missing support before destruction");
+    drive(simulation, trackedId, {.turret = 1}, 60);
+    const auto yaw = simulation.vehicleState(trackedId)->turretYaw;
+    require(std::abs(yaw - std::numbers::pi_v<float> * 0.5f) < 1e-5f &&
+            std::abs(heading(pose(simulation, trackedId)) - heading(resting)) < 0.01f,
+            "Visual yaw changed chassis heading or stopped responding at rest");
+    require(simulation.queueDamage(floorId, 100), "Damage to a supporting segment failed");
+    drive(simulation, trackedId, {}, 30);
+    const auto airborne = simulation.vehicleState(trackedId).value();
+    require(!airborne.contacts && airborne.surfaceFriction == 0 && airborne.turretYaw == yaw &&
+            pose(simulation, trackedId).position[1] < resting.position[1] - 0.8f,
+            "Vehicle remained supported after destruction or retained stale contact data");
+}
+
+void rejectedCommands(const JoltRuntime& runtime)
+{
+    World source;
+    ground(source);
+    chassis(source, trackedId, tracked.kind);
+    chassis(source, wheeledId, wheeled.kind, 6);
+    SimulationWorld simulation{runtime, source};
+    auto invalid = tracked;
+    invalid.axles = 1;
+    require(!simulation.attachVehicle({}, tracked) && !simulation.attachVehicle(floorId, tracked) &&
+            !simulation.attachVehicle(trackedId, invalid) && !simulation.vehicleState(trackedId) &&
+            !simulation.controlVehicle(trackedId, {}), "Attached invalid vehicle or controlled a plain body");
+    invalid = tracked;
+    invalid.centerOfMassY = -1;
+    require(!simulation.attachVehicle(trackedId, invalid), "Accepted a centre of mass outside the chassis");
+    require(simulation.attachVehicle(trackedId, tracked) && !simulation.attachVehicle(trackedId, wheeled),
+            "Valid attachment failed after rejection or a duplicate was accepted");
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    require(simulation.controlVehicle(trackedId, {.turret = -1}) &&
+            simulation.controlVehicle(trackedId, {.turret = 1}) &&
+            !simulation.controlVehicle(trackedId, {.turret = nan}) &&
+            !simulation.controlVehicle(trackedId, {.brake = 2}), "Invalid input accepted");
+    simulation.step();
+    const auto yaw = simulation.vehicleState(trackedId)->turretYaw;
+    require(yaw == advanceTurretYaw(0, 1, tracked), "Invalid command replaced the last valid control");
+    simulation.step();
+    require(simulation.vehicleState(trackedId)->turretYaw == yaw, "Consumed command repeated without new input");
+    SimulationWorld constrained{runtime, source};
+    require(constrained.constrainDistance(trackedId, wheeledId) && !constrained.attachVehicle(trackedId, tracked),
+            "Attachment replaced an existing constraint");
+}
+
+} // namespace
+
+int main() try
+{
+    const JoltRuntime runtime;
+    rejectedCommands(runtime);
+    trackedLaunches(runtime);
+    sharedPassage(runtime);
+    steeringAndBraking(runtime);
+    pivot(runtime, 0.55f, 1.0f);
+    for (const float steering : {-1.0f, -0.5f, -0.25f, 0.25f, 0.5f, 1.0f}) {
+        pivot(runtime, 0, steering);
+    }
+    const auto mild = movingTurn(runtime, 0.6f, 0.25f);
+    const auto medium = movingTurn(runtime, 0.6f, 0.5f);
+    const auto right = movingTurn(runtime, 1.0f, 1.0f);
+    const auto left = movingTurn(runtime, 1.0f, -1.0f);
+    require(std::abs(right + left) < 0.1f, "Full keyboard turns are asymmetric");
+    require(medium > mild + 0.05f, "Increasing tracked steering did not increase the moving turn rate");
+    fullThrottleImpact(runtime);
+    surfaces(runtime);
+    supportRemoval(runtime);
+    return EXIT_SUCCESS;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return EXIT_FAILURE;
+}
