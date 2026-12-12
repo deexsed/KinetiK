@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kinetik/core/time.hpp>
+#include <kinetik/world/segment_state.hpp>
 #include <kinetik/world/world.hpp>
 
 #include <array>
@@ -13,11 +14,7 @@ namespace kinetik::physics {
 
 class JoltRuntime;
 
-struct SegmentState {
-    core::Uuid id;
-    std::uint32_t health;
-    bool operator==(const SegmentState&) const = default;
-};
+using world::SegmentState;
 
 // One authoritative change per affected segment per tick, sorted by UUID.
 // Zero remaining health marks the unique transition to a destroyed segment.
@@ -67,6 +64,10 @@ struct CastHit {
 class SimulationWorld final {
 public:
     SimulationWorld(const JoltRuntime& runtime, const world::World& source);
+    // Restore only destruction at a tick boundary. Caller checks map identity and
+    // revision. Other bodies start at authored poses. No historical events fire.
+    SimulationWorld(const JoltRuntime& runtime, const world::World& source,
+                    core::SimulationTicks tick, std::span<const SegmentState> snapshot);
     ~SimulationWorld();
     SimulationWorld(const SimulationWorld&) = delete;
     SimulationWorld& operator=(const SimulationWorld&) = delete;

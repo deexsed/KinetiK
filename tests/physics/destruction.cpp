@@ -1,6 +1,7 @@
 #include <kinetik/physics/jolt_runtime.hpp>
 #include <kinetik/physics/simulation_world.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
+#include <kinetik/serialization/destruction_state.hpp>
 
 #include <cstdlib>
 #include <iostream>
@@ -73,6 +74,35 @@ void passage(const JoltRuntime& runtime)
             blocked(simulation, 1.5f) && simulation.bodies().size() == 1,
             "Segment removal did not open only its own passage");
     require(!simulation.queueDamage(barrier, 1), "Destroyed segment accepted damage");
+    using namespace kinetik::serialization;
+    const DestructionState state{Uuid{std::byte{7}}, Revision{std::byte{9}}, simulation.elapsed(),
+                                 {simulation.segments().begin(), simulation.segments().end()}};
+    const auto decoded = decodeDestructionState(encodeDestructionState(state));
+    SimulationWorld restored{runtime, source, decoded.tick, decoded.segments};
+    require(restored.elapsed() == simulation.elapsed() && restored.segmentChanges().empty() &&
+            !blocked(restored, 0) && blocked(restored, 1.5f) && !restored.queueDamage(barrier, 1) &&
+            restored.queueDamage(neighbour, 90), "Restored passage or remaining health differs");
+    restored.step();
+    require(restored.segmentChanges().size() == 1 && restored.segmentChanges()[0].tick.count() == 3 &&
+            !blocked(restored, 1.5f), "Damage after restore lost the tick or health");
+    const auto rejected = [&](DestructionState invalid) {
+        try {
+            SimulationWorld bad{runtime, source, invalid.tick, invalid.segments};
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    auto bad = decoded;
+    bad.tick = {};
+    require(rejected(bad), "Accepted pre-damaged initial tick");
+    bad = decoded;
+    bad.segments.back().health = 101;
+    require(rejected(bad), "Accepted health above the authored limit");
+    bad.segments.back() = bad.segments.front();
+    require(rejected(bad), "Accepted mismatched fragment UUID");
+    bad.segments.pop_back();
+    require(rejected(bad), "Accepted missing segment");
     simulation.step();
     require(simulation.segmentChanges().empty() && source.meshAsset(original).value() == mesh &&
             source.destructibleSegment(original).value()->health == 100, "Duplicate event or editor mutation");

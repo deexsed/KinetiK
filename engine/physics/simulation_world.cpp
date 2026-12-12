@@ -313,6 +313,9 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
 
     void step()
     {
+        if (time == core::SimulationTicks::max()) {
+            throw std::runtime_error{"Simulation tick counter exhausted"};
+        }
         events.clear();
         applyDamage();
         if (system.Update(core::simulationStepSeconds, 1, &temporary, &jobs) != JPH::EPhysicsUpdateError::None ||
@@ -346,6 +349,28 @@ SimulationWorld::SimulationWorld(const JoltRuntime&, const world::World& source)
     : impl_{std::make_unique<Impl>(source)}
 {
     impl_->populate();
+}
+
+SimulationWorld::SimulationWorld(const JoltRuntime& runtime, const world::World& source,
+                                 core::SimulationTicks tick, std::span<const SegmentState> snapshot)
+    : SimulationWorld{runtime, source}
+{
+    if (tick == core::SimulationTicks::max() || snapshot.size() != impl_->segments.size()) {
+        throw std::runtime_error{"Invalid destruction snapshot tick or segment count"};
+    }
+    for (std::size_t i = 0; i < snapshot.size(); ++i) {
+        const auto& initial = impl_->segments[i];
+        const auto& saved = snapshot[i];
+        if (initial.id != saved.id || saved.health > initial.health ||
+            (tick.count() == 0 && saved.health != initial.health)) {
+            throw std::runtime_error{"Destruction snapshot does not match the scene"};
+        }
+        impl_->pendingDamage[i] = initial.health - saved.health;
+        impl_->hasDamage |= impl_->pendingDamage[i] != 0;
+    }
+    impl_->applyDamage();
+    impl_->changes.clear();
+    impl_->time = tick;
 }
 
 SimulationWorld::~SimulationWorld() = default;

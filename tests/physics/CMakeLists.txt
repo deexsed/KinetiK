@@ -13,6 +13,6 @@ add_test(NAME physics.simulation COMMAND kinetik-simulation-tests)
 set_tests_properties(physics.simulation PROPERTIES TIMEOUT 20)
 
 add_executable(kinetik-destruction-tests destruction.cpp)
-target_link_libraries(kinetik-destruction-tests PRIVATE kinetik-physics kinetik-collision-format)
+target_link_libraries(kinetik-destruction-tests PRIVATE kinetik-physics kinetik-destruction-state)
 add_test(NAME physics.destruction COMMAND kinetik-destruction-tests)
 set_tests_properties(physics.destruction PROPERTIES TIMEOUT 20)
