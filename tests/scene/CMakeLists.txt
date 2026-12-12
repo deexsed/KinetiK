@@ -20,3 +20,13 @@ target_link_libraries(kinetik-map-package-tests PRIVATE kinetik-map-package)
 
 add_test(NAME scene.map-package COMMAND kinetik-map-package-tests "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
 set_tests_properties(scene.map-package PROPERTIES TIMEOUT 20)
+
+add_executable(kinetik-map-world-tests map_world.cpp)
+target_link_libraries(kinetik-map-world-tests PRIVATE kinetik-map-package)
+add_test(NAME scene.map-world COMMAND kinetik-map-world-tests)
+set_tests_properties(scene.map-world PROPERTIES TIMEOUT 20)
+
+add_executable(kinetik-destruction-state-tests destruction_state.cpp)
+target_link_libraries(kinetik-destruction-state-tests PRIVATE kinetik-destruction-state)
+add_test(NAME scene.destruction-state COMMAND kinetik-destruction-state-tests)
+set_tests_properties(scene.destruction-state PROPERTIES TIMEOUT 20)

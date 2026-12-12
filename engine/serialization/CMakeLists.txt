@@ -30,10 +30,14 @@ add_custom_command(
     COMMAND flatc --cpp --cpp-std c++17 -o "${CMAKE_CURRENT_BINARY_DIR}" "${map_schema}"
     DEPENDS flatc "${map_schema}"
     VERBATIM)
-add_library(kinetik-map-package STATIC map_package.cpp "${map_generated}")
+add_library(kinetik-map-package STATIC map_package.cpp map_world.cpp "${map_generated}")
 target_include_directories(kinetik-map-package PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(kinetik-map-package PUBLIC kinetik-collision-format kinetik-world
     PRIVATE FlatBuffers::FlatBuffers BLAKE3::blake3)
+
+add_library(kinetik-destruction-state STATIC destruction_state.cpp)
+target_include_directories(kinetik-destruction-state PUBLIC include)
+target_link_libraries(kinetik-destruction-state PUBLIC kinetik-map-package)
 
 add_library(kinetik-mesh-format STATIC EXCLUDE_FROM_ALL mesh.cpp)
 target_include_directories(kinetik-mesh-format PUBLIC include)

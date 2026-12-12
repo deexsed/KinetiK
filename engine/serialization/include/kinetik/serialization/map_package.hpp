@@ -101,6 +101,8 @@ void setMapPhysics(MapPackage& package, const world::World& source);
 [[nodiscard]] std::vector<std::byte> encodeMapPackage(const MapPackage& package);
 [[nodiscard]] MapPackage decodeMapPackage(std::span<const std::byte> bytes);
 [[nodiscard]] MapPackage readMapPackage(const std::filesystem::path& path);
+// Confirms that separately decoded KMAP and KCOL inputs belong together.
+void validateMapCollision(const MapPackage& manifest, const CollisionAsset& collision);
 // Reads collision.kcol from the package directory. Checks identity, revision
 // and ownership against a validated manifest before returning any boxes.
 [[nodiscard]] CollisionAsset readMapCollision(const std::filesystem::path& directory, const MapPackage& manifest);

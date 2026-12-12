@@ -41,6 +41,13 @@ bool canonicalIds(const auto& records, T projection)
 
 void validatePhysics(const MapPackage& package)
 {
+    if (package.mapId == core::Uuid{} || package.entityIds.size() > maxMapEntities ||
+        !canonicalIds(package.entityIds, std::identity{})) {
+        throw std::runtime_error{"Invalid map or entity UUID table"};
+    }
+    if (package.collisionRevision == Revision{}) {
+        throw std::runtime_error{"Map collision revision must be nonzero"};
+    }
     const auto& materials = package.physicsMaterials;
     if (package.bodies.size() > maxCollisionBoxes || materials.size() > package.bodies.size() ||
         !canonicalIds(package.bodies, &MapBody::entityId)) {
@@ -67,13 +74,6 @@ void validatePhysics(const MapPackage& package)
 
 void validatePackage(const MapPackage& package)
 {
-    if (package.mapId == core::Uuid{} || package.entityIds.size() > maxMapEntities ||
-        !canonicalIds(package.entityIds, std::identity{})) {
-        throw std::runtime_error{"Invalid map or entity UUID table"};
-    }
-    if (package.collisionRevision == Revision{}) {
-        throw std::runtime_error{"Map collision revision must be nonzero"};
-    }
     validatePhysics(package);
     if (package.target == MapTarget::server) {
         if (!package.meshes.empty() || !package.instances.empty() || !package.textures.empty()) {
@@ -529,16 +529,22 @@ MapPackage readMapPackage(const std::filesystem::path& path)
     return decodeMapPackage(*bytes);
 }
 
-CollisionAsset readMapCollision(const std::filesystem::path& directory, const MapPackage& manifest)
+void validateMapCollision(const MapPackage& manifest, const CollisionAsset& collision)
 {
     validatePhysics(manifest);
-    auto collision = readCollisionAsset(directory / "collision.kcol");
-    if (collision.mapId != manifest.mapId || collision.revision != manifest.collisionRevision) {
+    if (manifest.revision == Revision{} || collision.mapId != manifest.mapId ||
+        collision.revision != manifest.collisionRevision) {
         throw std::runtime_error{"Map collision identity or revision does not match the manifest"};
     }
     if (!std::ranges::equal(collision.boxes, manifest.bodies, {}, &StaticBox::id, &MapBody::entityId)) {
         throw std::runtime_error{"Map collision shapes and bodies must have matching entity UUIDs"};
     }
+}
+
+CollisionAsset readMapCollision(const std::filesystem::path& directory, const MapPackage& manifest)
+{
+    auto collision = readCollisionAsset(directory / "collision.kcol");
+    validateMapCollision(manifest, collision);
     return collision;
 }
 
