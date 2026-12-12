@@ -252,7 +252,7 @@ std::unique_ptr<World> World::clone() const
 
 std::expected<EntityHandle, WorldError> World::create(const core::Uuid& uuid)
 {
-    if (impl_->readers != 0) {
+    if (readInProgress()) {
         return std::unexpected{WorldError::readInProgress};
     }
     if (uuid == core::Uuid{}) {
@@ -309,7 +309,7 @@ std::expected<core::Uuid, WorldError> World::uuid(const EntityHandle& handle) co
 
 std::expected<void, WorldError> World::setLocalTransform(const EntityHandle& handle, const LocalTransform& local)
 {
-    if (impl_->readers != 0) {
+    if (readInProgress()) {
         return std::unexpected{WorldError::readInProgress};
     }
     const auto transform = impl_->resolveTransform(handle);
@@ -342,7 +342,7 @@ std::expected<std::optional<LocalTransform>, WorldError> World::localTransform(c
 
 std::expected<void, WorldError> World::setMeshAsset(const EntityHandle& handle, std::optional<core::Uuid> asset)
 {
-    if (impl_->readers != 0) {
+    if (readInProgress()) {
         return std::unexpected{WorldError::readInProgress};
     }
     if (!impl_->resolve(handle)) {
@@ -379,7 +379,7 @@ std::expected<std::optional<core::Uuid>, WorldError> World::meshAsset(const Enti
 std::expected<void, WorldError> World::setSurfaceFinish(const EntityHandle& handle,
                                                       std::optional<SurfaceFinish> finish)
 {
-    if (impl_->readers != 0) {
+    if (readInProgress()) {
         return std::unexpected{WorldError::readInProgress};
     }
     if (!impl_->resolve(handle)) {
@@ -411,7 +411,7 @@ std::expected<std::optional<SurfaceFinish>, WorldError> World::surfaceFinish(con
 std::expected<void, WorldError> World::setBoxCollider(const EntityHandle& handle,
                                                     std::optional<BoxHalfExtents> halfExtents)
 {
-    if (impl_->readers != 0) {
+    if (readInProgress()) {
         return std::unexpected{WorldError::readInProgress};
     }
     if (!impl_->resolve(handle)) {
@@ -450,7 +450,7 @@ std::expected<std::optional<BoxHalfExtents>, WorldError> World::boxCollider(cons
 
 std::expected<void, WorldError> World::setRigidBody(const EntityHandle& handle, std::optional<RigidBody> body)
 {
-    if (impl_->readers != 0) {
+    if (readInProgress()) {
         return std::unexpected{WorldError::readInProgress};
     }
     if (!impl_->resolve(handle)) {
@@ -493,7 +493,7 @@ std::expected<std::optional<RigidBody>, WorldError> World::rigidBody(const Entit
 std::expected<void, WorldError> World::setDestructibleSegment(
     const EntityHandle& handle, std::optional<DestructibleSegment> segment)
 {
-    if (impl_->readers != 0) {
+    if (readInProgress()) {
         return std::unexpected{WorldError::readInProgress};
     }
     if (!impl_->resolve(handle)) {
@@ -533,7 +533,7 @@ std::expected<std::optional<DestructibleSegment>, WorldError> World::destructibl
 
 std::expected<void, WorldError> World::setEntityName(const EntityHandle& handle, std::optional<std::string> name)
 {
-    if (impl_->readers != 0) {
+    if (readInProgress()) {
         return std::unexpected{WorldError::readInProgress};
     }
     if (!impl_->resolve(handle)) {
@@ -566,7 +566,7 @@ std::expected<std::optional<std::string>, WorldError> World::entityName(const En
 
 std::expected<void, WorldError> World::setParent(const EntityHandle& child, std::optional<EntityHandle> parent)
 {
-    if (impl_->readers != 0) {
+    if (readInProgress()) {
         return std::unexpected{WorldError::readInProgress};
     }
     const auto childTransform = impl_->resolveTransform(child);
@@ -658,7 +658,7 @@ std::expected<void, WorldError> World::requestDestroy(const EntityHandle& handle
 
 std::expected<std::size_t, WorldError> World::flush()
 {
-    if (impl_->readers != 0) {
+    if (readInProgress()) {
         return std::unexpected{WorldError::readInProgress};
     }
     const auto count = impl_->pendingDestroy.size();
@@ -677,6 +677,11 @@ std::expected<std::size_t, WorldError> World::flush()
     }
     impl_->pendingDestroy.clear();
     return count;
+}
+
+bool World::readInProgress() const noexcept
+{
+    return impl_->readers != 0;
 }
 
 void World::forEach(const std::function<void(const EntityHandle&, const core::Uuid&)>& visitor) const

@@ -81,6 +81,7 @@ void cloneLiveEntities(const Uuid& childId, const Uuid& rootId)
     editor.forEach([&](const EntityHandle& handle, const Uuid&) {
         if (handle == child) {
             simulation = editor.clone();
+            require(editor.readInProgress() && !simulation->readInProgress(), "Clone shared its source's read scope");
             require(simulation->flush().value() == 0, "Clone inherited pending destruction or a read scope");
         }
     });
@@ -116,19 +117,23 @@ void deferredDestruction(const Uuid& firstId, const Uuid& secondId)
     std::size_t visited = 0;
 
     world.forEach([&](const EntityHandle& handle, const Uuid& uuid) {
+        require(world.readInProgress(), "Active traversal was not reported");
         require(world.isAlive(handle) && world.find(uuid) == handle, "Reader could not resolve its entity");
         if (++visited == 1) {
             require(world.requestDestroy(first).has_value(), "Reader could not queue destruction");
             world.forEach([&](const EntityHandle& nestedHandle, const Uuid&) {
+                require(world.readInProgress(), "Nested traversal was not reported");
                 require(world.isAlive(nestedHandle), "Nested reader missed a pending removal");
                 require(world.requestDestroy(second).has_value(), "Nested reader could not queue destruction");
             });
+            require(world.readInProgress(), "Nested traversal ended the outer read scope");
         }
         expectError(world.create(uuid), WorldError::readInProgress, "Structural creation occurred during a read");
         expectError(world.flush(), WorldError::readInProgress, "Structural destruction occurred during a read");
         require(world.isAlive(first) && world.isAlive(second), "Queued destruction invalidated a live entity");
     });
 
+    require(!world.readInProgress(), "Read scope persisted after traversal");
     require(visited == 2 && world.flush().value() == 2, "Deferred requests were lost or applied more than once");
     require(world.flush().value() == 0, "Successful flush did not clear the destruction queue");
     require(!world.isAlive(first) && !world.isAlive(second) && !world.find(firstId) && !world.find(secondId),
@@ -150,7 +155,7 @@ void unwindingAndReuse(const Uuid& uuid)
     } catch (const VisitorFailure&) {
         visitorThrew = true;
     }
-    require(visitorThrew && world.isAlive(initial) && world.flush().value() == 1,
+    require(visitorThrew && !world.readInProgress() && world.isAlive(initial) && world.flush().value() == 1,
             "Visitor exception left the read scope open or lost its request");
 
     // The pinned EnTT's 32-bit entity type wraps its native version within 4096 reuses.

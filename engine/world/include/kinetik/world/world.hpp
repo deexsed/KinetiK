@@ -195,6 +195,9 @@ public:
     // Children of removed parents become roots and keep their local TRS.
     [[nodiscard]] std::expected<std::size_t, WorldError> flush();
 
+    // True on the owner thread until the outermost forEach exits, including exceptional exits.
+    [[nodiscard]] bool readInProgress() const noexcept;
+
     // World must outlive the traversal. The visitor borrows its arguments only
     // for that invocation and may copy them.
     // Reads and destruction requests are allowed during traversal. Other writes
