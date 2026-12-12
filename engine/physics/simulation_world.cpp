@@ -223,15 +223,34 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
         events.push_back({first, second, phase});
     }
 
-    void OnContactAdded(const JPH::Body& a, const JPH::Body& b,
-                        const JPH::ContactManifold&, JPH::ContactSettings&) override
+    void vehicleContact(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& contact,
+                        JPH::ContactSettings& settings)
     {
+        if (vehicles.empty() || a.IsStatic() == b.IsStatic()) {
+            return;
+        }
+        const auto& chassis = a.IsStatic() ? b : a;
+        const auto it = vehicles.find(ids[chassis.GetID().GetIndex()]);
+        if (it != vehicles.end()) {
+            const auto outward = a.IsStatic() ? contact.mWorldSpaceNormal : -contact.mWorldSpaceNormal;
+            const auto right = chassis.GetRotation() * JPH::Vec3::sAxisX();
+            if (it->second.sideContact(right.Dot(outward))) {
+                settings.mCombinedFriction = 0;
+            }
+        }
+    }
+
+    void OnContactAdded(const JPH::Body& a, const JPH::Body& b,
+                        const JPH::ContactManifold& contact, JPH::ContactSettings& settings) override
+    {
+        vehicleContact(a, b, contact, settings);
         record(a.GetID(), b.GetID(), ContactPhase::begin);
     }
 
     void OnContactPersisted(const JPH::Body& a, const JPH::Body& b,
-                            const JPH::ContactManifold&, JPH::ContactSettings&) override
+                            const JPH::ContactManifold& contact, JPH::ContactSettings& settings) override
     {
+        vehicleContact(a, b, contact, settings);
         record(a.GetID(), b.GetID(), ContactPhase::persist);
     }
 

@@ -17,11 +17,14 @@ public:
     VehicleDrive& operator=(const VehicleDrive&) = delete;
 
     [[nodiscard]] bool control(VehicleControl input) noexcept;
+    [[nodiscard]] bool sideContact(float outwardX) noexcept;
     void beforeStep();
     void afterStep();
     [[nodiscard]] const VehicleState& state() const noexcept { return state_; }
 
 private:
+    void assistYaw(float target, float acceleration);
+
     JPH::PhysicsSystem& system_;
     JPH::BodyID chassis_;
     VehicleTuning tuning_;
@@ -30,6 +33,7 @@ private:
     VehicleState state_{};
     float trackDelta_{}; // half the difference in tread speeds, m/s
     bool pivoting_{};
+    bool wallLeft_{}, wallRight_{}, releasingSide_{};
 };
 
 } // namespace kinetik::physics::detail

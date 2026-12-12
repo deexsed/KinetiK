@@ -102,7 +102,7 @@ struct VehicleTuning {
 
 // Nominal deceleration on asphalt in m/s². Jolt limits braking by actual contact grip.
 inline constexpr float trackedDeceleration = 16.0f;
-inline constexpr float trackLateralFriction = 0.65f;
+inline constexpr float trackLateralFriction = 2.25f;
 inline constexpr float pivotSpeed = 0.65f;
 
 [[nodiscard]] inline bool trackedStopping(const VehicleControl& control, float speed)
@@ -110,25 +110,31 @@ inline constexpr float pivotSpeed = 0.65f;
     return control.throttle == 0 || (speed * control.throttle < 0 && std::abs(speed) >= pivotSpeed);
 }
 
-// Signed target yaw in rad/s. Prediction uses level asphalt when no contact data is available.
-[[nodiscard]] inline float trackedYawRate(const VehicleTuning& tuning, const VehicleControl& control, float speed,
-                                          float lateralAcceleration = 9.81f * std::sqrt(trackLateralFriction))
+// Tracked steering is the signed yaw demand divided by maxYawRate. Carry it
+// across snapshots so replay and the server start the next tick at the same rate.
+[[nodiscard]] inline float advanceTrackedSteering(const VehicleTuning& tuning, const VehicleControl& control,
+                                                   float speed, float previous,
+                                                   float lateralAcceleration = 9.81f * std::sqrt(trackLateralFriction))
 {
-    if (control.brake > 0 || control.steering == 0) {
-        return 0;
-    }
     const auto magnitude = std::abs(speed);
-    const auto target = tuning.maxYawRate * control.steering;
-    if (control.throttle == 0) {
-        return magnitude < pivotSpeed ? target : 0;
-    }
-    if (trackedStopping(control, speed)) {
-        return 0;
-    }
-    // A moving turn keeps the inner track driving in the same direction.
-    const auto limit = magnitude > 0 ? std::min(0.9f * magnitude / tuning.trackHalfWidth,
-                                                lateralAcceleration / magnitude) : 0.0f;
-    return std::copysign(1.0f, control.throttle) * std::clamp(target, -limit, limit);
+    const float limit = magnitude > 0 ? std::min(1.0f, lateralAcceleration / (magnitude * tuning.maxYawRate)) : 1.0f;
+    // A/D without throttle continues the turn while braking into a pivot.
+    const float direction = control.throttle < 0 ? -1.0f : 1.0f;
+    const float target = control.brake > 0 || (control.throttle != 0 && trackedStopping(control, speed))
+        ? 0.0f : direction * std::clamp(control.steering, -limit, limit);
+    // Six steps to full lock, three to unwind. No delay before the first step.
+    const auto rate = previous * target < 0 || std::abs(target) < std::abs(previous) ? 20.0f : 10.0f;
+    const auto step = rate * core::simulationStepSeconds;
+    return previous + std::clamp(target - previous, -step, step);
+}
+
+[[nodiscard]] inline float wheeledYawRate(const VehicleTuning& tuning, float steering, float speed)
+{
+    // Bound lateral acceleration in a tight turn. At zero speed a steering
+    // input changes wheel orientation only, in either direction of travel.
+    const float turn = speed * std::tan(steering * tuning.maxSteerAngle) / tuning.wheelbase;
+    const float limit = 9.81f / std::max(1.0f, std::abs(speed));
+    return std::clamp(turn, -limit, limit);
 }
 
 // Bounds for the 60 Hz controller. Reject overlapping supports and degenerate
@@ -167,7 +173,7 @@ inline constexpr float pivotSpeed = 0.65f;
 // are radians in [-pi, pi]. Yaw is positive right and wheel travel positive forward.
 struct VehicleState {
     float speed{}; // signed forward speed, m/s
-    float steering{}; // normalized [-1, 1]
+    float steering{}; // normalized yaw demand on tracks, front wheel input otherwise
     float turretYaw{}; // local visual rotation about -Y
     float wheelAngle{}; // left side about -X
     float rightWheelAngle{};

@@ -27,14 +27,14 @@ void predictVehicle(Actor& actor, const physics::VehicleControl& control)
     auto& pose = *actor.vehicle;
     const auto tuning = physics::vehicleTuning(pose.kind);
     pose.turretYaw = physics::advanceTurretYaw(pose.turretYaw, control.turret, tuning);
-    pose.steering = control.steering;
     auto& q = actor.rotation;
     const float forwardX = -2 * (q[0] * q[2] + q[1] * q[3]);
     const float forwardZ = 2 * (q[0] * q[0] + q[1] * q[1]) - 1;
     const float speed = actor.velocity[0] * forwardX + actor.velocity[2] * forwardZ;
     const bool tracked = pose.kind == physics::VehicleKind::tracked;
-    const float turn = tracked ? physics::trackedYawRate(tuning, control, speed)
-                               : speed * std::tan(tuning.maxSteerAngle * control.steering) / tuning.wheelbase;
+    pose.steering = tracked ? physics::advanceTrackedSteering(tuning, control, speed, pose.steering) : control.steering;
+    const float turn = tracked ? tuning.maxYawRate * pose.steering
+                               : physics::wheeledYawRate(tuning, control.steering, speed);
     const float yaw = turn * dt;
     const float c = std::cos(yaw * 0.5f), s = -std::sin(yaw * 0.5f);
     q = {c * q[0] + s * q[2], c * q[1] + s * q[3], c * q[2] - s * q[0], c * q[3] - s * q[1]};

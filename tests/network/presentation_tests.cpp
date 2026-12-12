@@ -1,5 +1,6 @@
 #include <kinetik/network/presentation.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -91,7 +92,7 @@ void trackedTransitions()
         return drive.sample(1).front();
     };
     const auto launch = step({1, 1});
-    require(launch.velocity[2] < 0 && near(launch.rotation[1], 0), "Forward turn pivoted instead of launching");
+    require(launch.velocity[2] < 0 && launch.rotation[1] < 0 && launch.rotation[1] > -0.003f, "Forward turn stalled or snapped at launch");
     Actor turn;
     for (int i = 0; i < 14; ++i) {
         turn = step({1, 1});
@@ -104,8 +105,8 @@ void trackedTransitions()
     require(near(speed(turn) - speed(coast), trackedDeceleration * kinetik::core::simulationStepSeconds),
             "Released throttle did not slow the predicted chassis");
     const auto waiting = step({0, 1});
-    require(near(waiting.rotation[1], coast.rotation[1]) && speed(waiting) < speed(coast),
-            "Steering alone pivoted before the moving chassis slowed");
+    require(waiting.rotation[1] < coast.rotation[1] && speed(waiting) < speed(coast),
+            "Lifting the throttle interrupted the turn or failed to slow the chassis");
     Actor pivot;
     for (int i = 0; i < 9; ++i) {
         pivot = step({0, 1});
@@ -142,6 +143,29 @@ void stationaryWheels()
     }
 }
 
+void steeringOnset()
+{
+    Actor actor{1};
+    actor.vehicle = VehiclePose{kinetik::physics::VehicleKind::tracked};
+    Presentation local{1};
+    require(local.accept({1, 0, 0, 0, {actor}}), "Missing local baseline");
+    float yaw = 0;
+    for (std::uint32_t tick = 1; tick <= 12; ++tick) {
+        require(local.predict({tick, {.steering = 1}}), "Failed to predict onset");
+        const float demand = std::min(1.0f, static_cast<float>(tick) / 6.0f);
+        for (const float fraction : {0.5f, 1.0f}) {
+            const auto pose = local.sample(tick, fraction).front();
+            const float next = -2 * std::atan2(pose.rotation[1], pose.rotation[3]);
+            require(near(next - yaw, demand * 1.6f / 120.0f), "Steering onset skipped a ramp step");
+            yaw = next;
+        }
+        if (tick == 3) {
+            const auto confirmed = local.sample(tick).front();
+            require(local.accept({2, tick, tick, 0, {confirmed}}), "Mid-turn snapshot rejected");
+        }
+    }
+}
+
 void framePacing()
 {
     PlaybackClock clock;
@@ -159,6 +183,8 @@ void framePacing()
 
     Actor actor{1};
     actor.vehicle = VehiclePose{kinetik::physics::VehicleKind::tracked};
+    // Check reconciliation at steady lock independently of the initial ramp.
+    actor.vehicle->steering = 1;
     Presentation local{1};
     require(local.accept({1, 0, 0, 0, {actor}}), "Missing local baseline");
     float yaw = 0;
@@ -248,6 +274,7 @@ int main() try
     vehiclePlayback();
     trackedTransitions();
     stationaryWheels();
+    steeringOnset();
     framePacing();
     reconciliation();
     boundsAndMetrics();

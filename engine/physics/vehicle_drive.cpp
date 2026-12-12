@@ -26,13 +26,10 @@ void configureWheel(JPH::WheelSettings& wheel, const VehicleTuning& tuning, unsi
     wheel.mSuspensionMaxLength = tuning.suspensionMaxLength;
     wheel.mSuspensionSpring.mFrequency = tuning.suspensionFrequency;
     wheel.mSuspensionSpring.mDamping = tuning.suspensionDamping;
-    // Apply track thrust between the mount and the fully compressed hub.
-    // A longer lever can unload the front supports even on level ground.
-    if (tuning.kind == VehicleKind::tracked) {
-        wheel.mEnableSuspensionForcePoint = true;
-        wheel.mSuspensionForcePoint = wheel.mPosition + wheel.mSuspensionDirection *
-            (0.5f * tuning.suspensionMinLength);
-    }
+    // Keep the traction lever short so tight turns do not unload one side.
+    wheel.mEnableSuspensionForcePoint = true;
+    wheel.mSuspensionForcePoint = wheel.mPosition + wheel.mSuspensionDirection *
+        (0.5f * tuning.suspensionMinLength);
 }
 
 JPH::VehicleConstraintSettings configureVehicle(const VehicleTuning& tuning)
@@ -110,14 +107,15 @@ VehicleDrive::VehicleDrive(JPH::PhysicsSystem& system, JPH::BodyID chassis, cons
             longitudinal = tuning_.grip * JPH::Sqrt(longitudinal * surface.GetFriction());
             lateral = tuning_.grip * JPH::Sqrt(lateral * surface.GetFriction());
             // A skid-steer turn requires the front and rear supports to slide sideways.
-            if (pivoting_) {
-                lateral *= 0.05f * std::abs(input_.steering);
+            if (releasingSide_) {
+                lateral *= 0.1f;
+            } else if (pivoting_) {
+                lateral *= 0.05f * std::abs(state_.steering);
             }
         });
-        if (tuning.kind == VehicleKind::tracked) {
-            // After the drivetrain applies torque, limit differential tread speed
-            // before Jolt solves tire impulses. Chassis motion still requires grip.
-            vehicle_->SetPostStepCallback([this](JPH::VehicleConstraint& vehicle, const auto&) {
+        vehicle_->SetPostStepCallback([this](JPH::VehicleConstraint& vehicle, const auto&) {
+            if (tuning_.kind == VehicleKind::tracked) {
+                // Limit differential tread speed after torque application, before tire impulses.
                 auto& tracks = static_cast<JPH::TrackedVehicleController*>(vehicle.GetController())->GetTracks();
                 const auto limit = trackDelta_ / tuning_.wheelRadius;
                 const auto mean = 0.5f * (tracks[0].mAngularVelocity + tracks[1].mAngularVelocity);
@@ -125,8 +123,14 @@ VehicleDrive::VehicleDrive(JPH::PhysicsSystem& system, JPH::BodyID chassis, cons
                                               -limit, limit);
                 tracks[0].mAngularVelocity = mean + delta;
                 tracks[1].mAngularVelocity = mean - delta;
-            });
-        }
+                if (state_.steering != 0 || input_.steering != 0) {
+                    assistYaw(state_.steering * tuning_.maxYawRate, 24.0f);
+                }
+            } else if (input_.steering != 0 && std::abs(state_.speed) > 0.05f) {
+                // Correct axle scrub and rear slip toward the rolling turn radius.
+                assistYaw(wheeledYawRate(tuning_, input_.steering, state_.speed), 12.0f);
+            }
+        });
         // Recalculate inertia about the shifted centre while keeping the authored mass.
         auto* motion = body.GetMotionProperties();
         auto mass = offset->GetMassProperties();
@@ -155,30 +159,64 @@ bool VehicleDrive::control(VehicleControl input) noexcept
     return true;
 }
 
+// Bound the angular acceleration (rad/s²) by the supported fraction and grip.
+// Only the local yaw component changes, before the solver handles wall contacts.
+void VehicleDrive::assistYaw(float target, float acceleration)
+{
+    const auto& wheels = vehicle_->GetWheels();
+    const auto supported = std::ranges::count_if(wheels, [](const auto* wheel) { return wheel->HasContact(); });
+    if (!supported || state_.surfaceFriction == 0) {
+        return;
+    }
+    auto& body = *vehicle_->GetVehicleBody();
+    const auto axis = body.GetRotation() * -JPH::Vec3::sAxisY();
+    const auto angular = body.GetAngularVelocity();
+    const auto error = target - angular.Dot(axis);
+    const float fraction = static_cast<float>(supported) / static_cast<float>(wheels.size());
+    const float step = acceleration * core::simulationStepSeconds * fraction *
+                       tuning_.grip * std::sqrt(state_.surfaceFriction);
+    body.SetAngularVelocityClamped(angular + axis * std::clamp(error, -step, step));
+}
+
+bool VehicleDrive::sideContact(float outwardX) noexcept
+{
+    if (std::abs(outwardX) < 0.7f) {
+        return false;
+    }
+    (outwardX > 0 ? wallLeft_ : wallRight_) = true;
+    return input_.steering * outwardX > 0 && input_.throttle != 0;
+}
+
 void VehicleDrive::beforeStep()
 {
     auto& bodies = system_.GetBodyInterface();
     const bool tracked = tuning_.kind == VehicleKind::tracked;
+    releasingSide_ = input_.throttle != 0 &&
+        ((input_.steering > 0 && wallLeft_) || (input_.steering < 0 && wallRight_));
+    wallLeft_ = wallRight_ = false;
     auto throttle = input_.throttle * (1.0f - input_.brake);
     if (tracked) {
         const auto speed = std::abs(state_.speed);
-        const auto steering = std::abs(input_.steering);
         const auto lateralAcceleration = system_.GetGravity().Length() * tuning_.grip *
                                          JPH::Sqrt(trackLateralFriction * state_.surfaceFriction);
-        const auto yaw = trackedYawRate(tuning_, input_, state_.speed, lateralAcceleration);
-        pivoting_ = input_.throttle == 0 && yaw != 0;
-        trackDelta_ = tuning_.trackHalfWidth * std::abs(yaw);
+        state_.steering = advanceTrackedSteering(tuning_, input_, state_.speed, state_.steering, lateralAcceleration);
+        const float yaw = state_.steering * tuning_.maxYawRate;
+        pivoting_ = input_.throttle == 0 && yaw != 0 && speed < tuning_.trackHalfWidth * tuning_.maxYawRate && input_.brake == 0;
+        const auto delta = tuning_.trackHalfWidth * std::abs(yaw);
+        trackDelta_ = pivoting_ ? delta : std::min(delta, 0.9f * speed);
         const bool stopping = !pivoting_ && trackedStopping(input_, state_.speed);
         if (pivoting_) {
-            throttle = steering;
+            throttle = std::abs(state_.steering);
         } else if (stopping) {
             throttle = 0;
+            trackDelta_ = 0;
         }
         // Only counter-rotate at rest. Jolt cancels common track velocity for opposite ratios.
         const float ratio = pivoting_ ? -1.0f : trackDelta_ > 0 ? (speed - trackDelta_) / (speed + trackDelta_) : 1.0f;
         auto* controller = static_cast<JPH::TrackedVehicleController*>(vehicle_->GetController());
-        controller->SetDriverInput(throttle, input_.steering < 0 ? ratio : 1.0f,
-                                   input_.steering > 0 ? ratio : 1.0f, stopping ? 1.0f : input_.brake);
+        const float side = throttle < 0 ? -yaw : yaw;
+        controller->SetDriverInput(throttle, side < 0 ? ratio : 1.0f,
+                                   side > 0 ? ratio : 1.0f, stopping ? 1.0f : input_.brake);
     } else {
         auto* controller = static_cast<JPH::WheeledVehicleController*>(vehicle_->GetController());
         controller->SetDriverInput(throttle, input_.steering, input_.brake, 0.0f);
@@ -190,7 +228,9 @@ void VehicleDrive::beforeStep()
         }))) {
         bodies.ActivateBody(chassis_);
     }
-    state_.steering = input_.steering;
+    if (!tracked) {
+        state_.steering = input_.steering;
+    }
     state_.turretYaw = advanceTurretYaw(state_.turretYaw, input_.turret, tuning_);
 }
 

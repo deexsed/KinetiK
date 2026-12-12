@@ -1,77 +1,16 @@
-#include <kinetik/physics/jolt_runtime.hpp>
-#include <kinetik/physics/simulation_world.hpp>
-#include <kinetik/physics/vehicle.hpp>
+#include "vehicle_test_scene.hpp"
 
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <numbers>
-#include <stdexcept>
 
 namespace {
 
 using namespace kinetik::physics;
+using namespace kinetik::physics::test;
 using namespace kinetik::world;
-using kinetik::core::Uuid;
-using Position = std::array<float, 3>;
-
-constexpr Uuid floorId{std::byte{1}};
-constexpr Uuid wallId{std::byte{2}};
-constexpr Uuid trackedId{std::byte{3}};
-constexpr Uuid wheeledId{std::byte{4}};
-constexpr auto tracked = vehicleTuning(VehicleKind::tracked);
-constexpr auto wheeled = vehicleTuning(VehicleKind::wheeled);
-
-void require(bool ok, const char* message)
-{
-    if (!ok) {
-        throw std::runtime_error{message};
-    }
-}
-
-EntityHandle box(World& source, Uuid id, Position center, BoxHalfExtents extents, RigidBody body)
-{
-    const auto entity = source.create(id).value();
-    source.setLocalTransform(entity, {.position = center}).value();
-    source.setBoxCollider(entity, extents).value();
-    source.setRigidBody(entity, body).value();
-    return entity;
-}
-
-void ground(World& source, SurfaceProfile profile = SurfaceProfile::asphalt)
-{
-    box(source, floorId, {0, -0.5f, 0}, {100, 0.5f, 150}, {.friction = surfaceFriction(profile)});
-}
-
-void chassis(World& source, Uuid id, VehicleKind kind, float x = 0)
-{
-    const float mass = kind == VehicleKind::tracked ? 2400.0f : 1250.0f;
-    box(source, id, {x, 0.88f, 0}, {0.78f, 0.26f, 1.5f},
-        {.motion = MotionType::dynamic, .massKg = mass, .continuous = true});
-}
-
-LocalTransform pose(const SimulationWorld& simulation, Uuid id)
-{
-    const auto& world = simulation.world();
-    return world.localTransform(world.find(id).value()).value().value();
-}
-
-float heading(const LocalTransform& transform)
-{
-    const auto& [x, y, z, w] = transform.rotation;
-    return std::atan2(-2.0f * (x * z + y * w), 1.0f - 2.0f * (x * x + y * y));
-}
-
-void drive(SimulationWorld& simulation, Uuid id, VehicleControl input, unsigned ticks)
-{
-    for (unsigned tick = 0; tick < ticks; ++tick) {
-        require(simulation.controlVehicle(id, input), "Valid control was rejected");
-        simulation.step();
-    }
-}
 
 void sharedPassage(const JoltRuntime& runtime)
 {
@@ -302,6 +241,63 @@ void pivot(const JoltRuntime& runtime, float steering)
             "Stationary steering did not produce the requested proportional turn rate");
 }
 
+void steeringResponse(const JoltRuntime& runtime)
+{
+    for (const auto throttle : {0.0f, 1.0f, -1.0f}) {
+        World source;
+        ground(source);
+        chassis(source, trackedId, tracked.kind);
+        SimulationWorld simulation{runtime, source};
+        require(simulation.attachVehicle(trackedId, tracked), "Could not attach tracked chassis");
+        drive(simulation, trackedId, {}, 90);
+        drive(simulation, trackedId, {throttle}, 75);
+        float prior = heading(pose(simulation, trackedId));
+        for (const float key : {1.0f, -1.0f, 0.0f}) {
+            std::cout << "response throttle=" << throttle << " key=" << key;
+            for (unsigned frame = 1; frame <= 60; ++frame) {
+                drive(simulation, trackedId, {throttle, key}, 1);
+                const auto yaw = heading(pose(simulation, trackedId));
+                const float rate = wrapVehicleAngle(yaw - prior) / kinetik::core::simulationStepSeconds;
+                prior = yaw;
+                const auto signedRate = throttle < 0 ? -rate : rate;
+                if (frame == 1 && key == 1) {
+                    require(signedRate > 0.05f && signedRate < 0.4f, "First steering step jerked or stalled");
+                }
+                if (frame >= 10) {
+                    require(key == 0 ? std::abs(rate) < 0.04f : key * signedRate > 1.2f,
+                            "Turn lagged, reversed or drifted after release");
+                }
+                require(std::abs(rate) < 1.7f, "Excess yaw during a steering transition");
+                if (frame == 1 || frame == 10 || frame == 60) {
+                    std::cout << " rate_" << frame << "=" << rate;
+                }
+            }
+            std::cout << '\n';
+        }
+    }
+}
+
+void brakingTurn(const JoltRuntime& runtime)
+{
+    World source;
+    ground(source);
+    chassis(source, trackedId, tracked.kind);
+    SimulationWorld simulation{runtime, source};
+    require(simulation.attachVehicle(trackedId, tracked), "Could not attach tracked chassis");
+    drive(simulation, trackedId, {}, 90);
+    drive(simulation, trackedId, {1}, 75);
+    drive(simulation, trackedId, {1, 1}, 30);
+    float previous = heading(pose(simulation, trackedId));
+    for (unsigned i = 0; i < 90; ++i) {
+        drive(simulation, trackedId, {.steering = 1}, 1);
+        const auto current = heading(pose(simulation, trackedId));
+        const auto rate = wrapVehicleAngle(current - previous) / kinetik::core::simulationStepSeconds;
+        require(rate > 0.6f && rate < 1.75f, "Lifting throttle interrupted steering into a pivot");
+        previous = current;
+    }
+    require(std::abs(simulation.vehicleState(trackedId)->speed) < 0.1f, "Rolling turn did not settle into a pivot");
+}
+
 void turningLaunch(const JoltRuntime& runtime)
 {
     for (const auto throttle : {0.55f, 1.0f, -1.0f}) {
@@ -462,7 +458,9 @@ void supportRemoval(const JoltRuntime& runtime)
             std::abs(heading(pose(simulation, trackedId)) - heading(resting)) < 0.01f,
             "Visual yaw changed chassis heading or stopped responding at rest");
     require(simulation.queueDamage(floorId, 100), "Damage to a supporting segment failed");
-    drive(simulation, trackedId, {}, 30);
+    drive(simulation, trackedId, {.steering = 1}, 30);
+    require(std::abs(heading(pose(simulation, trackedId)) - heading(resting)) < 0.001f,
+            "Turn assist applied yaw without a supporting surface");
     const auto airborne = simulation.vehicleState(trackedId).value();
     require(!airborne.contacts && airborne.surfaceFriction == 0 && airborne.turretYaw == yaw &&
             pose(simulation, trackedId).position[1] < resting.position[1] - 0.8f,
@@ -507,6 +505,8 @@ int main() try
 {
     const JoltRuntime runtime;
     rejectedCommands(runtime);
+    steeringResponse(runtime);
+    brakingTurn(runtime);
     trackedHandling(runtime);
     trackedLaunches(runtime);
     sharedPassage(runtime);
