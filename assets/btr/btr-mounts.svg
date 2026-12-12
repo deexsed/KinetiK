@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 740" role="img" aria-labelledby="title description">
   <title id="title">BTR · Стыки модульной техники</title>
-  <desc id="description">Вид сверху на тяжёлый корпус «Бастион» внутри габарита 4×4 и разнесённый вид турели, корпуса и шасси сбоку. Нижний ряд показывает число осей колёсных ходовых.</desc>
+  <desc id="description">Пример установки тяжёлого корпуса на 4×4 и общие стыки модулей. Нижний ряд показывает колёсные ходовые от 2×2 до 8×8.</desc>
   <defs>
     <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
       <path d="M24 0H0V24" fill="none" stroke="#ffffff" stroke-opacity=".055"/>
@@ -30,7 +30,7 @@
   <text x="36" y="84" class="muted" font-size="16">Общие посадочные места для всех корпусов, ходовых и турелей</text>
 
   <rect class="panel" x="36" y="110" width="532" height="448" rx="12"/>
-  <text x="58" y="144" font-size="20" font-weight="600">4×4 + «Бастион» сверху</text>
+  <text x="58" y="144" font-size="20" font-weight="600">4×4 + тяжёлый корпус сверху</text>
   <text x="58" y="169" class="muted" font-size="14">Габариты и посадочные места в одном масштабе</text>
   <g transform="translate(294 363)">
     <rect x="-121.5" y="-164.25" width="243" height="328.5" rx="12" fill="#303b47" stroke="#8d9aa7" stroke-width="1.5"/>
@@ -56,7 +56,7 @@
   <path d="M62 545h14" stroke="#8d9aa7" stroke-width="2"/>
   <text x="83" y="550" class="muted" font-size="13">4×4 · 3,65 × 2,70 м</text>
   <path d="M283 545h14" stroke="#a9ddfa" stroke-width="2" stroke-dasharray="4 3"/>
-  <text x="304" y="550" class="muted" font-size="13">«Бастион» · 3,35 × 2,48 м</text>
+  <text x="304" y="550" class="muted" font-size="13">Корпус · 3,35 × 2,48 м</text>
 
   <rect class="panel" x="586" y="110" width="658" height="448" rx="12"/>
   <text x="608" y="144" font-size="20" font-weight="600">Сборка сбоку</text>
@@ -87,19 +87,25 @@
   <rect class="panel" x="36" y="574" width="1208" height="130" rx="12"/>
   <text x="58" y="608" font-size="20" font-weight="600">Колёсные ходовые</text>
   <text x="58" y="636" class="muted" font-size="14">Вид сбоку · крылья входят в ходовую</text>
-  <g transform="translate(430 615)">
+  <g transform="translate(370 615)">
+    <path d="M-48 10l15-17H31l17 17-5 10H-43z" fill="#4e5b69" stroke="#8796a6"/>
+    <path d="M-22-7h44" stroke="#ffae6b" stroke-width="3"/>
+    <use href="#wheel" y="22"/>
+    <text y="65" text-anchor="middle" font-size="16">2×2 · 1 ось</text>
+  </g>
+  <g transform="translate(570 615)">
     <path d="M-65 10l15-17H48l17 17-5 10H-60z" fill="#4e5b69" stroke="#8796a6"/>
     <path d="M-22-7h44" stroke="#ffae6b" stroke-width="3"/>
     <use href="#wheel" x="-37" y="22"/><use href="#wheel" x="37" y="22"/>
     <text y="65" text-anchor="middle" font-size="16">4×4 · 2 оси</text>
   </g>
-  <g transform="translate(740 615)">
+  <g transform="translate(810 615)">
     <path d="M-85 10l15-17H68l17 17-5 10H-80z" fill="#4e5b69" stroke="#8796a6"/>
     <path d="M-22-7h44" stroke="#ffae6b" stroke-width="3"/>
     <use href="#wheel" x="-53" y="22"/><use href="#wheel" y="22"/><use href="#wheel" x="53" y="22"/>
     <text y="65" text-anchor="middle" font-size="16">6×6 · 3 оси</text>
   </g>
-  <g transform="translate(1050 615)">
+  <g transform="translate(1080 615)">
     <path d="M-105 10l15-17H88l17 17-5 10H-100z" fill="#4e5b69" stroke="#8796a6"/>
     <path d="M-22-7h44" stroke="#ffae6b" stroke-width="3"/>
     <use href="#wheel" x="-75" y="22"/><use href="#wheel" x="-25" y="22"/>
