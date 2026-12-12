@@ -2,10 +2,12 @@
 
 #include <kinetik/serialization/collision_asset.hpp>
 #include <kinetik/serialization/mesh_material.hpp>
+#include <kinetik/world/world.hpp>
 
 #include <array>
 #include <compare>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <span>
 #include <vector>
@@ -37,6 +39,23 @@ struct MapInstance {
     bool operator==(const MapInstance&) const = default;
 };
 
+struct MapBody {
+    core::Uuid entityId;
+    world::MotionType motion;
+    float massKg;
+    bool continuous;
+    std::uint32_t materialIndex;
+
+    bool operator==(const MapBody&) const = default;
+};
+
+struct MapPhysicsMaterial {
+    float friction;
+    float restitution;
+
+    auto operator<=>(const MapPhysicsMaterial&) const = default;
+};
+
 struct MapPackage {
     MapTarget target;
     core::Uuid mapId;
@@ -46,6 +65,8 @@ struct MapPackage {
     std::vector<MapMesh> meshes;
     std::vector<MapInstance> instances;
     std::vector<MapTexture> textures;
+    std::vector<MapBody> bodies;
+    std::vector<MapPhysicsMaterial> physicsMaterials;
 
     bool operator==(const MapPackage&) const = default;
 };
@@ -60,10 +81,17 @@ inline constexpr std::size_t maxMapClientResourceBytes = 512 * 1024 * 1024;
 // and ascending instance entity UUIDs. Textures are unique and ordered by
 // digest, then role. Every texture is referenced by a material slot with the
 // same role. The texture digest names the associated compiled file.
-// Both targets carry the same collision revision. Only client packets carry
-// mesh resources, render instances, materials and textures.
+// Both targets carry the same collision revision, one body per KCOL shape in
+// ascending entity UUID order, and unique physics materials ordered by friction
+// then restitution. Only client packets carry mesh resources, render instances,
+// visual materials and textures.
 // Invalid input and I/O failures throw std::runtime_error.
 [[nodiscard]] Revision mapContentHash(std::span<const std::byte> bytes) noexcept;
+// Replaces both physics tables together on success. Populate entityIds first.
+// Reads the World on its owning thread. A bare collider uses default static settings.
+void setMapPhysics(MapPackage& package, const world::World& source);
+// Resolves the physics material and returns validated settings by value.
+[[nodiscard]] world::RigidBody mapRigidBody(const MapPackage& package, const MapBody& body);
 // Both targets must describe the same map and entity IDs. Existing values of
 // their common revision are ignored. Assign the result to each target before encoding.
 [[nodiscard]] Revision computeMapRevision(const MapPackage& client, const MapPackage& server);

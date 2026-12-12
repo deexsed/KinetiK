@@ -1,3 +1,4 @@
+#include <kinetik/rendering/collider_color.hpp>
 #include <kinetik/core/file.hpp>
 #include <kinetik/rendering/debug_draw.hpp>
 #include <kinetik/rendering/editor_camera.hpp>
@@ -167,8 +168,10 @@ ClientMap loadClientMap(const std::filesystem::path& directory)
     static_assert(serialization::maxCollisionBoxes * kinetik::rendering::debugBoxVertices <=
                   kinetik::rendering::maxDebugVertices);
     const auto collision = serialization::readMapCollision(directory, map.manifest);
-    for (const auto& box : collision.boxes) {
-        if (!map.colliders.orientedBox(box.center, box.halfExtents, box.rotation, {0.08f, 1.0f, 0.52f, 1.0f})) {
+    for (std::size_t i = 0; i < collision.boxes.size(); ++i) {
+        const auto& box = collision.boxes[i];
+        const auto color = kinetik::rendering::colliderColor(map.manifest.bodies[i].motion);
+        if (!map.colliders.orientedBox(box.center, box.halfExtents, box.rotation, color)) {
             throw std::runtime_error{"Cannot draw the map collider for " + uuidString(box.id)};
         }
     }

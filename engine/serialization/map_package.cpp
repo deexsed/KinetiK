@@ -20,7 +20,7 @@
 namespace kinetik::serialization {
 namespace {
 
-constexpr std::uint16_t packageVersion = 3;
+constexpr std::uint16_t packageVersion = 4;
 constexpr std::size_t minPackageBytes = 16;
 constexpr std::size_t maxPackageMaterials = 131'072;
 constexpr auto noTexture = std::numeric_limits<std::uint32_t>::max();
@@ -38,6 +38,28 @@ bool canonicalIds(const auto& records, T projection)
         std::ranges::none_of(records, [](const core::Uuid& id) { return id == core::Uuid{}; }, projection);
 }
 
+void validatePhysics(const MapPackage& package)
+{
+    const auto& materials = package.physicsMaterials;
+    if (package.bodies.size() > maxCollisionBoxes || materials.size() > package.bodies.size() ||
+        !canonicalIds(package.bodies, &MapBody::entityId)) {
+        throw std::runtime_error{"Invalid map physics table sizes or body UUIDs"};
+    }
+    std::vector<bool> used(materials.size());
+    for (const auto& body : package.bodies) {
+        if (!std::ranges::binary_search(package.entityIds, body.entityId)) {
+            throw std::runtime_error{"Map body references an unknown entity"};
+        }
+        static_cast<void>(mapRigidBody(package, body));
+        used[body.materialIndex] = true;
+    }
+    // Check all numeric fields before ordering, since NaN breaks strict weak ordering.
+    if (!std::ranges::all_of(used, std::identity{}) || !std::ranges::is_sorted(materials) ||
+        std::ranges::adjacent_find(materials) != materials.end()) {
+        throw std::runtime_error{"Map physics materials must be referenced, unique and ordered"};
+    }
+}
+
 void validatePackage(const MapPackage& package)
 {
     if (package.mapId == core::Uuid{} || package.entityIds.size() > maxMapEntities ||
@@ -47,6 +69,7 @@ void validatePackage(const MapPackage& package)
     if (package.collisionRevision == Revision{}) {
         throw std::runtime_error{"Map collision revision must be nonzero"};
     }
+    validatePhysics(package);
     if (package.target == MapTarget::server) {
         if (!package.meshes.empty() || !package.instances.empty() || !package.textures.empty()) {
             throw std::runtime_error{"Invalid server map package contents"};
@@ -137,6 +160,26 @@ T canonicalNumber(T value)
     return value == T{} ? T{} : value;
 }
 
+mapfb::Motion wireMotion(world::MotionType motion)
+{
+    switch (motion) {
+    case world::MotionType::staticBody: return mapfb::Motion::Static;
+    case world::MotionType::dynamic: return mapfb::Motion::Dynamic;
+    case world::MotionType::kinematic: return mapfb::Motion::Kinematic;
+    }
+    throw std::runtime_error{"Unknown map body motion"};
+}
+
+world::MotionType readMotion(mapfb::Motion motion)
+{
+    switch (motion) {
+    case mapfb::Motion::Static: return world::MotionType::staticBody;
+    case mapfb::Motion::Dynamic: return world::MotionType::dynamic;
+    case mapfb::Motion::Kinematic: return world::MotionType::kinematic;
+    default: throw std::runtime_error{"Unknown map body motion"};
+    }
+}
+
 mapfb::TextureRole wireRole(TextureRole role)
 {
     switch (role) {
@@ -221,6 +264,17 @@ std::vector<std::byte> writePackage(const MapPackage& package, const Revision& r
     for (const auto& texture : package.textures) {
         textures.emplace_back(mapfb::Digest{wireBytes(texture.contentHash)}, wireRole(texture.role));
     }
+    std::vector<mapfb::Body> bodies;
+    bodies.reserve(package.bodies.size());
+    for (const auto& body : package.bodies) {
+        bodies.emplace_back(mapfb::Uuid{wireBytes(body.entityId)}, wireMotion(body.motion),
+                            static_cast<std::uint8_t>(body.continuous), body.massKg, body.materialIndex);
+    }
+    std::vector<mapfb::PhysicsMaterial> physicsMaterials;
+    physicsMaterials.reserve(package.physicsMaterials.size());
+    for (const auto& material : package.physicsMaterials) {
+        physicsMaterials.emplace_back(canonicalNumber(material.friction), canonicalNumber(material.restitution));
+    }
     const mapfb::Uuid mapId{wireBytes(package.mapId)};
     const mapfb::Digest mapRevision{wireBytes(revision)};
     const mapfb::Digest checksum{};
@@ -230,9 +284,11 @@ std::vector<std::byte> writePackage(const MapPackage& package, const Revision& r
     const auto wireMeshes = builder.CreateVector(meshes);
     const auto wireInstances = builder.CreateVectorOfStructs(instances);
     const auto wireTextures = builder.CreateVectorOfStructs(textures);
+    const auto wireBodies = builder.CreateVectorOfStructs(bodies);
+    const auto wirePhysicsMaterials = builder.CreateVectorOfStructs(physicsMaterials);
     const auto root = mapfb::CreateMapPackage(builder, packageVersion, target, &mapId, &mapRevision, &checksum,
                                               wireEntities, &collisionRevision,
-                                              wireMeshes, wireInstances, wireTextures);
+                                              wireMeshes, wireInstances, wireTextures, wireBodies, wirePhysicsMaterials);
     mapfb::FinishSizePrefixedMapPackageBuffer(builder, root);
     if (builder.GetSize() > maxMapPackageBytes) {
         throw std::runtime_error{"Compiled map package exceeds its size limit"};
@@ -285,13 +341,28 @@ MapPackage readPackage(const mapfb::MapPackage& source)
     const auto& meshes = *source.meshes();
     const auto& instances = *source.instances();
     const auto& textures = *source.textures();
+    const auto& bodies = *source.bodies();
+    const auto& physicsMaterials = *source.physics_materials();
     if (entityIds.size() > maxMapEntities || meshes.size() > maxMapEntities || instances.size() > maxMapEntities ||
-        textures.size() > maxMapTextures) {
+        textures.size() > maxMapTextures || bodies.size() > maxCollisionBoxes || bodies.size() > entityIds.size() ||
+        physicsMaterials.size() > bodies.size()) {
         throw std::runtime_error{"Map package record count exceeds its limit"};
     }
     result.entityIds.reserve(entityIds.size());
     for (const auto* id : entityIds) {
         result.entityIds.push_back(readBytes(*id->bytes()));
+    }
+    result.bodies.reserve(bodies.size());
+    for (const auto* body : bodies) {
+        if (body->continuous() > 1) {
+            throw std::runtime_error{"Invalid map body continuous flag"};
+        }
+        result.bodies.push_back({readBytes(*body->entity_id().bytes()), readMotion(body->motion()),
+                                 body->mass_kg(), body->continuous() != 0, body->material_index()});
+    }
+    result.physicsMaterials.reserve(physicsMaterials.size());
+    for (const auto* material : physicsMaterials) {
+        result.physicsMaterials.push_back({material->friction(), material->restitution()});
     }
     std::size_t materialCount = 0;
     result.meshes.reserve(meshes.size());
@@ -332,19 +403,63 @@ Revision mapContentHash(std::span<const std::byte> bytes) noexcept
     return finishHash(hasher);
 }
 
+world::RigidBody mapRigidBody(const MapPackage& package, const MapBody& body)
+{
+    if (body.materialIndex >= package.physicsMaterials.size()) {
+        throw std::runtime_error{"Map body references an unknown physics material"};
+    }
+    const auto& material = package.physicsMaterials[body.materialIndex];
+    const world::RigidBody settings{body.motion, body.massKg, material.friction, material.restitution, body.continuous};
+    if (!world::validRigidBody(settings)) {
+        throw std::runtime_error{"Invalid map physics settings"};
+    }
+    return settings;
+}
+
+void setMapPhysics(MapPackage& package, const world::World& source)
+{
+    if (package.entityIds.size() > maxMapEntities || !canonicalIds(package.entityIds, std::identity{})) {
+        throw std::runtime_error{"Invalid map entity UUID table"};
+    }
+    std::vector<MapBody> bodies;
+    std::vector<MapPhysicsMaterial> perBody;
+    source.forEach([&](const auto& entity, const auto& id) {
+        if (!source.boxCollider(entity).value()) {
+            return;
+        }
+        if (bodies.size() >= maxCollisionBoxes || !std::ranges::binary_search(package.entityIds, id)) {
+            throw std::runtime_error{"Too many map bodies or missing collider entity"};
+        }
+        const auto settings = source.rigidBody(entity).value().value_or(world::RigidBody{});
+        bodies.push_back({id, settings.motion, settings.massKg, settings.continuous, 0});
+        perBody.push_back({canonicalNumber(settings.friction), canonicalNumber(settings.restitution)});
+    });
+    auto materials = perBody;
+    std::ranges::sort(materials);
+    materials.erase(std::ranges::unique(materials).begin(), materials.end());
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        const auto found = std::ranges::lower_bound(materials, perBody[i]);
+        bodies[i].materialIndex = static_cast<std::uint32_t>(found - materials.begin());
+    }
+    std::ranges::sort(bodies, {}, &MapBody::entityId);
+    package.bodies = std::move(bodies);
+    package.physicsMaterials = std::move(materials);
+}
+
 Revision computeMapRevision(const MapPackage& client, const MapPackage& server)
 {
     if (client.target != MapTarget::client || server.target != MapTarget::server ||
         client.mapId != server.mapId || client.entityIds != server.entityIds ||
-        client.collisionRevision != server.collisionRevision) {
-        throw std::runtime_error{"Client and server metadata must describe the same map, entities and collision"};
+        client.collisionRevision != server.collisionRevision || client.bodies != server.bodies ||
+        client.physicsMaterials != server.physicsMaterials) {
+        throw std::runtime_error{"Client and server metadata must describe the same map, entities and physics"};
     }
     validatePackage(client);
     validatePackage(server);
     const auto clientHash = mapContentHash(writePackage(client, {}));
     const auto serverHash = mapContentHash(writePackage(server, {}));
     blake3_hasher hasher;
-    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v3");
+    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v4");
     blake3_hasher_update(&hasher, clientHash.data(), clientHash.size());
     blake3_hasher_update(&hasher, serverHash.data(), serverHash.size());
     return finishHash(hasher);
@@ -402,14 +517,13 @@ MapPackage readMapPackage(const std::filesystem::path& path)
 
 CollisionAsset readMapCollision(const std::filesystem::path& directory, const MapPackage& manifest)
 {
+    validatePhysics(manifest);
     auto collision = readCollisionAsset(directory / "collision.kcol");
     if (collision.mapId != manifest.mapId || collision.revision != manifest.collisionRevision) {
         throw std::runtime_error{"Map collision identity or revision does not match the manifest"};
     }
-    for (const auto& box : collision.boxes) {
-        if (!std::ranges::binary_search(manifest.entityIds, box.id)) {
-            throw std::runtime_error{"Map collision references an unknown entity"};
-        }
+    if (!std::ranges::equal(collision.boxes, manifest.bodies, {}, &StaticBox::id, &MapBody::entityId)) {
+        throw std::runtime_error{"Map collision shapes and bodies must have matching entity UUIDs"};
     }
     return collision;
 }

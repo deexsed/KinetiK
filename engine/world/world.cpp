@@ -431,11 +431,7 @@ std::expected<void, WorldError> World::setRigidBody(const EntityHandle& handle, 
     if (!registry.all_of<BoxColliderComponent>(entity)) {
         return std::unexpected{WorldError::missingCollider};
     }
-    if ((body->motion != MotionType::staticBody && body->motion != MotionType::dynamic &&
-         body->motion != MotionType::kinematic) ||
-        !(body->massKg >= minBodyMassKg && body->massKg <= maxBodyMassKg) ||
-        !(body->friction >= 0.0f && body->friction <= maxBodyFriction) ||
-        !(body->restitution >= 0.0f && body->restitution <= 1.0f)) {
+    if (!validRigidBody(*body)) {
         return std::unexpected{WorldError::invalidRigidBody};
     }
     if (body->motion != MotionType::staticBody && registry.get<TransformComponent>(entity).parent != entt::null) {

@@ -48,6 +48,26 @@ table Mesh {
   materials:[Material] (required);
 }
 
+enum Motion : ubyte {
+  Unknown = 0,
+  Static = 1,
+  Dynamic = 2,
+  Kinematic = 3
+}
+
+struct Body {
+  entity_id:Uuid;
+  motion:Motion;
+  continuous:ubyte;
+  mass_kg:float;
+  material_index:uint;
+}
+
+struct PhysicsMaterial {
+  friction:float;
+  restitution:float;
+}
+
 table MapPackage {
   version:ushort;
   target:Target;
@@ -59,6 +79,8 @@ table MapPackage {
   meshes:[Mesh] (required);
   instances:[Instance] (required);
   textures:[Texture] (required);
+  bodies:[Body] (required);
+  physics_materials:[PhysicsMaterial] (required);
 }
 
 root_type MapPackage;

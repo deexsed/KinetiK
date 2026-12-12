@@ -65,6 +65,16 @@ std::array<float, 4> rotationQuaternion(const Basis& axes)
 
 } // namespace
 
+void validateColliderHierarchy(const world::World& scene, const world::EntityHandle& entity)
+{
+    for (auto parent = scene.parent(entity).value(); parent; parent = scene.parent(*parent).value()) {
+        const auto ancestor = scene.rigidBody(*parent).value();
+        if (ancestor && ancestor->motion != world::MotionType::staticBody) {
+            throw std::runtime_error{"Collider under a moving body: " + core::uuidString(scene.uuid(entity).value())};
+        }
+    }
+}
+
 serialization::StaticBox worldBox(const core::Uuid& id, const world::BoxHalfExtents& localHalfExtents,
                                     const world::AffineMatrix& matrix)
 {

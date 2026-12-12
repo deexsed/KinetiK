@@ -30,7 +30,7 @@ using kinetik::forge::CachedVisual;
 using kinetik::core::uuidString;
 
 constexpr kinetik::forge::CompileRecipe meshRecipe{
-    "static-gltf-2", "map-visual-1+ktx-4.4.2", "kmsh-6+kmap-3", "opaque-basis-mips", "windows-x64"};
+    "static-gltf-2", "map-visual-1+ktx-4.4.2", "kmsh-6+kmap-4", "opaque-basis-mips", "windows-x64"};
 
 struct CompiledMesh {
     CachedVisual visual;
@@ -79,7 +79,7 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
     }
     const auto scene = loadScene(sourcePath);
     const auto registry = kinetik::forge::AssetRegistry::scan(assetRoot);
-    const auto collision = encodeCollisionAsset(scene.id, kinetik::forge::compileStaticBoxes(*scene.world));
+    const auto collision = encodeCollisionAsset(scene.id, kinetik::forge::compileCollisionBoxes(*scene.world));
     MapPackage client{};
     client.target = MapTarget::client;
     client.mapId = scene.id;
@@ -97,6 +97,7 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
         }
     });
     std::ranges::sort(client.entityIds);
+    setMapPhysics(client, *scene.world);
     std::ranges::sort(client.instances, {}, &MapInstance::entityId);
 
     const kinetik::forge::PendingFile output{destination};
@@ -174,6 +175,8 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
     server.target = MapTarget::server;
     server.mapId = scene.id;
     server.entityIds = client.entityIds;
+    server.bodies = client.bodies;
+    server.physicsMaterials = client.physicsMaterials;
     client.collisionRevision = server.collisionRevision = collision.revision;
     const auto revision = computeMapRevision(client, server);
     client.revision = server.revision = revision;

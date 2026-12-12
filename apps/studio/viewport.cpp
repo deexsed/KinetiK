@@ -1,3 +1,4 @@
+#include <kinetik/rendering/collider_color.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
 #include <kinetik/forge/gltf_visual.hpp>
@@ -256,11 +257,7 @@ public:
     {
         guides_.clear();
         for (const auto& [box, motion] : colliders) {
-            using enum kinetik::world::MotionType;
-            constexpr std::array fixedColor{0.08f, 1.0f, 0.52f, 1.0f};
-            constexpr std::array dynamicColor{1.0f, 0.54f, 0.08f, 1.0f};
-            constexpr std::array kinematicColor{0.18f, 0.56f, 1.0f, 1.0f};
-            const auto& color = motion == dynamic ? dynamicColor : motion == kinematic ? kinematicColor : fixedColor;
+            const auto color = kinetik::rendering::colliderColor(motion);
             if (!guides_.orientedBox(box.center, box.halfExtents, box.rotation, color)) {
                 throw std::logic_error{"Studio colliders do not fit the debug draw batch"};
             }

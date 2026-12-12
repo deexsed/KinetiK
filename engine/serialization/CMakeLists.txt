@@ -32,7 +32,8 @@ add_custom_command(
     VERBATIM)
 add_library(kinetik-map-package STATIC map_package.cpp "${map_generated}")
 target_include_directories(kinetik-map-package PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(kinetik-map-package PUBLIC kinetik-collision-format PRIVATE FlatBuffers::FlatBuffers BLAKE3::blake3)
+target_link_libraries(kinetik-map-package PUBLIC kinetik-collision-format kinetik-world
+    PRIVATE FlatBuffers::FlatBuffers BLAKE3::blake3)
 
 add_library(kinetik-mesh-format STATIC EXCLUDE_FROM_ALL mesh.cpp)
 target_include_directories(kinetik-mesh-format PUBLIC include)

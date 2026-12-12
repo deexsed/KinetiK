@@ -17,6 +17,8 @@
 namespace {
 
 using kinetik::core::Uuid;
+using kinetik::world::MotionType;
+using kinetik::world::RigidBody;
 using namespace kinetik::serialization;
 
 constexpr Uuid mapId{std::byte{1}};
@@ -73,6 +75,18 @@ void verifyRevision(const MapPackage& client, const MapPackage& server)
     changedClient = client;
     changedClient.collisionRevision = changedServer.collisionRevision;
     require(revision != computeMapRevision(changedClient, changedServer), "Collision did not affect the map revision");
+    changedClient = client;
+    changedServer = server;
+    changedClient.bodies.front().massKg = 7;
+    expectRejected([&] { static_cast<void>(computeMapRevision(changedClient, server)); }, "different body settings");
+    changedServer.bodies = changedClient.bodies;
+    require(revision != computeMapRevision(changedClient, changedServer), "Body mass did not affect the map revision");
+    changedClient = client;
+    changedServer = server;
+    changedServer.physicsMaterials.front().restitution = 0.75f;
+    expectRejected([&] { static_cast<void>(computeMapRevision(client, changedServer)); }, "different physics materials");
+    changedClient.physicsMaterials = changedServer.physicsMaterials;
+    require(revision != computeMapRevision(changedClient, changedServer), "Physics material did not affect revision");
     changedServer = server;
     changedServer.entityIds.clear();
     expectRejected([&] { static_cast<void>(computeMapRevision(client, changedServer)); }, "different entity tables");
@@ -101,6 +115,19 @@ void verifyCollision(const std::filesystem::path& directory, MapPackage client, 
         different = manifest;
         different.entityIds.clear();
         expectRejected([&] { static_cast<void>(readMapCollision(directory, different)); }, "an orphan box", "unknown entity");
+        different = manifest;
+        different.bodies.clear();
+        different.physicsMaterials.clear();
+        expectRejected([&] { static_cast<void>(readMapCollision(directory, different)); }, "a shape without a body",
+                       "matching entity UUIDs");
+        different = manifest;
+        different.entityIds.push_back(assetId);
+        different.bodies.front().entityId = assetId;
+        expectRejected([&] { static_cast<void>(readMapCollision(directory, different)); }, "a body on a different entity",
+                       "matching entity UUIDs");
+        different.bodies.insert(different.bodies.begin(), manifest.bodies.front());
+        expectRejected([&] { static_cast<void>(readMapCollision(directory, different)); }, "a body without a shape",
+                       "matching entity UUIDs");
     }
 }
 
@@ -137,6 +164,67 @@ void verifyRoundtrip(const std::filesystem::path& path, const MapPackage& client
     expectRejected([&] { static_cast<void>(decodeMapPackage(invalid)); }, "truncated bytes");
 }
 
+void verifyPhysicsTables(const MapPackage& server)
+{
+    using kinetik::world::World;
+    constexpr Uuid drivenId{std::byte{4}};
+    constexpr Uuid fixedId{std::byte{5}};
+    constexpr Uuid visualOnlyId{std::byte{6}};
+    constexpr RigidBody moving{MotionType::dynamic, 15, 0.25f, 0.75f, true};
+    constexpr RigidBody driven{MotionType::kinematic, 30, 0.25f, 0.75f, false};
+    constexpr RigidBody fixed{MotionType::staticBody, 1, 0.25f, 0.1f, false};
+    World source;
+    const auto box = [&](const Uuid& id) {
+        const auto entity = source.create(id).value();
+        source.setLocalTransform(entity, {}).value();
+        source.setBoxCollider(entity, kinetik::world::BoxHalfExtents{1, 2, 3}).value();
+        return entity;
+    };
+    source.setRigidBody(box(drivenId), driven).value();
+    box(entityId);
+    source.setRigidBody(box(fixedId), fixed).value();
+    source.setRigidBody(box(assetId), moving).value();
+    static_cast<void>(source.create(visualOnlyId).value());
+    auto package = server;
+    expectRejected([&] { setMapPhysics(package, source); }, "colliders omitted from entity IDs");
+    require(package == server, "Failed extraction changed existing physics tables");
+    package.entityIds = {entityId, assetId, drivenId, fixedId, visualOnlyId};
+    setMapPhysics(package, source);
+    require(package.physicsMaterials == std::vector<MapPhysicsMaterial>{{0.25f, 0.1f}, {0.25f, 0.75f}, {0.5f, 0}},
+            "Physics materials were not deduplicated and ordered");
+    require(package.bodies.size() == 4 && package.bodies[0].entityId == entityId &&
+                package.bodies[1].entityId == assetId && package.bodies[2].entityId == drivenId &&
+                package.bodies[3].entityId == fixedId, "Body extraction ignored colliders or entity order");
+    auto client = package;
+    client.target = MapTarget::client;
+    client.revision = package.revision = computeMapRevision(client, package);
+    for (const auto* target : {&client, &package}) {
+        const auto decoded = decodeMapPackage(encodeMapPackage(*target));
+        require(decoded == *target && mapRigidBody(decoded, decoded.bodies[0]) == RigidBody{} &&
+                    mapRigidBody(decoded, decoded.bodies[1]) == moving &&
+                    mapRigidBody(decoded, decoded.bodies[2]) == driven &&
+                    mapRigidBody(decoded, decoded.bodies[3]) == fixed,
+                "Body settings or material bindings changed on roundtrip");
+    }
+    auto invalid = package;
+    std::ranges::reverse(invalid.bodies);
+    expectRejected([&] { static_cast<void>(encodeMapPackage(invalid)); }, "unordered bodies");
+    invalid = package;
+    std::ranges::reverse(invalid.physicsMaterials);
+    expectRejected([&] { static_cast<void>(encodeMapPackage(invalid)); }, "unordered physics materials");
+    invalid = package;
+    invalid.physicsMaterials[1] = invalid.physicsMaterials[0];
+    expectRejected([&] { static_cast<void>(encodeMapPackage(invalid)); }, "duplicate physics materials");
+    invalid = package;
+    invalid.bodies.back().materialIndex = 1;
+    expectRejected([&] { static_cast<void>(encodeMapPackage(invalid)); }, "unreferenced physics material");
+    invalid = package;
+    invalid.physicsMaterials.back().restitution = -0.0f;
+    require(encodeMapPackage(invalid) == encodeMapPackage(package), "Negative zero changed material bytes");
+    setMapPhysics(package, World{});
+    require(package.bodies.empty() && package.physicsMaterials.empty(), "Empty world retained previous physics");
+}
+
 void verifyInvalidPackages(const MapPackage& client, const MapPackage& server)
 {
     const auto rejectsChange = [](MapPackage package, const auto& modify, std::string_view caseName) {
@@ -155,6 +243,17 @@ void verifyInvalidPackages(const MapPackage& client, const MapPackage& server)
     rejectsChange(client, [](auto& package) { package.instances.front().worldFromModel[15] = 0; }, "a non-affine transform");
     rejectsChange(client, [](auto& package) { package.collisionRevision = {}; }, "missing client collision");
     rejectsChange(server, [](auto& package) { package.collisionRevision = {}; }, "missing server collision");
+    rejectsChange(server, [](auto& package) { package.bodies.front().entityId = mapId; }, "an unknown body owner");
+    rejectsChange(client, [](auto& package) { package.bodies.push_back(package.bodies.front()); }, "duplicate bodies");
+    rejectsChange(client, [](auto& package) { package.bodies.front().materialIndex = 1; }, "invalid material index");
+    rejectsChange(server, [](auto& package) { package.bodies.front().motion = static_cast<MotionType>(42); },
+                  "an unknown motion type");
+    rejectsChange(client, [](auto& package) { package.bodies.front().massKg = 0; }, "zero mass");
+    rejectsChange(server, [](auto& package) {
+        package.physicsMaterials.front().friction = std::numeric_limits<float>::quiet_NaN();
+    }, "nonfinite friction");
+    rejectsChange(client, [](auto& package) { package.physicsMaterials.front().restitution = 1.01f; },
+                  "out-of-bounds restitution");
     rejectsChange(server, [&client](auto& package) { package.meshes = client.meshes; }, "a mesh in a server package");
     rejectsChange(server, [&client](auto& package) { package.textures = client.textures; }, "a texture in a server package");
     rejectsChange(client, [](auto& package) { package.target = static_cast<MapTarget>(3); }, "an unknown target");
@@ -184,13 +283,15 @@ void verifyInvalidPackages(const MapPackage& client, const MapPackage& server)
 
 void verifyEntityLimit(const Revision& revision)
 {
-    MapPackage full{MapTarget::client, mapId, revision, {}, mapContentHash(assetId), {}, {}, {}};
+    MapPackage full{MapTarget::client, mapId, revision, {}, mapContentHash(assetId), {}, {}, {}, {}, {}};
     const auto meshHash = mapContentHash(assetId);
     for (std::size_t i = 1; i <= maxMapEntities; ++i) {
         const Uuid id{std::byte(i / 256), std::byte(i % 256)};
         full.entityIds.push_back(id);
         full.meshes.push_back({id, meshHash, {}});
         full.instances.push_back({id, id, transform});
+        full.bodies.push_back({id, MotionType::dynamic, 1, true, static_cast<std::uint32_t>(i - 1)});
+        full.physicsMaterials.push_back({0, static_cast<float>(i) / static_cast<float>(maxMapEntities)});
     }
     require(full == decodeMapPackage(encodeMapPackage(full)), "The maximum client package did not roundtrip");
     full.entityIds.push_back(Uuid{std::byte{255}});
@@ -215,13 +316,16 @@ int main(int argc, char** argv) try
                                            {normalHash, TextureRole::normal}};
     MapPackage client{MapTarget::client, mapId, {}, {entityId}, mapContentHash(assetId),
                       {{assetId, mapContentHash(mapId), {material, MeshMaterial{}}}},
-                      {{entityId, assetId, transform}}, textures};
-    MapPackage server{MapTarget::server, mapId, {}, {entityId}, mapContentHash(assetId), {}, {}, {}};
+                      {{entityId, assetId, transform}}, textures,
+                      {{entityId, MotionType::dynamic, 1, true, 0}}, {{0.5f, 0}}};
+    MapPackage server{MapTarget::server, mapId, {}, {entityId}, mapContentHash(assetId), {}, {}, {},
+                      client.bodies, client.physicsMaterials};
     client.revision = server.revision = computeMapRevision(client, server);
     verifyRevision(client, server);
     verifyCollision(directory, client, server);
     verifyRoundtrip(directory / std::filesystem::path{u8"Пакет карты 🧪.kmap"}, client, server);
     verifyInvalidPackages(client, server);
+    verifyPhysicsTables(server);
     verifyEntityLimit(client.revision);
     std::cout << "Map package roundtrip, shared revision, Unicode path and input validation passed\n";
     return EXIT_SUCCESS;

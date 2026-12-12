@@ -80,6 +80,16 @@ struct RigidBody {
     bool operator==(const RigidBody&) const = default;
 };
 
+// Checks authored values independently of collider ownership and hierarchy.
+[[nodiscard]] constexpr bool validRigidBody(const RigidBody& body) noexcept
+{
+    return (body.motion == MotionType::staticBody || body.motion == MotionType::dynamic ||
+            body.motion == MotionType::kinematic) &&
+           body.massKg >= minBodyMassKg && body.massKg <= maxBodyMassKg &&
+           body.friction >= 0.0f && body.friction <= maxBodyFriction &&
+           body.restitution >= 0.0f && body.restitution <= 1.0f;
+}
+
 inline constexpr std::size_t maxEntityNameBytes = 256;
 
 // Column-major 4x4 matrix, indexed by column * 4 + row, acting on column vectors.

@@ -8,7 +8,7 @@
 
 namespace kinetik::forge {
 
-std::vector<serialization::StaticBox> compileStaticBoxes(const world::World& source)
+std::vector<serialization::StaticBox> compileCollisionBoxes(const world::World& source)
 {
     std::vector<serialization::StaticBox> boxes;
     source.forEach([&](const auto& handle, const auto& id) {
@@ -20,12 +20,9 @@ std::vector<serialization::StaticBox> compileStaticBoxes(const world::World& sou
             if (!*collider) {
                 return;
             }
-            const auto body = source.rigidBody(handle);
-            if (!body || (*body && **body != world::RigidBody{})) {
-                throw std::runtime_error{"Static collision packages cannot preserve these rigid body settings"};
-            }
+            physics::validateColliderHierarchy(source, handle);
             if (boxes.size() >= serialization::maxCollisionBoxes) {
-                throw std::runtime_error{"Map exceeds the static box limit"};
+                throw std::runtime_error{"Map exceeds the box collider limit"};
             }
             const auto matrix = source.worldMatrix(handle);
             if (!matrix) {
@@ -33,7 +30,7 @@ std::vector<serialization::StaticBox> compileStaticBoxes(const world::World& sou
             }
             boxes.push_back(physics::worldBox(id, **collider, *matrix));
         } catch (const std::runtime_error& error) {
-            throw std::runtime_error{"Static box " + core::uuidString(id) + ": " + error.what()};
+            throw std::runtime_error{"Box collider " + core::uuidString(id) + ": " + error.what()};
         }
     });
     std::ranges::sort(boxes, {}, &serialization::StaticBox::id);

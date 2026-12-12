@@ -4,6 +4,7 @@
 #include <kinetik/serialization/collision_asset.hpp>
 #include <kinetik/serialization/map_package.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -33,8 +34,16 @@ int main(int argc, char** argv) try
                 throw std::runtime_error{"Expected a server map package"};
             }
             const auto collision = readMapCollision(path, map);
+            using kinetik::world::MotionType;
+            const auto count = [&](MotionType motion) {
+                return std::ranges::count(map.bodies, motion, &MapBody::motion);
+            };
             std::cout << "map=" << uuidString(map.mapId) << " revision=" << revisionHex(map.revision)
-                      << " objects=" << map.entityIds.size() << " static_boxes=" << collision.boxes.size() << '\n';
+                      << " objects=" << map.entityIds.size() << " static_boxes=" << count(MotionType::staticBody) << '\n';
+            std::cout << "collision_boxes=" << collision.boxes.size()
+                      << " dynamic_boxes=" << count(MotionType::dynamic)
+                      << " kinematic_boxes=" << count(MotionType::kinematic)
+                      << " physics_materials=" << map.physicsMaterials.size() << '\n';
             for (const auto& id : map.entityIds) {
                 std::cout << "entity=" << uuidString(id) << '\n';
             }
