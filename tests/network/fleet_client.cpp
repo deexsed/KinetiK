@@ -60,8 +60,8 @@ struct Lane {
     }
 };
 
-// Re-enter the stopped vehicles after the lane test. Compare the server heading
-// and the displayed pose at render cadence while holding only the right key.
+// Re-enter both stopped vehicles. Sample local presentation at render cadence,
+// including frames between input ticks and between authoritative snapshots.
 void stationarySteering(Client& client, NetworkId seat)
 {
     const auto heading = [](const Actor& actor) {
@@ -69,52 +69,95 @@ void stationarySteering(Client& client, NetworkId seat)
         return std::atan2(-2 * (x * z + y * w), 1 - 2 * (x * x + y * y));
     };
     const auto deadline = Clock::now() + 10s;
-    bool initialized{};
-    float initial{}, previous{}, backwards{}, drift{};
-    float startX{}, startZ{};
-    bool steered{};
-    while (Clock::now() < deadline) {
-        client.update({.steering = 1});
+    const bool tracked = seat == 1;
+    const auto kind = tracked ? physics::VehicleKind::tracked : physics::VehicleKind::wheeled;
+    const float yawRate = physics::vehicleTuning(kind).maxYawRate;
+    const auto sample = [&](float steering) {
+        if (Clock::now() >= deadline) {
+            throw std::runtime_error{"Timed out testing stationary steering"};
+        }
         std::this_thread::sleep_for(4ms);
-        const auto& frame = client.latest();
-        if (!client.ready() || !frame.sequence) {
-            continue;
-        }
-        const auto& actor = frame.actors.at(seat - 1);
-        const auto display = client.sample().at(seat - 1);
-        if (!actor.vehicle || !display.vehicle || actor.id != seat || display.id != seat) {
-            throw std::runtime_error{"Missing vehicle while testing stationary steering"};
-        }
-        if (!initialized) {
-            initialized = true;
-            initial = heading(actor);
-            previous = heading(display);
-            startX = actor.position[0];
-            startZ = actor.position[2];
-        }
-        steered |= actor.vehicle->steering > 0.9f && display.vehicle->steering > 0.9f;
-        drift = std::max(drift, std::hypot(actor.position[0] - startX, actor.position[2] - startZ));
-        const float current = heading(display);
-        backwards += std::max(0.0f, physics::wrapVehicleAngle(previous - current));
-        previous = current;
-        const float turn = physics::wrapVehicleAngle(heading(actor) - initial);
-        const float shown = physics::wrapVehicleAngle(current - initial);
-        if (seat == 2 && (std::abs(turn) > 0.002f || std::abs(shown) > 0.002f || drift > 0.01f)) {
-            throw std::runtime_error{"Wheeled chassis pivoted without throttle"};
-        }
-        // Count commands consumed at the server. The first snapshot can precede
-        // seat readiness and input delivery by several round trips.
-        if (frame.processed >= 90) {
-            std::cout << "steering_seat=" << seat << " yaw=" << turn << " shown=" << shown
-                      << " reverse_yaw=" << backwards << " drift_m=" << drift << std::endl;
-            if (!steered || (seat == 1 && (turn < 1.5f || shown < 1.5f || drift > 0.45f || backwards > 0.04f))) {
-                throw std::runtime_error{"Stationary steering failed or displayed a turn reversal"};
+        client.update({.steering = steering});
+    };
+    // Start from a visible, settled pose rather than hiding the first key
+    // press inside the handshake. Count each phase in acknowledged commands.
+    while (!client.ready() || client.latest().processed < 18) {
+        sample(0);
+    }
+    const auto index = seat - 1;
+    const auto origin = client.latest().actors.at(index);
+    float previous = heading(client.sample().at(index));
+    auto lastFrame = Clock::now();
+    bool passed = true;
+    for (const float steering : {1.0F, -1.0F, 0.0F}) {
+        const bool release = steering == 0;
+        const auto target = client.latest().processed + (release ? 45U : 90U);
+        const auto start = lastFrame;
+        const float initial = heading(client.latest().actors.at(index));
+        const float localInitial = previous;
+        const float initialDemand = client.sample().at(index).vehicle.value().steering;
+        float responseMs = -1, earlyYaw{}, peakStep{}, excess{}, backwards{}, drift{}, residual{};
+        float turn{}, shown{};
+        bool confirmed{};
+        while (client.latest().processed < target) {
+            sample(steering);
+            const auto now = Clock::now();
+            const auto& actor = client.latest().actors.at(index);
+            const auto display = client.sample().at(index);
+            if (!actor.vehicle || !display.vehicle || actor.id != seat || display.id != seat ||
+                actor.vehicle->kind != kind || display.vehicle->kind != kind) {
+                throw std::runtime_error{"Missing vehicle while testing stationary steering"};
             }
-            std::cout << "result=passed\n";
-            return;
+            const float dt = std::chrono::duration<float>{now - lastFrame}.count();
+            const float elapsed = std::chrono::duration<float, std::milli>{now - start}.count();
+            const float step = physics::wrapVehicleAngle(heading(display) - previous);
+            turn = physics::wrapVehicleAngle(heading(actor) - initial);
+            shown = physics::wrapVehicleAngle(heading(display) - localInitial);
+            peakStep = std::max(peakStep, std::abs(step));
+            excess = std::max(excess, std::abs(step) - yawRate * dt);
+            if (elapsed <= 150) {
+                earlyYaw = shown;
+            }
+            // Measure first movement toward the new demand, not time to reach full lock.
+            if (responseMs < 0 && (display.vehicle->steering - initialDemand) * (steering - initialDemand) > 0.01F) {
+                responseMs = elapsed;
+            }
+            confirmed |= std::abs(actor.vehicle->steering - steering) < 0.1F &&
+                         std::abs(display.vehicle->steering - steering) < 0.1F;
+            // In-flight commands can still turn the authoritative chassis
+            // after reversal. Give it 100 ms to decelerate, but never allow
+            // a discontinuous local jump, even during that transition.
+            if (responseMs >= 0 && (steering > 0 || elapsed >= 100)) {
+                backwards += std::max(0.0F, -steering * step);
+                if (release) {
+                    residual += std::abs(step);
+                }
+            }
+            for (const auto* pose : {&actor, &display}) {
+                drift = std::max(drift, std::hypot(pose->position[0] - origin.position[0],
+                                                   pose->position[2] - origin.position[2]));
+                if (!tracked && (drift > 0.01F ||
+                                 std::abs(physics::wrapVehicleAngle(heading(*pose) - heading(origin))) > 0.002F)) {
+                    throw std::runtime_error{"Wheeled chassis pivoted without throttle"};
+                }
+            }
+            previous = heading(display);
+            lastFrame = now;
+        }
+        std::cout << "steering_seat=" << seat << " input=" << steering << " yaw=" << turn << " shown=" << shown
+                  << " response_ms=" << responseMs << " first_150ms_yaw=" << earlyYaw << " peak_step=" << peakStep
+                  << " excess_rad=" << excess << " reverse_yaw=" << backwards << " residual_rad=" << residual
+                  << " drift_m=" << drift << " " << client.diagnostics() << std::endl;
+        passed &= confirmed && responseMs >= 0 && responseMs <= 50 && drift <= 0.45F &&
+                  excess <= 0.01F && backwards <= 0.04F && residual <= 0.04F;
+        if (tracked && !release) {
+            passed &= steering * turn >= 1.5F && steering * shown >= 1.5F && steering * earlyYaw > 0.0F;
         }
     }
-    throw std::runtime_error{"Timed out testing stationary steering"};
+    if (!passed) {
+        throw std::runtime_error{"Stationary steering failed onset, reversal or release checks"};
+    }
+    std::cout << "result=passed\n";
 }
 
 void run(const std::filesystem::path& package, const char* endpoint, std::string_view role, bool impaired)
