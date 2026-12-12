@@ -4,10 +4,16 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-12
+
 ### Added
 
 - Импульсная пушка M0–M3 с общими зонами окраски, статическими моделями glTF и демонстрацией серии импульсов в Blender.
 - Игровая модель «Шокер» для импорта в Studio и демонстрация импульсов в Blender.
+- Создание и открытие проектов Studio с манифестом `project.kinproj` и каталогами ресурсов и карт.
+- Выбор визуального материала экземпляра с сохранением в сценах, prefab и клиентском пакете.
+- Урон и разрушение в Play с удалением опоры, пробуждением тел и локальными обломками. Restart восстанавливает исходную конструкцию.
+- Загрузка снимка разрушений KDST в Sandbox и Linux Server с проверкой ревизии карты.
 - Разрушаемые статические сегменты с индивидуальным запасом прочности и числом декоративных обломков в сценах и prefab.
 
 ### Changed
@@ -84,7 +90,8 @@
 
 - Phase 0. Основа репозитория, CMake-пресеты, общий Core, Windows Sandbox и Linux headless Server.
 
-[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/deexsed/KinetiK/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/deexsed/KinetiK/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/deexsed/KinetiK/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/deexsed/KinetiK/compare/v0.4.0...v0.5.0
