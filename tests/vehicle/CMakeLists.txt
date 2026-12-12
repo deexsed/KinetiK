@@ -6,7 +6,7 @@ if(KINETIK_TRACY)
 endif()
 
 add_executable(kinetik-vehicle-range vehicle_range.cpp)
-target_link_libraries(kinetik-vehicle-range PRIVATE kinetik-vehicle-prototype kinetik-core Jolt)
+target_link_libraries(kinetik-vehicle-range PRIVATE kinetik-vehicle-prototype kinetik-core kinetik-physics Jolt)
 
 if(WIN32)
     set(range_asset "${CMAKE_CURRENT_BINARY_DIR}/range.kcol")

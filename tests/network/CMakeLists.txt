@@ -15,7 +15,7 @@ target_link_libraries(kinetik-network-spike PRIVATE
     kinetik-core
     kinetik-network-wire
     kinetik-vehicle-prototype
-    Jolt)
+    kinetik-physics)
 if(TARGET GameNetworkingSockets::static)
     target_link_libraries(kinetik-network-spike PRIVATE GameNetworkingSockets::static)
 else()

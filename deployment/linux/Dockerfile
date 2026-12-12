@@ -12,6 +12,7 @@ COPY CMakeLists.txt CMakePresets.json ./
 COPY engine/core engine/core
 COPY engine/serialization engine/serialization
 COPY engine/world engine/world
+COPY engine/physics engine/physics
 COPY engine/rendering/CMakeLists.txt engine/rendering/CMakeLists.txt
 COPY engine/rendering/include/kinetik/rendering/camera.hpp engine/rendering/include/kinetik/rendering/camera.hpp
 COPY engine/rendering/include/kinetik/rendering/editor_camera.hpp engine/rendering/include/kinetik/rendering/editor_camera.hpp

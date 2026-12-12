@@ -8,6 +8,8 @@
 !engine/serialization/**
 !engine/world/
 !engine/world/**
+!engine/physics/
+!engine/physics/**
 !engine/rendering/
 !engine/rendering/CMakeLists.txt
 !engine/rendering/include/

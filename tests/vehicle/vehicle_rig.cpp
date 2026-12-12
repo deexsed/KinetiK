@@ -2,7 +2,7 @@
 
 #include <kinetik/core/time.hpp>
 
-#include "../physics/fixture/jolt_runtime.hpp"
+#include <Jolt/Jolt.h>
 #include "../physics/fixture/static_box.hpp"
 
 #include <Jolt/Core/JobSystemSingleThreaded.h>

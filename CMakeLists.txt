@@ -47,6 +47,7 @@ endif()
 add_subdirectory(engine/core)
 add_subdirectory(engine/serialization)
 add_subdirectory(engine/world)
+add_subdirectory(engine/physics)
 add_subdirectory(engine/rendering)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")

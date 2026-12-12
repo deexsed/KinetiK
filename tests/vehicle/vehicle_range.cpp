@@ -2,7 +2,9 @@
 
 #include <kinetik/core/time.hpp>
 
-#include "../physics/fixture/jolt_runtime.hpp"
+#include <kinetik/physics/jolt_runtime.hpp>
+#include <Jolt/Jolt.h>
+#include <Jolt/Math/Quat.h>
 
 #include <algorithm>
 #include <array>
@@ -204,7 +206,7 @@ int main(int argc, char** argv)
             throw std::runtime_error{"Driving range artifact is missing its barrier"};
         }
         const auto barrierIndex = static_cast<std::size_t>(barrier - asset.boxes.begin());
-        const JoltRuntime runtime;
+        const kinetik::physics::JoltRuntime runtime;
         std::cout << std::boolalpha << std::fixed << std::setprecision(5)
                   << "range_revision=" << kinetik::serialization::revisionHex(asset.revision)
                   << " dt_s=" << kinetik::core::simulationStepSeconds << " settle_ticks=" << settleTicks << '\n';

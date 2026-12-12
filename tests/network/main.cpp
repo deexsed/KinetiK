@@ -1,6 +1,6 @@
 #include "scenario.hpp"
 
-#include "../physics/fixture/jolt_runtime.hpp"
+#include <kinetik/physics/jolt_runtime.hpp>
 
 #include <cstdlib>
 #include <filesystem>
@@ -43,7 +43,7 @@ int main(int argc, char** argv)
             throw std::runtime_error("expected server, driver or observer");
         }
         const auto endpoint = asciiArgument(argv[3]);
-        const kinetik::test::JoltRuntime jolt;
+        const kinetik::physics::JoltRuntime jolt;
         const auto asset = kinetik::serialization::readCollisionAsset(std::filesystem::path{argv[2]});
         const ServerOptions options{asset, findBarrier(asset), endpoint.c_str()};
         std::cout << "revision=" << kinetik::serialization::revisionHex(asset.revision)

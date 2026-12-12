@@ -1,4 +1,5 @@
-#include "../physics/fixture/jolt_runtime.hpp"
+#include <kinetik/physics/jolt_runtime.hpp>
+#include <Jolt/Jolt.h>
 #include "../physics/fixture/static_box.hpp"
 
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
@@ -82,7 +83,7 @@ void checkPhysics(const CollisionAsset& asset)
 {
     require(asset.mapId == parseUuid(mapId) && asset.boxes.size() == 2,
             "The artifact is not the reference barrier map");
-    const kinetik::test::JoltRuntime runtime;
+    const kinetik::physics::JoltRuntime runtime;
     constexpr JPH::ObjectLayer staticLayer = 0;
     JPH::BroadPhaseLayerInterfaceTable layers{1, 1};
     layers.MapObjectToBroadPhaseLayer(staticLayer, JPH::BroadPhaseLayer{0});

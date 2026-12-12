@@ -1,5 +1,5 @@
 add_executable(kinetik-collision-check collision_check.cpp)
-target_link_libraries(kinetik-collision-check PRIVATE kinetik-collision-format Jolt)
+target_link_libraries(kinetik-collision-check PRIVATE kinetik-collision-format kinetik-physics Jolt)
 
 add_test(NAME collision.codec COMMAND kinetik-collision-check --self-test)
 set_tests_properties(collision.codec PROPERTIES TIMEOUT 20)

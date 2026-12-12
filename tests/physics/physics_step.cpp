@@ -1,4 +1,5 @@
-#include "fixture/jolt_runtime.hpp"
+#include <kinetik/physics/jolt_runtime.hpp>
+#include <Jolt/Jolt.h>
 
 #include <kinetik/core/time.hpp>
 
@@ -20,6 +21,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <stdexcept>
 
 namespace {
 
@@ -97,6 +99,17 @@ int runFixedStep()
 
 int main()
 {
-    const kinetik::test::JoltRuntime runtime;
+    {
+        const kinetik::physics::JoltRuntime owner;
+        try {
+            const kinetik::physics::JoltRuntime duplicate;
+            return EXIT_FAILURE;
+        } catch (const std::logic_error&) {
+            if (runFixedStep() != EXIT_SUCCESS) {
+                return EXIT_FAILURE;
+            }
+        }
+    }
+    const kinetik::physics::JoltRuntime runtime;
     return runFixedStep();
 }
