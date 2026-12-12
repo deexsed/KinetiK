@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 
@@ -46,7 +47,7 @@ void checkChange(const SimulationWorld& simulation, kinetik::core::SimulationTic
             changes.front().remaining == expected, "Unexpected damage event, segment health or tick");
 }
 
-void checkPackage(const std::filesystem::path& directory)
+void checkPackage(const std::filesystem::path& directory, const std::filesystem::path& snapshot)
 {
     const auto map = readMapPackage(directory / "manifest.kmap");
     const auto collision = readMapCollision(directory, map);
@@ -93,7 +94,14 @@ void checkPackage(const std::filesystem::path& directory)
 
     const auto segments = simulation.segments();
     const DestructionState state{map.mapId, map.revision, simulation.elapsed(), {segments.begin(), segments.end()}};
-    const auto decoded = decodeDestructionState(encodeDestructionState(state), map);
+    const auto bytes = encodeDestructionState(state);
+    if (!snapshot.empty() && !std::filesystem::exists(snapshot)) {
+        std::ofstream file{snapshot, std::ios::binary | std::ios::noreplace};
+        file.exceptions(std::ios::failbit | std::ios::badbit);
+        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        file.close();
+    }
+    const auto decoded = snapshot.empty() ? decodeDestructionState(bytes, map) : readDestructionState(snapshot, map);
     auto expected = initial;
     expected[target].health = 0;
     require(decoded == state && std::ranges::equal(decoded.segments, expected), "KDST lost map or segment state");
@@ -116,8 +124,8 @@ int wmain(int argc, wchar_t** argv) try
 int main(int argc, char** argv) try
 #endif
 {
-    require(argc == 2, "Usage: kinetik-package-destruction-check <server or client map directory>");
-    checkPackage(std::filesystem::path{argv[1]});
+    require(argc == 2 || argc == 3, "Usage: kinetik-package-destruction-check <package> [snapshot.kdst]");
+    checkPackage(std::filesystem::path{argv[1]}, argc == 3 ? std::filesystem::path{argv[2]} : std::filesystem::path{});
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -5,6 +5,7 @@
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
 #include <kinetik/rendering/vulkan_validation.hpp>
+#include <kinetik/serialization/destruction_state.hpp>
 #include <kinetik/serialization/map_package.hpp>
 #include <kinetik/serialization/mesh.hpp>
 
@@ -54,26 +55,33 @@ struct SandboxOptions {
     bool debugDraw = false;
     std::filesystem::path resourceDirectory;
     std::filesystem::path mapDirectory;
+    std::filesystem::path destructionFile;
 };
 
 SandboxOptions parseOptions(int argc, char** argv)
 {
     constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] "
-                           "[--resources <directory>] [--map <windows-client directory>]";
+                           "[--resources <directory>] [--map <windows-client directory> [--destruction <snapshot.kdst>]]";
     SandboxOptions options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument{argv[index]};
-        if (argument == "--resources" || argument == "--map") {
-            auto& path = argument == "--resources" ? options.resourceDirectory : options.mapDirectory;
+        const auto readPath = [&](std::filesystem::path& path) {
             if (!path.empty() || ++index == argc) {
                 throw std::runtime_error{usage};
             }
-            const std::string_view directory{argv[index]};
-            if (directory.empty() || directory.starts_with("--")) {
+            const std::string_view value{argv[index]};
+            if (value.empty() || value.starts_with("--")) {
                 throw std::runtime_error{usage};
             }
             // SDL converts Windows' native command line to UTF-8.
-            path = std::u8string{directory.begin(), directory.end()};
+            path = std::u8string{value.begin(), value.end()};
+        };
+        if (argument == "--resources") {
+            readPath(options.resourceDirectory);
+        } else if (argument == "--map") {
+            readPath(options.mapDirectory);
+        } else if (argument == "--destruction") {
+            readPath(options.destructionFile);
         } else if (argument == "--exercise" && !options.exercise) {
             options.exercise = true;
         } else if (argument == "--debug-draw" && !options.debugDraw) {
@@ -87,6 +95,9 @@ SandboxOptions parseOptions(int argc, char** argv)
             }
             options.frames = frames;
         }
+    }
+    if (!options.destructionFile.empty() && options.mapDirectory.empty()) {
+        throw std::runtime_error{"--destruction requires --map"};
     }
     if (options.exercise && options.frames <= 80) {
         throw std::runtime_error{"--exercise requires a frame count greater than 80"};
@@ -140,7 +151,10 @@ struct ClientMap {
     serialization::MapPackage manifest;
     std::vector<serialization::Mesh> meshes;
     std::vector<serialization::MeshTexture> textures;
+    std::vector<std::size_t> visibleMeshes;
     std::vector<SolidMeshInstance> instances;
+    std::optional<kinetik::core::SimulationTicks> destructionTick;
+    std::size_t hiddenSegments{};
     kinetik::rendering::DebugDraw colliders;
     std::array<float, 3> centre{};
     double radius{};
@@ -150,26 +164,35 @@ struct ClientMap {
     void upload(TriangleRenderer& renderer) const
     {
         std::vector<SolidMeshSource> sources;
-        sources.reserve(meshes.size());
-        for (std::size_t index = 0; index < meshes.size(); ++index) {
+        sources.reserve(visibleMeshes.size());
+        for (const auto index : visibleMeshes) {
             sources.push_back({&meshes[index], manifest.meshes[index].materials, textures});
         }
         renderer.setSolidScene(sources);
     }
 };
 
-ClientMap loadClientMap(const std::filesystem::path& directory)
+ClientMap loadClientMap(const std::filesystem::path& directory, const std::filesystem::path& destructionFile)
 {
     ClientMap map{};
     map.manifest = serialization::readMapPackage(directory / "manifest.kmap");
     if (map.manifest.target != serialization::MapTarget::client) {
         throw std::runtime_error{"Sandbox needs a client map package"};
     }
+    std::optional<serialization::DestructionState> destruction;
+    if (!destructionFile.empty()) {
+        destruction = serialization::readDestructionState(destructionFile, map.manifest);
+        map.destructionTick = destruction->tick;
+    }
     static_assert(serialization::maxCollisionBoxes * kinetik::rendering::debugBoxVertices <=
                   kinetik::rendering::maxDebugVertices);
     const auto collision = serialization::readMapCollision(directory, map.manifest);
     for (std::size_t i = 0; i < collision.boxes.size(); ++i) {
         const auto& box = collision.boxes[i];
+        if (destruction && destruction->destroyed(box.id)) {
+            ++map.hiddenSegments;
+            continue;
+        }
         const auto color = kinetik::rendering::colliderColor(map.manifest.bodies[i].motion);
         if (!map.colliders.orientedBox(box.center, box.halfExtents, box.rotation, color)) {
             throw std::runtime_error{"Cannot draw the map collider for " + uuidString(box.id)};
@@ -212,13 +235,23 @@ ClientMap loadClientMap(const std::filesystem::path& directory)
     }
 
     Bounds worldBounds;
+    // Verify every packaged resource above, but upload only meshes with surviving instances.
+    std::vector<std::optional<std::size_t>> gpuIndices(map.meshes.size());
     map.instances.reserve(map.manifest.instances.size());
     for (const auto& instance : map.manifest.instances) {
+        if (destruction && destruction->destroyed(instance.entityId)) {
+            continue;
+        }
         // The manifest decoder guarantees ascending assets and validates instance references.
         const auto resource = std::ranges::lower_bound(map.manifest.meshes, instance.assetId, {},
                                                        &serialization::MapMesh::assetId);
         const auto index = static_cast<std::size_t>(resource - map.manifest.meshes.begin());
-        map.instances.push_back({index, instance.worldFromModel, instance.finish});
+        auto& gpuIndex = gpuIndices[index];
+        if (!gpuIndex) {
+            gpuIndex = map.visibleMeshes.size();
+            map.visibleMeshes.push_back(index);
+        }
+        map.instances.push_back({*gpuIndex, instance.worldFromModel, instance.finish});
         worldBounds.include(localBounds[index], instance.worldFromModel);
         map.primitives += map.meshes[index].primitives.size();
         map.triangles += map.meshes[index].indices.size() / 3;
@@ -615,9 +648,10 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         if (exerciseClicks != 1 || !exerciseKey || debugToggles != 2 || debugDraw != options.debugDraw) {
             throw std::runtime_error{"SDL input exercise failed"};
         }
-        if (map && !map->colliders.vertices().empty()) {
+        if (map) {
             std::println("collider_frames={} collider_vertices={}", colliderFrames, map->colliders.vertices().size());
-            if (colliderFrames != (options.debugDraw ? rendered - 8 : 8)) {
+            const auto expected = map->colliders.vertices().empty() ? 0u : (options.debugDraw ? rendered - 8 : 8);
+            if (colliderFrames != expected) {
                 throw std::runtime_error{"F3 did not toggle the collision overlay on the expected frames"};
             }
         }
@@ -695,7 +729,8 @@ int main(int argc, char** argv)
 {
     try {
         const auto options = parseOptions(argc, argv);
-        const auto map = options.mapDirectory.empty() ? std::nullopt : std::optional{loadClientMap(options.mapDirectory)};
+        const auto map = options.mapDirectory.empty() ? std::nullopt
+            : std::optional{loadClientMap(options.mapDirectory, options.destructionFile)};
         const auto resourceDirectoryUtf8 = options.resourceDirectory.u8string();
         std::println("resource_directory={}", reinterpret_cast<const char*>(resourceDirectoryUtf8.c_str()));
         const auto rendered = runSandbox(options, map ? &*map : nullptr);
@@ -705,11 +740,15 @@ int main(int argc, char** argv)
         if (map) {
             std::println("map={} revision={}", uuidString(map->manifest.mapId),
                          serialization::revisionHex(map->manifest.revision));
+            if (map->destructionTick) {
+                std::println("destruction_tick={} hidden_segments={} visible_colliders={}", map->destructionTick->count(),
+                             map->hiddenSegments, map->colliders.vertices().size() / kinetik::rendering::debugBoxVertices);
+            }
             for (const auto& entity : map->manifest.entityIds) {
                 std::println("entity={}", uuidString(entity));
             }
             std::println("frames={} rendered_meshes={} rendered_instances={} draw_calls_per_frame={} triangles_per_frame={}",
-                         *rendered, *rendered ? map->meshes.size() : 0, *rendered ? map->instances.size() : 0,
+                         *rendered, *rendered ? map->visibleMeshes.size() : 0, *rendered ? map->instances.size() : 0,
                          *rendered ? map->primitives : 0, *rendered ? map->triangles : 0);
         }
         if (options.exercise) {

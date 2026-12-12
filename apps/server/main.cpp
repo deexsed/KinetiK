@@ -1,6 +1,10 @@
 #include <kinetik/core/log.hpp>
 #include <kinetik/core/uuid.hpp>
 #include <kinetik/core/version.hpp>
+#include <kinetik/physics/jolt_runtime.hpp>
+#include <kinetik/physics/simulation_world.hpp>
+#include <kinetik/serialization/destruction_state.hpp>
+#include <kinetik/serialization/map_world.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
 #include <kinetik/serialization/map_package.hpp>
 
@@ -20,9 +24,11 @@ int main(int argc, char** argv) try
         return EXIT_FAILURE;
     }
     if (argc != 1) {
-        if (argc != 3) {
+        const bool restore = argc == 5 && std::string_view{argv[1]} == "--map" &&
+                             std::string_view{argv[3]} == "--destruction";
+        if (argc != 3 && !restore) {
             static_cast<void>(writeLog(*stderr, LogLevel::error,
-                "Usage: kinetik-game-server [--map <linux-server directory> | --collision <map.kcol>]"));
+                "Usage: kinetik-game-server [--map <linux-server directory> [--destruction <snapshot.kdst>] | --collision <map.kcol>]"));
             return EXIT_FAILURE;
         }
         using namespace kinetik::serialization;
@@ -34,6 +40,15 @@ int main(int argc, char** argv) try
                 throw std::runtime_error{"Expected a server map package"};
             }
             const auto collision = readMapCollision(path, map);
+            const auto source = makeMapWorld(map, collision);
+            const kinetik::physics::JoltRuntime runtime;
+            const auto simulation = [&] {
+                if (restore) {
+                    const auto state = readDestructionState(argv[4], map);
+                    return kinetik::physics::SimulationWorld{runtime, *source, state.tick, state.segments};
+                }
+                return kinetik::physics::SimulationWorld{runtime, *source};
+            }();
             using kinetik::world::MotionType;
             const auto count = [&](MotionType motion) {
                 return std::ranges::count(map.bodies, motion, &MapBody::motion);
@@ -43,9 +58,11 @@ int main(int argc, char** argv) try
             std::cout << "collision_boxes=" << collision.boxes.size()
                       << " dynamic_boxes=" << count(MotionType::dynamic)
                       << " kinematic_boxes=" << count(MotionType::kinematic)
-                      << " destructible_segments=" << std::ranges::count_if(map.bodies,
-                             [](const MapBody& body) { return body.segment.has_value(); })
+                      << " destructible_segments=" << simulation.segments().size()
                       << " physics_materials=" << map.physicsMaterials.size() << '\n';
+            std::cout << "simulation_tick=" << simulation.elapsed().count()
+                      << " remaining_bodies=" << simulation.bodies().size()
+                      << " destroyed_segments=" << map.bodies.size() - simulation.bodies().size() << '\n';
             for (const auto& id : map.entityIds) {
                 std::cout << "entity=" << uuidString(id) << '\n';
             }

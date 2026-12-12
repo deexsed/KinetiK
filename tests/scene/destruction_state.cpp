@@ -38,6 +38,18 @@ void checkBytes(const DestructionState& state)
     MapPackage package{};
     package.mapId = state.map;
     package.revision = state.revision;
+    rejected([&] { static_cast<void>(decodeDestructionState(bytes, package)); }, "extra segments");
+    for (const auto& segment : state.segments) {
+        MapBody body{};
+        body.entityId = segment.id;
+        body.segment = kinetik::world::DestructibleSegment{kinetik::world::maxSegmentHealth, 0};
+        package.bodies.push_back(body);
+    }
+    require(!state.destroyed(state.segments.front().id) && state.destroyed(state.segments.back().id) &&
+                !state.destroyed(state.map), "Incorrect destruction visibility");
+    package.bodies.front().segment->health = 1;
+    rejected([&] { static_cast<void>(decodeDestructionState(bytes, package)); }, "segment");
+    package.bodies.front().segment->health = kinetik::world::maxSegmentHealth;
     require(decodeDestructionState(bytes, package) == state, "Matching map rejected");
     package.revision[0] ^= std::byte{1};
     rejected([&] { static_cast<void>(decodeDestructionState(bytes, package)); }, "revision");

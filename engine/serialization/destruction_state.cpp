@@ -1,4 +1,5 @@
 #include <kinetik/serialization/destruction_state.hpp>
+#include <kinetik/core/file.hpp>
 
 #include <kinetik/serialization/map_package.hpp>
 
@@ -118,7 +119,36 @@ DestructionState decodeDestructionState(std::span<const std::byte> bytes, const 
     if (state.map != map.mapId || state.revision != map.revision) {
         throw std::runtime_error{"Destruction snapshot belongs to another map or revision"};
     }
+    std::size_t index = 0;
+    for (const auto& body : map.bodies) {
+        if (!body.segment) {
+            continue;
+        }
+        if (index == state.segments.size() ||
+            !state.segments[index].matches(body.entityId, body.segment->health, state.tick)) {
+            throw std::runtime_error{"Snapshot segment does not match the map"};
+        }
+        ++index;
+    }
+    if (index != state.segments.size()) {
+        throw std::runtime_error{"Snapshot contains extra segments"};
+    }
     return state;
+}
+
+bool DestructionState::destroyed(const core::Uuid& id) const noexcept
+{
+    const auto it = std::ranges::lower_bound(segments, id, {}, &world::SegmentState::id);
+    return it != segments.end() && it->id == id && it->health == 0;
+}
+
+DestructionState readDestructionState(const std::filesystem::path& path, const MapPackage& map)
+{
+    const auto bytes = core::readBoundedFile(path, minDestructionStateBytes, maxDestructionStateBytes);
+    if (!bytes) {
+        throw std::runtime_error{"Cannot read destruction snapshot or size out of bounds"};
+    }
+    return decodeDestructionState(*bytes, map);
 }
 
 } // namespace kinetik::serialization
