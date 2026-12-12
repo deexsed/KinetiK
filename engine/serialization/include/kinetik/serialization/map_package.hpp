@@ -3,6 +3,7 @@
 #include <kinetik/serialization/collision_asset.hpp>
 #include <kinetik/serialization/mesh_material.hpp>
 #include <kinetik/world/world.hpp>
+#include <kinetik/world/surface_finish.hpp>
 
 #include <array>
 #include <compare>
@@ -36,6 +37,7 @@ struct MapInstance {
     core::Uuid entityId;
     core::Uuid assetId;
     std::array<double, 16> worldFromModel; // Column-major affine matrix, positions in metres.
+    std::optional<world::SurfaceFinish> finish = std::nullopt;
 
     bool operator==(const MapInstance&) const = default;
 };

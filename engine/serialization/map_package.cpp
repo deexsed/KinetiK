@@ -20,7 +20,7 @@
 namespace kinetik::serialization {
 namespace {
 
-constexpr std::uint16_t packageVersion = 5;
+constexpr std::uint16_t packageVersion = 6;
 constexpr std::size_t minPackageBytes = 16;
 constexpr std::size_t maxPackageMaterials = 131'072;
 constexpr auto noTexture = std::numeric_limits<std::uint32_t>::max();
@@ -132,6 +132,9 @@ void validatePackage(const MapPackage& package)
         }
         usedMeshes[static_cast<std::size_t>(mesh - package.meshes.begin())] = true;
         const auto& transform = instance.worldFromModel;
+        if (instance.finish && !world::validSurfaceFinish(*instance.finish)) {
+            throw std::runtime_error{"Invalid map surface finish"};
+        }
         if (transform[3] != 0.0 || transform[7] != 0.0 || transform[11] != 0.0 || transform[15] != 1.0 ||
             !std::ranges::all_of(transform, [](double value) {
                 return std::isfinite(value) && std::abs(value) <= std::numeric_limits<float>::max();
@@ -262,7 +265,8 @@ std::vector<std::byte> writePackage(const MapPackage& package, const Revision& r
         std::array<double, 16> transform{};
         std::ranges::transform(instance.worldFromModel, transform.begin(), canonicalNumber<double>);
         instances.emplace_back(mapfb::Uuid{wireBytes(instance.entityId)}, mapfb::Uuid{wireBytes(instance.assetId)},
-                               flatbuffers::span<const double, 16>{transform.data(), transform.size()});
+                               flatbuffers::span<const double, 16>{transform.data(), transform.size()},
+                               static_cast<std::uint8_t>(instance.finish ? 1 + static_cast<int>(*instance.finish) : 0));
     }
     std::vector<mapfb::Texture> textures;
     textures.reserve(package.textures.size());
@@ -396,6 +400,9 @@ MapPackage readPackage(const mapfb::MapPackage& source)
     for (const auto* instance : instances) {
         MapInstance decoded{readBytes(*instance->entity_id().bytes()), readBytes(*instance->asset_id().bytes()), {}};
         std::ranges::copy(*instance->world_from_model(), decoded.worldFromModel.begin());
+        if (instance->finish()) {
+            decoded.finish = static_cast<world::SurfaceFinish>(instance->finish() - 1);
+        }
         result.instances.push_back(decoded);
     }
     result.textures.reserve(textures.size());
@@ -473,7 +480,7 @@ Revision computeMapRevision(const MapPackage& client, const MapPackage& server)
     const auto clientHash = mapContentHash(writePackage(client, {}));
     const auto serverHash = mapContentHash(writePackage(server, {}));
     blake3_hasher hasher;
-    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v5");
+    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v6");
     blake3_hasher_update(&hasher, clientHash.data(), clientHash.size());
     blake3_hasher_update(&hasher, serverHash.data(), serverHash.size());
     return finishHash(hasher);

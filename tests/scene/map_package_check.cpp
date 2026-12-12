@@ -60,6 +60,13 @@ void verifyRevision(const MapPackage& client, const MapPackage& server)
             "Map targets did not share a stable revision");
 
     auto changedClient = client;
+    for (const auto finish : kinetik::world::surfaceFinishes) {
+        changedClient.instances.front().finish = finish;
+        require(revision != computeMapRevision(changedClient, server) &&
+                decodeMapPackage(encodeMapPackage(changedClient)) == changedClient,
+                "Surface finish lost from revision or roundtrip");
+    }
+    changedClient = client;
     changedClient.instances.front().worldFromModel[1] = -0.0;
     changedClient.meshes.front().materials.front().emissive[0] = -0.0f;
     require(revision == computeMapRevision(changedClient, server), "Negative zero changed the map revision");
@@ -271,6 +278,9 @@ void verifyInvalidPackages(const MapPackage& client, const MapPackage& server)
     rejectsChange(client, [](auto& package) { package.entityIds.push_back(mapId); }, "unsorted entities");
     rejectsChange(client, [](auto& package) { package.entityIds.push_back(entityId); }, "duplicate entities");
     rejectsChange(client, [](auto& package) { package.instances.front().assetId = mapId; }, "an unknown mesh");
+    rejectsChange(client, [](auto& package) {
+        package.instances.front().finish = static_cast<kinetik::world::SurfaceFinish>(255);
+    }, "an unknown surface finish");
     rejectsChange(client, [](auto& package) { package.instances.front().entityId = mapId; }, "an unknown entity");
     rejectsChange(client, [](auto& package) { package.instances.clear(); }, "an unused mesh");
     rejectsChange(client, [](auto& package) {

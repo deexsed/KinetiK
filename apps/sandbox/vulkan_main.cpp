@@ -218,7 +218,7 @@ ClientMap loadClientMap(const std::filesystem::path& directory)
         const auto resource = std::ranges::lower_bound(map.manifest.meshes, instance.assetId, {},
                                                        &serialization::MapMesh::assetId);
         const auto index = static_cast<std::size_t>(resource - map.manifest.meshes.begin());
-        map.instances.push_back({index, instance.worldFromModel});
+        map.instances.push_back({index, instance.worldFromModel, instance.finish});
         worldBounds.include(localBounds[index], instance.worldFromModel);
         map.primitives += map.meshes[index].primitives.size();
         map.triangles += map.meshes[index].indices.size() / 3;

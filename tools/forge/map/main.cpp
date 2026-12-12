@@ -30,7 +30,7 @@ using kinetik::forge::CachedVisual;
 using kinetik::core::uuidString;
 
 constexpr kinetik::forge::CompileRecipe meshRecipe{
-    "static-gltf-2", "map-visual-1+ktx-4.4.2", "kmsh-6+kmap-5", "opaque-basis-mips", "windows-x64"};
+    "static-gltf-2", "map-visual-1+ktx-4.4.2", "kmsh-6+kmap-6", "opaque-basis-mips", "windows-x64"};
 
 struct CompiledMesh {
     CachedVisual visual;
@@ -92,7 +92,7 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
             if (!matrix) {
                 throw std::runtime_error{"Cannot compile the world transform for entity " + uuidString(id)};
             }
-            client.instances.push_back({id, *asset, *matrix});
+            client.instances.push_back({id, *asset, *matrix, scene.world->surfaceFinish(entity).value()});
             meshIds.insert(*asset);
         }
     });
