@@ -30,7 +30,7 @@ using kinetik::forge::CachedVisual;
 using kinetik::core::uuidString;
 
 constexpr kinetik::forge::CompileRecipe meshRecipe{
-    "static-gltf-2", "map-visual-1+ktx-4.4.2", "kmsh-6+kmap-2", "opaque-basis-mips", "windows-x64"};
+    "static-gltf-2", "map-visual-1+ktx-4.4.2", "kmsh-6+kmap-3", "opaque-basis-mips", "windows-x64"};
 
 struct CompiledMesh {
     CachedVisual visual;
@@ -174,11 +174,12 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
     server.target = MapTarget::server;
     server.mapId = scene.id;
     server.entityIds = client.entityIds;
-    server.collisionRevision = collision.revision;
+    client.collisionRevision = server.collisionRevision = collision.revision;
     const auto revision = computeMapRevision(client, server);
     client.revision = server.revision = revision;
     writePackageFile(clientDir / "manifest.kmap", encodeMapPackage(client));
     writePackageFile(serverDir / "manifest.kmap", encodeMapPackage(server));
+    writePackageFile(clientDir / "collision.kcol", collision.bytes);
     writePackageFile(serverDir / "collision.kcol", collision.bytes);
     output.publish();
     std::clog << "meshes_rebuilt=" << meshIds.size() - reused << " meshes_reused=" << reused

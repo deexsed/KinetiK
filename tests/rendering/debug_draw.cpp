@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -61,6 +62,30 @@ void checkBox()
     }
 }
 
+void checkOrientedBox()
+{
+    constexpr Position center{5, 8, 11};
+    constexpr Position radii{1, 2, 3};
+    constexpr std::array rotation{0.0f, 0.0f, 0.6f, 0.8f};
+    DebugDraw local, world;
+    require(local.box({-1, -2, -3}, radii, color), "Local box was rejected");
+    require(world.orientedBox(center, radii, rotation, color), "Oriented box was rejected");
+    require(world.vertices().size() == 24, "Oriented box must emit twelve lines");
+    for (std::size_t index = 0; index < world.vertices().size(); ++index) {
+        // The unit quaternion rotates XY by cos = 0.28, sin = 0.96.
+        const auto& [x, y, z] = local.vertices()[index].position;
+        const Position expected{5 + 0.28f * x - 0.96f * y, 8 + 0.96f * x + 0.28f * y, 11 + z};
+        const auto& vertex = world.vertices()[index];
+        require(std::ranges::equal(vertex.position, expected, [](float a, float b) { return std::abs(a - b) < 2e-6f; }),
+                "Oriented box changed local extent, rotation or world centre");
+        require(vertex.colorLinear == color, "Oriented box lost its color");
+    }
+    world.clear();
+    require(world.orientedBox({}, radii, {0.5f, 0.5f, 0.5f, 0.5f}, color), "XYZ rotation was rejected");
+    require(world.vertices()[0].position == Position{-3, -1, -2} &&
+            world.vertices()[1].position == Position{-3, 1, -2}, "XYZ rotation moved an edge to the wrong axis");
+}
+
 void checkInvalidInputs()
 {
     constexpr float infinity = std::numeric_limits<float>::infinity();
@@ -75,6 +100,14 @@ void checkInvalidInputs()
     require(!draw.box({-infinity, -2.0f, -3.0f}, upper, color), "Box accepted an infinite corner");
     require(!draw.box(upper, lower, color), "Box accepted inverted extents");
     require(!draw.box(lower, {4.0f, 5.0f, -3.0f}, color), "Box accepted a zero extent");
+    constexpr std::array identity{0.0f, 0.0f, 0.0f, 1.0f};
+    require(!draw.orientedBox(lower, upper, {}, color), "Zero quaternion was accepted");
+    require(!draw.orientedBox(lower, upper, {0, 0, nan, 1}, color), "NaN rotation was accepted");
+    require(!draw.orientedBox(lower, {1, 0, 3}, identity, color), "Zero half-extent was accepted");
+    require(!draw.orientedBox(lower, {1, infinity, 3}, identity, color), "Infinite half-extent was accepted");
+    require(!draw.orientedBox({nan, 2, 3}, upper, identity, color), "NaN centre was accepted");
+    constexpr float largest = std::numeric_limits<float>::max();
+    require(!draw.orientedBox({largest, 0, 0}, {largest, 1, 1}, identity, color), "Box overflowed the GPU range");
     const auto vertices = draw.vertices();
     require(vertices.size() == 2 && vertices[0].position == lower && vertices[1].position == upper,
             "Rejecting invalid input changed the stored line");
@@ -93,6 +126,7 @@ void checkCapacity()
     fillTo(maxDebugVertices - boxVertexCount + 2);
     const auto originalSize = draw.vertices().size();
     require(!draw.box(lower, upper, color), "Box fit with fewer than twelve free edge slots");
+    require(!draw.orientedBox(lower, upper, {0, 0, 0, 1}, color), "Oriented box exceeded line capacity");
     require(draw.vertices().size() == originalSize, "Capacity failure added a partial box");
     fillTo(maxDebugVertices);
     require(!draw.line(lower, upper, color), "Line exceeded batch capacity");
@@ -111,6 +145,7 @@ int main() try
 {
     checkLine();
     checkBox();
+    checkOrientedBox();
     checkInvalidInputs();
     checkCapacity();
     std::cout << "Debug line batch geometry and validation passed\n";

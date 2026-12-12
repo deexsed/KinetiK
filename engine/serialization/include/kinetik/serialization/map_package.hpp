@@ -7,7 +7,6 @@
 #include <compare>
 #include <cstddef>
 #include <filesystem>
-#include <optional>
 #include <span>
 #include <vector>
 
@@ -43,7 +42,7 @@ struct MapPackage {
     core::Uuid mapId;
     Revision revision;
     std::vector<core::Uuid> entityIds;
-    std::optional<Revision> collisionRevision;
+    Revision collisionRevision;
     std::vector<MapMesh> meshes;
     std::vector<MapInstance> instances;
     std::vector<MapTexture> textures;
@@ -61,7 +60,7 @@ inline constexpr std::size_t maxMapClientResourceBytes = 512 * 1024 * 1024;
 // and ascending instance entity UUIDs. Textures are unique and ordered by
 // digest, then role. Every texture is referenced by a material slot with the
 // same role. The texture digest names the associated compiled file.
-// Only server packets carry a collision revision. Only client packets carry
+// Both targets carry the same collision revision. Only client packets carry
 // mesh resources, render instances, materials and textures.
 // Invalid input and I/O failures throw std::runtime_error.
 [[nodiscard]] Revision mapContentHash(std::span<const std::byte> bytes) noexcept;
@@ -71,5 +70,8 @@ inline constexpr std::size_t maxMapClientResourceBytes = 512 * 1024 * 1024;
 [[nodiscard]] std::vector<std::byte> encodeMapPackage(const MapPackage& package);
 [[nodiscard]] MapPackage decodeMapPackage(std::span<const std::byte> bytes);
 [[nodiscard]] MapPackage readMapPackage(const std::filesystem::path& path);
+// Reads collision.kcol from the package directory. Checks identity, revision
+// and ownership against a validated manifest before returning any boxes.
+[[nodiscard]] CollisionAsset readMapCollision(const std::filesystem::path& directory, const MapPackage& manifest);
 
 } // namespace kinetik::serialization

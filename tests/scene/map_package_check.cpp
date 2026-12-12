@@ -69,10 +69,39 @@ void verifyRevision(const MapPackage& client, const MapPackage& server)
 
     auto changedServer = server;
     changedServer.collisionRevision = mapContentHash(entityId);
-    require(revision != computeMapRevision(client, changedServer), "Server collision did not affect the map revision");
+    expectRejected([&] { static_cast<void>(computeMapRevision(client, changedServer)); }, "different collision revisions");
+    changedClient = client;
+    changedClient.collisionRevision = changedServer.collisionRevision;
+    require(revision != computeMapRevision(changedClient, changedServer), "Collision did not affect the map revision");
+    changedServer = server;
     changedServer.entityIds.clear();
     expectRejected([&] { static_cast<void>(computeMapRevision(client, changedServer)); }, "different entity tables");
     expectRejected([&] { static_cast<void>(computeMapRevision(server, client)); }, "swapped map targets");
+}
+
+void verifyCollision(const std::filesystem::path& directory, MapPackage client, MapPackage server)
+{
+    const std::array boxes{StaticBox{entityId, {4, 5, 6}, {1, 2, 3}, {0, 0, 0.6f, 0.8f}}};
+    const auto encoded = encodeCollisionAsset(mapId, boxes);
+    std::ofstream file{directory / "collision.kcol", std::ios::binary | std::ios::trunc};
+    file.write(reinterpret_cast<const char*>(encoded.bytes.data()), static_cast<std::streamsize>(encoded.bytes.size()));
+    file.close();
+    require(static_cast<bool>(file), "Cannot write KCOL fixture");
+    client.collisionRevision = server.collisionRevision = encoded.revision;
+    client.revision = server.revision = computeMapRevision(client, server);
+    for (const auto* target : {&client, &server}) {
+        const auto manifest = decodeMapPackage(encodeMapPackage(*target));
+        require(std::ranges::equal(readMapCollision(directory, manifest).boxes, boxes), "Collider transform changed");
+        auto different = manifest;
+        different.mapId = assetId;
+        expectRejected([&] { static_cast<void>(readMapCollision(directory, different)); }, "a foreign map", "identity");
+        different = manifest;
+        different.collisionRevision.front() ^= std::byte{1};
+        expectRejected([&] { static_cast<void>(readMapCollision(directory, different)); }, "a stale collision", "revision");
+        different = manifest;
+        different.entityIds.clear();
+        expectRejected([&] { static_cast<void>(readMapCollision(directory, different)); }, "an orphan box", "unknown entity");
+    }
 }
 
 void verifyRoundtrip(const std::filesystem::path& path, const MapPackage& client, const MapPackage& server)
@@ -124,8 +153,8 @@ void verifyInvalidPackages(const MapPackage& client, const MapPackage& server)
         package.instances.front().worldFromModel[9] = std::numeric_limits<double>::infinity();
     }, "a non-finite transform");
     rejectsChange(client, [](auto& package) { package.instances.front().worldFromModel[15] = 0; }, "a non-affine transform");
-    rejectsChange(client, [](auto& package) { package.collisionRevision = package.revision; }, "collision in a client package");
-    rejectsChange(server, [](auto& package) { package.collisionRevision.reset(); }, "missing server collision");
+    rejectsChange(client, [](auto& package) { package.collisionRevision = {}; }, "missing client collision");
+    rejectsChange(server, [](auto& package) { package.collisionRevision = {}; }, "missing server collision");
     rejectsChange(server, [&client](auto& package) { package.meshes = client.meshes; }, "a mesh in a server package");
     rejectsChange(server, [&client](auto& package) { package.textures = client.textures; }, "a texture in a server package");
     rejectsChange(client, [](auto& package) { package.target = static_cast<MapTarget>(3); }, "an unknown target");
@@ -155,7 +184,7 @@ void verifyInvalidPackages(const MapPackage& client, const MapPackage& server)
 
 void verifyEntityLimit(const Revision& revision)
 {
-    MapPackage full{MapTarget::client, mapId, revision, {}, {}, {}, {}, {}};
+    MapPackage full{MapTarget::client, mapId, revision, {}, mapContentHash(assetId), {}, {}, {}};
     const auto meshHash = mapContentHash(assetId);
     for (std::size_t i = 1; i <= maxMapEntities; ++i) {
         const Uuid id{std::byte(i / 256), std::byte(i % 256)};
@@ -184,12 +213,13 @@ int main(int argc, char** argv) try
                                            {sharedColorHash, TextureRole::emissive},
                                            {metallicRoughnessHash, TextureRole::metallicRoughness},
                                            {normalHash, TextureRole::normal}};
-    MapPackage client{MapTarget::client, mapId, {}, {entityId}, {},
+    MapPackage client{MapTarget::client, mapId, {}, {entityId}, mapContentHash(assetId),
                       {{assetId, mapContentHash(mapId), {material, MeshMaterial{}}}},
                       {{entityId, assetId, transform}}, textures};
     MapPackage server{MapTarget::server, mapId, {}, {entityId}, mapContentHash(assetId), {}, {}, {}};
     client.revision = server.revision = computeMapRevision(client, server);
     verifyRevision(client, server);
+    verifyCollision(directory, client, server);
     verifyRoundtrip(directory / std::filesystem::path{u8"Пакет карты 🧪.kmap"}, client, server);
     verifyInvalidPackages(client, server);
     verifyEntityLimit(client.revision);

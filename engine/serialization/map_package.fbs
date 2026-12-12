@@ -55,7 +55,7 @@ table MapPackage {
   revision:Digest (required);
   checksum:Digest (required);
   entity_ids:[Uuid] (required);
-  collision_revision:Digest;
+  collision_revision:Digest (required);
   meshes:[Mesh] (required);
   instances:[Instance] (required);
   textures:[Texture] (required);

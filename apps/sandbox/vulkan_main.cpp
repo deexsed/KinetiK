@@ -1,4 +1,5 @@
 #include <kinetik/core/file.hpp>
+#include <kinetik/rendering/debug_draw.hpp>
 #include <kinetik/rendering/editor_camera.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
@@ -104,6 +105,15 @@ struct Bounds {
     std::array<double, 3> minimum{infinity, infinity, infinity};
     std::array<double, 3> maximum{-infinity, -infinity, -infinity};
 
+    void include(const std::array<float, 3>& position)
+    {
+        for (std::size_t axis = 0; axis < position.size(); ++axis) {
+            const auto value = static_cast<double>(position[axis]);
+            minimum[axis] = std::min(minimum[axis], value);
+            maximum[axis] = std::max(maximum[axis], value);
+        }
+    }
+
     void include(const Bounds& local, const std::array<double, 16>& worldFromModel)
     {
         for (std::size_t row = 0; row < 3; ++row) {
@@ -130,6 +140,7 @@ struct ClientMap {
     std::vector<serialization::Mesh> meshes;
     std::vector<serialization::MeshTexture> textures;
     std::vector<SolidMeshInstance> instances;
+    kinetik::rendering::DebugDraw colliders;
     std::array<float, 3> centre{};
     double radius{};
     std::uint64_t primitives{};
@@ -153,6 +164,14 @@ ClientMap loadClientMap(const std::filesystem::path& directory)
     if (map.manifest.target != serialization::MapTarget::client) {
         throw std::runtime_error{"Sandbox needs a client map package"};
     }
+    static_assert(serialization::maxCollisionBoxes * kinetik::rendering::debugBoxVertices <=
+                  kinetik::rendering::maxDebugVertices);
+    const auto collision = serialization::readMapCollision(directory, map.manifest);
+    for (const auto& box : collision.boxes) {
+        if (!map.colliders.orientedBox(box.center, box.halfExtents, box.rotation, {0.08f, 1.0f, 0.52f, 1.0f})) {
+            throw std::runtime_error{"Cannot draw the map collider for " + uuidString(box.id)};
+        }
+    }
 
     std::vector<Bounds> localBounds;
     localBounds.reserve(map.manifest.meshes.size());
@@ -173,12 +192,7 @@ ClientMap loadClientMap(const std::filesystem::path& directory)
         auto& mesh = map.meshes.emplace_back(serialization::readMesh(stream));
         auto& bounds = localBounds.emplace_back();
         for (const auto index : mesh.indices) {
-            const auto& position = mesh.vertices[index].position;
-            for (std::size_t axis = 0; axis < 3; ++axis) {
-                const auto value = static_cast<double>(position[axis]);
-                bounds.minimum[axis] = std::min(bounds.minimum[axis], value);
-                bounds.maximum[axis] = std::max(bounds.maximum[axis], value);
-            }
+            bounds.include(mesh.vertices[index].position);
         }
     }
 
@@ -206,7 +220,11 @@ ClientMap loadClientMap(const std::filesystem::path& directory)
         map.primitives += map.meshes[index].primitives.size();
         map.triangles += map.meshes[index].indices.size() / 3;
     }
-    if (!map.instances.empty()) {
+    // Include collider-only entities in the initial view. F3 must not move the camera.
+    for (const auto& vertex : map.colliders.vertices()) {
+        worldBounds.include(vertex.position);
+    }
+    if (!map.instances.empty() || !map.colliders.vertices().empty()) {
         std::array<double, 3> extent{};
         for (std::size_t axis = 0; axis < 3; ++axis) {
             const auto low = worldBounds.minimum[axis];
@@ -411,6 +429,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     bool exerciseKey = false;
     unsigned exerciseClicks = 0;
     unsigned debugToggles = 0;
+    unsigned colliderFrames = 0;
     bool debugDraw = options.debugDraw;
     const auto windowId = SDL_GetWindowID(window);
     unsigned rendered = 0;
@@ -480,7 +499,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             if (map) {
                 map->upload(*next.renderer);
                 const auto aspect = static_cast<float>(next.extent.width) / static_cast<float>(next.extent.height);
-                if (!map->instances.empty()) {
+                if (map->radius > 0.0) {
                     (void)mapCamera.frameSphere(map->centre, map->radius, aspect);
                 }
                 mapViewProjection = mapCamera.viewProjection(aspect);
@@ -510,11 +529,16 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         commands.resetQueryPool(*queries, 0, 2);
         commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries, 0);
         const auto& target = swapchain->images.at(index);
-        const auto guides = debugDraw && !map ? kinetik::rendering::triangleSceneDebugVertices()
-                                      : std::span<const kinetik::rendering::DebugVertex>{};
+        std::span<const kinetik::rendering::DebugVertex> guides;
+        if (debugDraw) {
+            guides = map ? map->colliders.vertices() : kinetik::rendering::triangleSceneDebugVertices();
+        }
         if (map) {
             swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent,
                                         mapViewProjection, guides, map->instances);
+            if (!guides.empty()) {
+                ++colliderFrames;
+            }
         } else {
             swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent, guides);
         }
@@ -587,6 +611,12 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         std::cout << "input_debug_toggles=" << debugToggles << '\n';
         if (exerciseClicks != 1 || !exerciseKey || debugToggles != 2 || debugDraw != options.debugDraw) {
             throw std::runtime_error{"SDL input exercise failed"};
+        }
+        if (map && !map->colliders.vertices().empty()) {
+            std::println("collider_frames={} collider_vertices={}", colliderFrames, map->colliders.vertices().size());
+            if (colliderFrames != (options.debugDraw ? rendered - 8 : 8)) {
+                throw std::runtime_error{"F3 did not toggle the collision overlay on the expected frames"};
+            }
         }
     }
     frameMs.report("frame");

@@ -20,7 +20,7 @@
 namespace kinetik::serialization {
 namespace {
 
-constexpr std::uint16_t packageVersion = 2;
+constexpr std::uint16_t packageVersion = 3;
 constexpr std::size_t minPackageBytes = 16;
 constexpr std::size_t maxPackageMaterials = 131'072;
 constexpr auto noTexture = std::numeric_limits<std::uint32_t>::max();
@@ -44,14 +44,16 @@ void validatePackage(const MapPackage& package)
         !canonicalIds(package.entityIds, std::identity{})) {
         throw std::runtime_error{"Invalid map or entity UUID table"};
     }
+    if (package.collisionRevision == Revision{}) {
+        throw std::runtime_error{"Map collision revision must be nonzero"};
+    }
     if (package.target == MapTarget::server) {
-        if (!package.collisionRevision || *package.collisionRevision == Revision{} ||
-            !package.meshes.empty() || !package.instances.empty() || !package.textures.empty()) {
+        if (!package.meshes.empty() || !package.instances.empty() || !package.textures.empty()) {
             throw std::runtime_error{"Invalid server map package contents"};
         }
         return;
     }
-    if (package.target != MapTarget::client || package.collisionRevision ||
+    if (package.target != MapTarget::client ||
         package.meshes.size() > maxMapEntities || package.instances.size() > maxMapEntities ||
         package.textures.size() > maxMapTextures ||
         !canonicalIds(package.meshes, &MapMesh::assetId) ||
@@ -222,15 +224,14 @@ std::vector<std::byte> writePackage(const MapPackage& package, const Revision& r
     const mapfb::Uuid mapId{wireBytes(package.mapId)};
     const mapfb::Digest mapRevision{wireBytes(revision)};
     const mapfb::Digest checksum{};
-    const auto collisionRevision = package.collisionRevision
-        ? std::optional{mapfb::Digest{wireBytes(*package.collisionRevision)}} : std::nullopt;
+    const mapfb::Digest collisionRevision{wireBytes(package.collisionRevision)};
     const auto target = package.target == MapTarget::server ? mapfb::Target::Server : mapfb::Target::Client;
     const auto wireEntities = builder.CreateVectorOfStructs(entityIds);
     const auto wireMeshes = builder.CreateVector(meshes);
     const auto wireInstances = builder.CreateVectorOfStructs(instances);
     const auto wireTextures = builder.CreateVectorOfStructs(textures);
     const auto root = mapfb::CreateMapPackage(builder, packageVersion, target, &mapId, &mapRevision, &checksum,
-                                              wireEntities, collisionRevision ? &*collisionRevision : nullptr,
+                                              wireEntities, &collisionRevision,
                                               wireMeshes, wireInstances, wireTextures);
     mapfb::FinishSizePrefixedMapPackageBuffer(builder, root);
     if (builder.GetSize() > maxMapPackageBytes) {
@@ -279,9 +280,7 @@ MapPackage readPackage(const mapfb::MapPackage& source)
     if (result.revision == Revision{}) {
         throw std::runtime_error{"Map package revision must be nonzero"};
     }
-    if (const auto* collision = source.collision_revision()) {
-        result.collisionRevision = readBytes(*collision->bytes());
-    }
+    result.collisionRevision = readBytes(*source.collision_revision()->bytes());
     const auto& entityIds = *source.entity_ids();
     const auto& meshes = *source.meshes();
     const auto& instances = *source.instances();
@@ -336,15 +335,16 @@ Revision mapContentHash(std::span<const std::byte> bytes) noexcept
 Revision computeMapRevision(const MapPackage& client, const MapPackage& server)
 {
     if (client.target != MapTarget::client || server.target != MapTarget::server ||
-        client.mapId != server.mapId || client.entityIds != server.entityIds) {
-        throw std::runtime_error{"Client and server map metadata must describe the same map and entities"};
+        client.mapId != server.mapId || client.entityIds != server.entityIds ||
+        client.collisionRevision != server.collisionRevision) {
+        throw std::runtime_error{"Client and server metadata must describe the same map, entities and collision"};
     }
     validatePackage(client);
     validatePackage(server);
     const auto clientHash = mapContentHash(writePackage(client, {}));
     const auto serverHash = mapContentHash(writePackage(server, {}));
     blake3_hasher hasher;
-    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v2");
+    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v3");
     blake3_hasher_update(&hasher, clientHash.data(), clientHash.size());
     blake3_hasher_update(&hasher, serverHash.data(), serverHash.size());
     return finishHash(hasher);
@@ -398,6 +398,20 @@ MapPackage readMapPackage(const std::filesystem::path& path)
         throw std::runtime_error{"Cannot read map package within the size limit"};
     }
     return decodeMapPackage(*bytes);
+}
+
+CollisionAsset readMapCollision(const std::filesystem::path& directory, const MapPackage& manifest)
+{
+    auto collision = readCollisionAsset(directory / "collision.kcol");
+    if (collision.mapId != manifest.mapId || collision.revision != manifest.collisionRevision) {
+        throw std::runtime_error{"Map collision identity or revision does not match the manifest"};
+    }
+    for (const auto& box : collision.boxes) {
+        if (!std::ranges::binary_search(manifest.entityIds, box.id)) {
+            throw std::runtime_error{"Map collision references an unknown entity"};
+        }
+    }
+    return collision;
 }
 
 } // namespace kinetik::serialization

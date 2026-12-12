@@ -4,7 +4,6 @@
 #include <kinetik/serialization/collision_asset.hpp>
 #include <kinetik/serialization/map_package.hpp>
 
-#include <algorithm>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -33,16 +32,7 @@ int main(int argc, char** argv) try
             if (map.target != MapTarget::server) {
                 throw std::runtime_error{"Expected a server map package"};
             }
-            const auto collision = readCollisionAsset(path / "collision.kcol");
-            if (collision.mapId != map.mapId || !map.collisionRevision ||
-                collision.revision != *map.collisionRevision) {
-                throw std::runtime_error{"Map collision identity or revision does not match the manifest"};
-            }
-            for (const auto& box : collision.boxes) {
-                if (!std::ranges::binary_search(map.entityIds, box.id)) {
-                    throw std::runtime_error{"Map collision references an unknown entity"};
-                }
-            }
+            const auto collision = readMapCollision(path, map);
             std::cout << "map=" << uuidString(map.mapId) << " revision=" << revisionHex(map.revision)
                       << " objects=" << map.entityIds.size() << " static_boxes=" << collision.boxes.size() << '\n';
             for (const auto& id : map.entityIds) {

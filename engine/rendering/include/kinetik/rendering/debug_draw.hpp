@@ -4,12 +4,16 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <type_traits>
+#include <vector>
 
 namespace kinetik::rendering {
 
-inline constexpr std::size_t maxDebugVertices = 2048;
+// Retain room for editor guides alongside a full map of box colliders.
+inline constexpr std::size_t debugBoxVertices = 24;
+inline constexpr std::size_t maxDebugVertices = 2048 + 4096 * debugBoxVertices;
 
 struct DebugVertex {
     std::array<float, 3> position;
@@ -21,35 +25,79 @@ static_assert(offsetof(DebugVertex, colorLinear) == 12 && sizeof(DebugVertex) ==
 
 // Stores independent line pairs with positions in metres and linear RGBA in [0, 1].
 // Access and mutation must be serialized by the caller. Views are borrowed until clear or mutation.
+// Storage grows on demand and is reused across frames. Allocation failure propagates.
 class DebugDraw final {
+    using Position = std::array<float, 3>;
+    using Corners = std::array<Position, 8>;
+
 public:
     // Returns false for invalid input or insufficient capacity, leaving the batch untouched.
     [[nodiscard]] bool line(const std::array<float, 3>& from, const std::array<float, 3>& to,
-                            const std::array<float, 4>& colorLinear) noexcept
+                            const std::array<float, 4>& colorLinear)
     {
-        if (maxDebugVertices - size_ < 2 || !finite(from) || !finite(to) || !validColor(colorLinear)) {
+        if (maxDebugVertices - storage_.size() < 2 || !finite(from) || !finite(to) || !validColor(colorLinear)) {
             return false;
         }
-        appendLine(from, to, colorLinear);
+        storage_.insert(storage_.end(), {{from, colorLinear}, {to, colorLinear}});
         return true;
     }
 
     // Adds the twelve edges of an axis-aligned box. Each extent must be strictly positive.
     // Returns false for invalid input or insufficient capacity, leaving the batch untouched.
     [[nodiscard]] bool box(const std::array<float, 3>& min, const std::array<float, 3>& max,
-                           const std::array<float, 4>& colorLinear) noexcept
+                           const std::array<float, 4>& colorLinear)
     {
-        constexpr std::array<std::array<std::size_t, 2>, 12> edges{{
-            {0, 1}, {1, 2}, {2, 3}, {3, 0},
-            {4, 5}, {5, 6}, {6, 7}, {7, 4},
-            {0, 4}, {1, 5}, {2, 6}, {3, 7},
-        }};
-        if (maxDebugVertices - size_ < 2 * edges.size() || !finite(min) || !finite(max) ||
-            min[0] >= max[0] || min[1] >= max[1] || min[2] >= max[2] || !validColor(colorLinear)) {
+        if (!finite(min) || !finite(max) || min[0] >= max[0] || min[1] >= max[1] || min[2] >= max[2]) {
             return false;
         }
+        return appendBox(corners(min, max), colorLinear);
+    }
 
-        const std::array<std::array<float, 3>, 8> corners{{
+    // World-space centre, positive half-extents in metres and unit XYZW rotation.
+    // Rejects invalid input, overflow or capacity failure without adding partial edges.
+    [[nodiscard]] bool orientedBox(const Position& center, const Position& halfExtents,
+                                   const std::array<float, 4>& rotation, const std::array<float, 4>& colorLinear)
+    {
+        double normSquared = 0;
+        for (const double value : rotation) {
+            normSquared += value * value;
+        }
+        if (!(std::abs(normSquared - 1.0) <= 1e-6) || !finite(center) || !finite(halfExtents) ||
+            std::ranges::any_of(halfExtents, [](float value) { return value <= 0; })) {
+            return false;
+        }
+        const auto& [x, y, z] = halfExtents;
+        auto points = corners({-x, -y, -z}, halfExtents);
+        // Rotate by q * p * inverse(q), compensating for float rounding in a unit quaternion.
+        const auto cross = [i = double{rotation[0]}, j = double{rotation[1]}, k = double{rotation[2]}](const auto& p) {
+            return std::array{
+                j * p[2] - k * p[1],
+                k * p[0] - i * p[2],
+                i * p[1] - j * p[0]};
+        };
+        for (auto& point : points) {
+            const auto first = cross(point);
+            const auto second = cross(first);
+            for (std::size_t axis = 0; axis < point.size(); ++axis) {
+                const auto rotated = point[axis] + (2.0 / normSquared) * (rotation[3] * first[axis] + second[axis]);
+                const auto world = center[axis] + rotated;
+                if (std::abs(world) > std::numeric_limits<float>::max()) {
+                    return false;
+                }
+                point[axis] = static_cast<float>(world);
+            }
+        }
+        return appendBox(points, colorLinear);
+    }
+
+    [[nodiscard]] std::span<const DebugVertex> vertices() const noexcept { return storage_; }
+
+    void clear() noexcept { storage_.clear(); }
+
+private:
+    static Corners corners(const Position& min, const Position& max) noexcept
+    {
+        return {{
             min,
             {max[0], min[1], min[2]},
             {max[0], max[1], min[2]},
@@ -59,20 +107,25 @@ public:
             max,
             {min[0], max[1], max[2]},
         }};
-        for (const auto& [from, to] : edges) {
-            appendLine(corners[from], corners[to], colorLinear);
+    }
+
+    bool appendBox(const Corners& points, const std::array<float, 4>& colorLinear)
+    {
+        constexpr std::array<std::size_t, debugBoxVertices> indices{
+            0, 1, 1, 2, 2, 3, 3, 0,
+            4, 5, 5, 6, 6, 7, 7, 4,
+            0, 4, 1, 5, 2, 6, 3, 7};
+        if (maxDebugVertices - storage_.size() < indices.size() || !validColor(colorLinear)) {
+            return false;
         }
+        std::array<DebugVertex, indices.size()> vertices;
+        std::ranges::transform(indices, vertices.begin(), [&](auto index) {
+            return DebugVertex{points[index], colorLinear};
+        });
+        storage_.insert(storage_.end(), vertices.begin(), vertices.end());
         return true;
     }
 
-    [[nodiscard]] std::span<const DebugVertex> vertices() const noexcept
-    {
-        return {storage_.data(), size_};
-    }
-
-    void clear() noexcept { size_ = 0; }
-
-private:
     static bool finite(const std::array<float, 3>& position) noexcept
     {
         return std::ranges::all_of(position, [](float value) { return std::isfinite(value); });
@@ -83,15 +136,7 @@ private:
         return std::ranges::all_of(colorLinear, [](float value) { return value >= 0.0f && value <= 1.0f; });
     }
 
-    void appendLine(const std::array<float, 3>& from, const std::array<float, 3>& to,
-                    const std::array<float, 4>& colorLinear) noexcept
-    {
-        storage_[size_++] = {from, colorLinear};
-        storage_[size_++] = {to, colorLinear};
-    }
-
-    std::array<DebugVertex, maxDebugVertices> storage_{};
-    std::size_t size_{};
+    std::vector<DebugVertex> storage_;
 };
 
 } // namespace kinetik::rendering

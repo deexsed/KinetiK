@@ -3,6 +3,7 @@
 #include "host_buffer.hpp"
 #include "shader_module.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <stdexcept>
 
@@ -10,7 +11,7 @@ namespace kinetik::rendering::detail {
 namespace {
 
 constexpr auto bufferSize = maxDebugVertices * sizeof(DebugVertex);
-static_assert(bufferSize <= 65536 && sizeof(DebugVertex) % 4 == 0);
+static_assert(sizeof(DebugVertex) % 4 == 0);
 
 } // namespace
 
@@ -72,7 +73,12 @@ void DebugLinePass::recordUpload(vk::CommandBuffer commands, std::span<const Deb
     const vk::BufferMemoryBarrier beforeCopy{vertexRead | transferWrite, transferWrite,
         VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, *vertexBuffer_, 0, bytes};
     commands.pipelineBarrier(vertexStage | transferStage, transferStage, {}, {}, beforeCopy, {});
-    commands.updateBuffer(*vertexBuffer_, 0, bytes, vertices.data());
+    // vkCmdUpdateBuffer accepts at most 64 KiB per call, in whole 32-bit words.
+    constexpr std::size_t chunkBytes = 65'536;
+    const auto data = std::as_bytes(vertices);
+    for (std::size_t offset = 0; offset < bytes; offset += chunkBytes) {
+        commands.updateBuffer(*vertexBuffer_, offset, std::min(bytes - offset, chunkBytes), data.data() + offset);
+    }
     const vk::BufferMemoryBarrier afterCopy{transferWrite, vertexRead,
         VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, *vertexBuffer_, 0, bytes};
     commands.pipelineBarrier(transferStage, vertexStage, {}, {}, afterCopy, {});
