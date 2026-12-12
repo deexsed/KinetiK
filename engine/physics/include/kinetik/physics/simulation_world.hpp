@@ -4,6 +4,7 @@
 #include <kinetik/world/world.hpp>
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -11,6 +12,19 @@
 namespace kinetik::physics {
 
 class JoltRuntime;
+
+struct SegmentState {
+    core::Uuid id;
+    std::uint32_t health;
+    bool operator==(const SegmentState&) const = default;
+};
+
+// One authoritative change per affected segment per tick, sorted by UUID.
+// Zero remaining health marks the unique transition to a destroyed segment.
+struct SegmentChange {
+    core::SimulationTicks tick;
+    SegmentState remaining;
+};
 
 enum class ContactPhase { begin, persist, end };
 
@@ -61,6 +75,13 @@ public:
     [[nodiscard]] core::SimulationTicks elapsed() const noexcept;
     [[nodiscard]] std::span<const BodyState> bodies() const noexcept;
     [[nodiscard]] std::span<const ContactEvent> contacts() const noexcept;
+    [[nodiscard]] std::span<const SegmentState> segments() const noexcept;
+    [[nodiscard]] std::span<const SegmentChange> segmentChanges() const noexcept;
+
+    // Owner-thread input, after gameplay authorization. Damage accumulates
+    // until the next tick without altering the current geometry. Rejects zero,
+    // unknown segments and segments that are already exhausted.
+    [[nodiscard]] bool queueDamage(const core::Uuid& id, std::uint32_t amount);
 
     // Synchronous closest-hit queries on the owner thread. The box keeps its
     // orientation throughout the sweep. A miss returns nullopt. Invalid inputs

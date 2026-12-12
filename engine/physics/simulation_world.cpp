@@ -94,6 +94,10 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
     core::SimulationTicks time{};
     std::vector<BodyState> states;
     std::vector<Binding> bindings;
+    std::vector<SegmentState> segments;
+    std::vector<std::uint32_t> pendingDamage;
+    std::vector<SegmentChange> changes;
+    bool hasDamage = false;
     std::map<std::pair<core::Uuid, core::Uuid>, JPH::Ref<JPH::TwoBodyConstraint>> constraints;
     std::vector<ContactEvent> events;
     std::array<core::Uuid, maxBodies> ids{};
@@ -156,6 +160,9 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
         std::map<world::BoxHalfExtents, JPH::RefConst<JPH::Shape>> shapes;
         for (auto& state : states) {
             const auto entity = scene->find(state.id).value();
+            if (const auto segment = scene->destructibleSegment(entity).value()) {
+                segments.push_back({state.id, segment->health});
+            }
             validateColliderHierarchy(*scene, entity);
             const auto matrix = scene->worldMatrix(entity);
             if (!matrix) {
@@ -194,6 +201,8 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
             ids[id.GetIndex()] = state.id;
             state.active = system.GetBodyInterface().IsActive(id);
         }
+        pendingDamage.resize(segments.size());
+        changes.reserve(segments.size());
         if (!bindings.empty()) {
             system.OptimizeBroadPhase();
         }
@@ -227,9 +236,85 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
         record(pair.GetBody1ID(), pair.GetBody2ID(), ContactPhase::end);
     }
 
+    void removeSegment(const Binding& binding)
+    {
+        // Preserve Transform and identity so children and references remain valid.
+        const auto& [entity, body] = binding;
+        scene->setDestructibleSegment(entity, std::nullopt).value();
+        scene->setRigidBody(entity, std::nullopt).value();
+        scene->setBoxCollider(entity, std::nullopt).value();
+        scene->setMeshAsset(entity, std::nullopt).value();
+
+        JPH::AABox bounds;
+        {
+            const JPH::BodyLockRead lock{system.GetBodyLockInterface(), body};
+            if (!lock.Succeeded()) {
+                throw std::runtime_error{"Missing segment body"};
+            }
+            bounds = lock.GetBody().GetWorldSpaceBounds();
+        }
+        auto& bodies = system.GetBodyInterface();
+        bodies.RemoveBody(body);
+        bodies.DestroyBody(body);
+        // Removing a static support does not wake the bodies resting on it.
+        bounds.ExpandBy(JPH::Vec3::sReplicate(system.GetPhysicsSettings().mSpeculativeContactDistance));
+        bodies.ActivateBodiesInAABox(bounds, {}, JPH::SpecifiedObjectLayerFilter{moving});
+    }
+
+    void applyDamage()
+    {
+        changes.clear();
+        if (!hasDamage) {
+            return;
+        }
+        hasDamage = false;
+        bool destroyed = false;
+        for (std::size_t i = 0; i < segments.size(); ++i) {
+            if (pendingDamage[i] == 0) {
+                continue;
+            }
+            auto& state = segments[i];
+            state.health -= pendingDamage[i];
+            pendingDamage[i] = 0;
+            changes.push_back({time + core::simulationStep, state});
+            destroyed |= state.health == 0;
+        }
+        if (!destroyed) {
+            return;
+        }
+        const auto broken = [&](const core::Uuid& id) {
+            const auto it = std::ranges::lower_bound(segments, id, {}, &SegmentState::id);
+            return it != segments.end() && it->id == id && it->health == 0;
+        };
+        std::erase_if(constraints, [&](const auto& entry) {
+            if (!broken(entry.first.first) && !broken(entry.first.second)) {
+                return false;
+            }
+            system.GetBodyInterface().ActivateConstraint(entry.second.GetPtr());
+            system.RemoveConstraint(entry.second.GetPtr());
+            return true;
+        });
+        // Both tables are in UUID order. Compact once even on mass destruction.
+        std::size_t kept = 0;
+        for (std::size_t i = 0; i < states.size(); ++i) {
+            if (broken(states[i].id)) {
+                removeSegment(bindings[i]);
+                continue;
+            }
+            if (i != kept) {
+                bindings[kept] = bindings[i];
+                states[kept] = states[i];
+            }
+            ++kept;
+        }
+        bindings.resize(kept);
+        states.resize(kept);
+    }
+
     void step()
     {
         events.clear();
+        applyDamage();
         if (system.Update(core::simulationStepSeconds, 1, &temporary, &jobs) != JPH::EPhysicsUpdateError::None ||
             overflow) {
             throw std::runtime_error{"Physics step exceeded contact capacity"};
@@ -270,6 +355,24 @@ const world::World& SimulationWorld::world() const noexcept { return *impl_->sce
 core::SimulationTicks SimulationWorld::elapsed() const noexcept { return impl_->time; }
 std::span<const BodyState> SimulationWorld::bodies() const noexcept { return impl_->states; }
 std::span<const ContactEvent> SimulationWorld::contacts() const noexcept { return impl_->events; }
+std::span<const SegmentState> SimulationWorld::segments() const noexcept { return impl_->segments; }
+std::span<const SegmentChange> SimulationWorld::segmentChanges() const noexcept { return impl_->changes; }
+
+bool SimulationWorld::queueDamage(const core::Uuid& id, std::uint32_t amount)
+{
+    const auto& segments = impl_->segments;
+    const auto found = std::ranges::lower_bound(segments, id, {}, &SegmentState::id);
+    if (!amount || found == segments.end() || found->id != id) {
+        return false;
+    }
+    auto& pending = impl_->pendingDamage[static_cast<std::size_t>(found - segments.begin())];
+    if (pending == found->health) {
+        return false;
+    }
+    pending += std::min(amount, found->health - pending);
+    impl_->hasDamage = true;
+    return true;
+}
 
 std::optional<CastHit> SimulationWorld::raycast(std::array<float, 3> origin, std::array<float, 3> displacement,
                                                 QueryFilter filter) const
