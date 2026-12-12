@@ -6,3 +6,8 @@ endif()
 
 add_test(NAME physics.fixed-step COMMAND kinetik-physics-step)
 set_tests_properties(physics.fixed-step PROPERTIES TIMEOUT 20)
+
+add_executable(kinetik-simulation-tests simulation_world.cpp)
+target_link_libraries(kinetik-simulation-tests PRIVATE kinetik-physics)
+add_test(NAME physics.simulation COMMAND kinetik-simulation-tests)
+set_tests_properties(physics.simulation PROPERTIES TIMEOUT 20)

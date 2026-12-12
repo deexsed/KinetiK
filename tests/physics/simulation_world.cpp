@@ -1,0 +1,214 @@
+#include <kinetik/physics/jolt_runtime.hpp>
+#include <kinetik/physics/simulation_world.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+namespace {
+
+using namespace kinetik::physics;
+using namespace kinetik::world;
+using kinetik::core::Uuid;
+using kinetik::core::simulationStep;
+using kinetik::core::simulationStepSeconds;
+
+constexpr Uuid floorId{std::byte{1}};
+constexpr Uuid boxId{std::byte{2}};
+constexpr Uuid platformId{std::byte{3}};
+constexpr BoxHalfExtents cube{0.5f, 0.5f, 0.5f};
+
+void require(bool condition, const char* message)
+{
+    if (!condition) {
+        throw std::runtime_error{message};
+    }
+}
+
+EntityHandle addBox(World& source, const Uuid& id, const LocalTransform& pose, const BoxHalfExtents& size)
+{
+    const auto entity = source.create(id).value();
+    source.setLocalTransform(entity, pose).value();
+    source.setBoxCollider(entity, size).value();
+    return entity;
+}
+
+EntityHandle prepareDrop(World& source, float restitution)
+{
+    addBox(source, floorId, {.position = {0, -0.5f, 0}}, {8, 0.5f, 8});
+    const auto box = addBox(source, boxId, {.position = {0, 4, 0}, .scale = {1, 2, 1}}, cube);
+    source.setRigidBody(box, RigidBody{MotionType::dynamic, 2, 0.5f, restitution}).value();
+    return box;
+}
+
+const BodyState& state(const SimulationWorld& simulation, const Uuid& id)
+{
+    const auto bodies = simulation.bodies();
+    const auto found = std::ranges::find(bodies, id, &BodyState::id);
+    require(found != bodies.end(), "Simulation did not expose body by entity UUID");
+    return *found;
+}
+
+LocalTransform pose(const World& world, const Uuid& id)
+{
+    return world.localTransform(world.find(id).value()).value().value();
+}
+
+void fallingAndSleeping(const JoltRuntime& runtime)
+{
+    World editor;
+    const auto box = prepareDrop(editor, 0);
+    const auto original = pose(editor, boxId);
+    SimulationWorld simulation{runtime, editor};
+    SimulationWorld untouched{runtime, editor};
+    require(!simulation.world().isAlive(box) && !untouched.world().isAlive(simulation.world().find(boxId).value()),
+            "Simulation reused another world's handles");
+    require(simulation.elapsed().count() == 0 && simulation.contacts().empty() && simulation.bodies().size() == 2 &&
+                state(simulation, floorId).motion == MotionType::staticBody &&
+                state(simulation, boxId).motion == MotionType::dynamic,
+            "Incorrect initial simulation state");
+    simulation.step();
+    const auto first = pose(simulation.world(), boxId);
+    require(simulation.elapsed() == simulationStep && simulation.contacts().empty() &&
+                std::abs(state(simulation, boxId).velocityMps[1] + 9.81f * simulationStepSeconds) < 0.001f &&
+                std::abs(first.position[1] - (4 - 9.81f * simulationStepSeconds * simulationStepSeconds)) < 0.0001f,
+            "First tick did not integrate gravity exactly once");
+    bool began = false;
+    bool persisted = false;
+    bool touching = false;
+    for (int tick = 1; tick < 360; ++tick) {
+        simulation.step();
+        require(simulation.contacts().size() <= 1, "Duplicate box contact in a single tick");
+        for (const auto& event : simulation.contacts()) {
+            require((event.first == boxId && event.second == floorId) ||
+                        (event.second == boxId && event.first == floorId),
+                    "Contact did not identify both entities");
+            switch (event.phase) {
+            case ContactPhase::begin:
+                require(!touching, "Repeated contact begin");
+                touching = began = true;
+                break;
+            case ContactPhase::persist:
+                require(touching, "Contact persisted before begin");
+                persisted = true;
+                break;
+            case ContactPhase::end:
+                require(touching, "Contact ended before begin");
+                touching = false;
+                break;
+            }
+        }
+    }
+    const auto rested = pose(simulation.world(), boxId);
+    require(began && persisted && !state(simulation, boxId).active && simulation.elapsed() == simulationStep * 360,
+            "Box did not sustain contact and sleep");
+    require(rested.scale == original.scale && std::abs(rested.position[1] - 1.0f) < 0.04f &&
+                pose(simulation.world(), floorId) == pose(editor, floorId),
+            "Contact ignored scaled shape, changed scale or moved the floor");
+    require(pose(editor, boxId) == original && pose(untouched.world(), boxId) == original &&
+                untouched.elapsed().count() == 0 && untouched.contacts().empty(),
+            "One simulation mutated another world");
+}
+
+void bounceAndSeparate(const JoltRuntime& runtime)
+{
+    World editor;
+    prepareDrop(editor, 0.9f);
+    SimulationWorld simulation{runtime, editor};
+    bool began = false;
+    bool separated = false;
+    for (int tick = 0; tick < 90; ++tick) {
+        simulation.step();
+        for (const auto& event : simulation.contacts()) {
+            if (event.phase == ContactPhase::begin) {
+                began = true;
+            } else if (event.phase == ContactPhase::end) {
+                require(began && !separated, "Invalid contact end during rebound");
+                separated = true;
+            }
+        }
+        if (separated && pose(simulation.world(), boxId).position[1] > 1.5f &&
+            state(simulation, boxId).velocityMps[1] > 1.0f) {
+            require(simulation.contacts().empty(), "Contact events leaked into later ticks");
+            return;
+        }
+    }
+    throw std::runtime_error{"Restitution failed to rebound and end floor contact"};
+}
+
+void kinematicMotion(const JoltRuntime& runtime)
+{
+    World editor;
+    prepareDrop(editor, 0);
+    const auto platform = addBox(editor, platformId, {.position = {10, 2, 0}}, cube);
+    editor.setRigidBody(platform, RigidBody{MotionType::kinematic}).value();
+    SimulationWorld simulation{runtime, editor};
+    constexpr std::array velocity{3.0f, 0.0f, -1.0f};
+    require(simulation.setKinematicVelocity(platformId, {300, 400, 0}) &&
+                simulation.setKinematicVelocity(platformId, velocity),
+            "Valid kinematic velocity rejected");
+    require(!simulation.setKinematicVelocity(boxId, velocity) && !simulation.setKinematicVelocity(floorId, velocity) &&
+                !simulation.setKinematicVelocity(Uuid{std::byte{4}}, velocity) &&
+                !simulation.setKinematicVelocity(platformId, {400, 400, 0}) &&
+                !simulation.setKinematicVelocity(platformId, {0, std::numeric_limits<float>::infinity(), 0}) &&
+                !simulation.setKinematicVelocity(platformId, {0, 0, std::numeric_limits<float>::quiet_NaN()}),
+            "Invalid velocity command accepted");
+    require(simulation.elapsed().count() == 0 && pose(simulation.world(), platformId) == pose(editor, platformId),
+            "Setting a velocity advanced simulation time or moved the platform");
+    for (int tick = 1; tick <= 60; ++tick) {
+        simulation.step();
+        const auto position = pose(simulation.world(), platformId).position;
+        const auto seconds = static_cast<float>(tick) * simulationStepSeconds;
+        require(std::abs(position[0] - (10 + 3 * seconds)) < 0.001f && position[1] == 2 &&
+                    std::abs(position[2] + seconds) < 0.001f,
+                "Kinematic velocity was lost or changed by an invalid command");
+    }
+    const auto stopped = pose(simulation.world(), platformId);
+    require(simulation.setKinematicVelocity(platformId, {}), "Could not stop kinematic platform");
+    simulation.step();
+    require(pose(simulation.world(), platformId) == stopped &&
+                state(simulation, platformId).velocityMps == std::array<float, 3>{},
+            "Stopped platform continued moving");
+}
+
+void invalidHierarchy(const JoltRuntime& runtime)
+{
+    World editor;
+    const auto parent = addBox(editor, platformId, {}, cube);
+    editor.setRigidBody(parent, RigidBody{MotionType::dynamic}).value();
+    const auto intermediate = editor.create(floorId).value();
+    editor.setLocalTransform(intermediate, {}).value();
+    editor.setParent(intermediate, parent).value();
+    const auto child = addBox(editor, boxId, {.position = {0, 2, 0}}, cube);
+    editor.setParent(child, intermediate).value();
+    try {
+        const SimulationWorld invalid{runtime, editor};
+    } catch (const std::runtime_error&) {
+        require(editor.parent(child).value() == intermediate && editor.parent(intermediate).value() == parent,
+                "Failed simulation setup modified its source hierarchy");
+        editor.setParent(child, std::nullopt).value();
+        const SimulationWorld valid{runtime, editor};
+        require(valid.bodies().size() == 2, "Corrected hierarchy did not allow simulation startup");
+        return;
+    }
+    throw std::runtime_error{"Collider under a moving ancestor was accepted"};
+}
+
+} // namespace
+
+int main() try
+{
+    const JoltRuntime runtime;
+    fallingAndSleeping(runtime);
+    bounceAndSeparate(runtime);
+    kinematicMotion(runtime);
+    invalidHierarchy(runtime);
+    return EXIT_SUCCESS;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return EXIT_FAILURE;
+}

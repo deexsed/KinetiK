@@ -20,6 +20,8 @@ public:
     JoltRuntime& operator=(const JoltRuntime&) = delete;
 
 private:
+    struct Diagnostics;
+    std::unique_ptr<Diagnostics> diagnostics_;
     std::unique_ptr<JPH::Factory> factory_;
 };
 
