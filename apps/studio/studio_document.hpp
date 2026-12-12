@@ -40,6 +40,7 @@ class StudioDocument final : public QAbstractListModel {
     Q_PROPERTY(QVector3D selectedRotationDegrees READ selectedRotationDegrees NOTIFY selectionChanged)
     Q_PROPERTY(QVector3D selectedScale READ selectedScale NOTIFY selectionChanged)
     Q_PROPERTY(QString selectedMeshAsset READ selectedMeshAsset NOTIFY selectionChanged)
+    Q_PROPERTY(int selectedSurfaceFinish READ selectedSurfaceFinish NOTIFY selectionChanged)
     Q_PROPERTY(bool hasSelectedBoxCollider READ hasSelectedBoxCollider NOTIFY selectionChanged)
     Q_PROPERTY(QVector3D selectedBoxHalfExtents READ selectedBoxHalfExtents NOTIFY selectionChanged)
     Q_PROPERTY(bool hasSelectedRigidBody READ hasSelectedRigidBody NOTIFY selectionChanged)
@@ -105,6 +106,8 @@ public:
     [[nodiscard]] QVector3D selectedRotationDegrees() const;
     [[nodiscard]] QVector3D selectedScale() const;
     [[nodiscard]] QString selectedMeshAsset() const;
+    // Index 0 uses the model material, followed by world::surfaceFinishes.
+    [[nodiscard]] int selectedSurfaceFinish() const;
     [[nodiscard]] bool hasSelectedBoxCollider() const;
     [[nodiscard]] QVector3D selectedBoxHalfExtents() const;
     // Unassigned fields read the World defaults so adding a body uses the same material.
@@ -126,6 +129,7 @@ public:
         kinetik::core::Uuid asset;
         kinetik::world::AffineMatrix worldFromModel;
         kinetik::core::Uuid entityId;
+        std::optional<kinetik::world::SurfaceFinish> finish;
     };
     [[nodiscard]] std::vector<MeshInstance> meshInstances() const;
     [[nodiscard]] std::vector<MeshInstance> meshInstances(const QString& expectedId,
@@ -158,6 +162,7 @@ public:
     Q_INVOKABLE void selectRow(int row);
     Q_INVOKABLE bool renameSelected(const QString& expectedId, const QString& name);
     Q_INVOKABLE bool setSelectedMeshAsset(const QString& assetId);
+    Q_INVOKABLE bool setSelectedSurfaceFinish(const QString& expectedId, int index);
     Q_INVOKABLE bool setSelectedBoxCollider(double x, double y, double z);
     Q_INVOKABLE bool removeSelectedBoxCollider();
     Q_INVOKABLE bool setSelectedRigidBody(const QString& expectedId, int motion, double massKg, double friction,

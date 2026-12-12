@@ -407,7 +407,8 @@ void checkPlayInEditor(const QTemporaryDir& folder)
             "Could not create the visible box");
     const auto boxId = document.selectedId();
     const auto boxUuid = kinetik::core::parseUuid(boxId.toStdString());
-    require(document.setSelectedRigidBody(boxId, StudioDocument::DynamicBody, 1, 0.5, 0, false) &&
+    require(document.setSelectedSurfaceFinish(boxId, 3) &&
+                document.setSelectedRigidBody(boxId, StudioDocument::DynamicBody, 1, 0.5, 0, false) &&
                 document.saveScene(map) && document.savePrefab(prefab), "Could not save the physical scene");
     const auto mapBytes = readSavedFile(map);
     const auto prefabBytes = readSavedFile(prefab);
@@ -439,6 +440,9 @@ void checkPlayInEditor(const QTemporaryDir& folder)
     const auto meshes = document.meshInstances();
     require(meshes.size() == 1 && meshes.front().entityId == boxUuid && meshes.front().worldFromModel[13] == height(),
             "Viewport received the editor pose instead of the simulation pose");
+    require(meshes.front().finish == kinetik::world::SurfaceFinish::graphite &&
+                !document.setSelectedSurfaceFinish(boxId, 0) && document.selectedSurfaceFinish() == 3,
+            "Play lost or allowed editing of a mesh finish");
     require(editor.localTransform(original).value() == initial && document.dirty(), "Play changed the editor source");
     require(!document.createEntity(false) && !document.deleteSelected() && !document.undo() && !document.redo() &&
                 !document.renameSelected(boxId, QStringLiteral("Изменено")) && !document.setSelectedMeshAsset({}) &&
@@ -498,10 +502,23 @@ void checkPrefabFiles(const QTemporaryDir& folder)
 
     require(document.createEntity(false), "Could not create the prefab root");
     const auto sourceRoot = document.selectedId();
+    require(!document.setSelectedSurfaceFinish(sourceRoot, 1) && document.selectedSurfaceFinish() == 0,
+            "Entity accepted a surface finish without a mesh");
     require(document.setSelectedMeshAsset(meshUuid) && document.selectedMeshAsset() == meshUuid &&
                 document.undo() && document.selectedMeshAsset().isEmpty() &&
                 document.redo() && document.selectedMeshAsset() == meshUuid,
             "Assigning a mesh did not form one undoable command");
+    require(!document.setSelectedSurfaceFinish({}, 1) && !document.setSelectedSurfaceFinish(sourceRoot, -1) &&
+                !document.setSelectedSurfaceFinish(sourceRoot, 4) && document.selectedSurfaceFinish() == 0,
+            "Invalid or stale surface edit changed a mesh");
+    require(document.setSelectedSurfaceFinish(sourceRoot, 2) && document.selectedSurfaceFinish() == 2 &&
+                document.setSelectedSurfaceFinish(sourceRoot, 0) && document.selectedSurfaceFinish() == 0 &&
+                document.undo() && document.selectedSurfaceFinish() == 2 &&
+                document.redo() && document.selectedSurfaceFinish() == 0 && document.undo(),
+            "Resetting to the model material did not form one undoable command");
+    const auto local = document.selectedMeshInstancesLocal(sourceRoot);
+    require(local.size() == 1 && local.front().finish == kinetik::world::SurfaceFinish::clay,
+            "Selected mesh did not expose its surface finish");
     const QVector3D box{0.5f, 2.0f, 1.25f};
     require(document.setSelectedBoxCollider(box.x(), box.y(), box.z()) && document.hasSelectedBoxCollider() &&
                 document.selectedBoxHalfExtents() == box && document.undo() &&
@@ -527,6 +544,8 @@ void checkPrefabFiles(const QTemporaryDir& folder)
     require(prefab.world->meshAsset(prefab.world->find(sourceRootId).value()).value() ==
                 kinetik::core::parseUuid(meshUuid.toStdString()),
             "Prefab JSON lost its mesh asset UUID");
+    require(prefab.world->surfaceFinish(prefab.world->find(sourceRootId).value()).value() ==
+                kinetik::world::SurfaceFinish::clay, "Prefab JSON lost its surface finish");
     require(prefab.world->boxCollider(prefab.world->find(sourceRootId).value()).value() ==
                 kinetik::world::BoxHalfExtents{box.x(), box.y(), box.z()},
             "Prefab JSON lost its authored box collider");
@@ -557,8 +576,8 @@ void checkPrefabFiles(const QTemporaryDir& folder)
         document.setSelectedId(instance);
         require(document.selectedId() == instance && document.selectedParentId().isEmpty() &&
                     document.selectedPosition() == QVector3D{2, 0, 0} && document.selectedMeshAsset() == meshUuid &&
-                    document.selectedBoxHalfExtents() == box,
-                "Reopened scene did not preserve a placed root, Transform, mesh, and box");
+                    document.selectedSurfaceFinish() == 2 && document.selectedBoxHalfExtents() == box,
+                "Reopened scene did not preserve a placed root, Transform, mesh, finish and box");
         require(document.hasSelectedRigidBody() && document.selectedBodyMotion() == StudioDocument::DynamicBody &&
                     document.selectedBodyMassKg() == 2 && document.selectedBodyRestitution() == 0.125f &&
                     document.selectedBodyContinuous(), "Reopened scene lost a placed body");

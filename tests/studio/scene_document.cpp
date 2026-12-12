@@ -105,6 +105,29 @@ void editingAndHistory()
             "Reparent did not replay both relationships");
 }
 
+void finishHistory()
+{
+    using kinetik::world::SurfaceFinish;
+    SceneDocument document{sceneId};
+    const auto handle = [&] { return document.world().find(first).value(); };
+    const auto finish = [&] { return document.world().surfaceFinish(handle()).value(); };
+    require(document.create(first), "Could not create surface test entity");
+    rejects([&] { static_cast<void>(document.setSurfaceFinish(first, SurfaceFinish::chalk)); }, "requires a mesh");
+    require(document.setMeshAsset(first, second) && document.setSurfaceFinish(first, SurfaceFinish::chalk),
+            "Could not set a mesh finish");
+    document.markSaved();
+    require(!document.setSurfaceFinish(first, SurfaceFinish::chalk) && !document.dirty(),
+            "Applying the same finish changed the document");
+    require(document.setMeshAsset(first, third) && finish() == SurfaceFinish::chalk &&
+                document.setMeshAsset(first, std::nullopt) && !finish() && document.undo() &&
+                document.world().meshAsset(handle()).value() == third && finish() == SurfaceFinish::chalk &&
+                document.redo() && !finish() && document.undo() && document.undo() &&
+                document.world().meshAsset(handle()).value() == second && finish() == SurfaceFinish::chalk &&
+                !document.dirty(), "Mesh replacement or removal corrupted finish history");
+    require(document.erase(first) && document.undo() && finish() == SurfaceFinish::chalk,
+            "Undoing deletion lost the per-entity finish");
+}
+
 void bodyHistory()
 {
     using namespace kinetik::world;
@@ -252,6 +275,7 @@ void prefabSubtreeAndPlacement()
 int main() try
 {
     editingAndHistory();
+    finishHistory();
     bodyHistory();
     segmentHistory();
     loadedWithoutTransformAndReadScope();

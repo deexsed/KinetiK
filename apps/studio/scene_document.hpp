@@ -34,6 +34,7 @@ public:
     // Assigns an external mesh UUID to an entity with a Transform. An empty
     // value removes the reference. Resource loading belongs to the caller.
     [[nodiscard]] bool setMeshAsset(const core::Uuid& id, std::optional<core::Uuid> asset);
+    [[nodiscard]] bool setSurfaceFinish(const core::Uuid& id, std::optional<world::SurfaceFinish> finish);
     [[nodiscard]] bool setBoxCollider(const core::Uuid& id, std::optional<world::BoxHalfExtents> box);
     // A body requires a collider. Removal restores the implicit static collider.
     [[nodiscard]] bool setRigidBody(const core::Uuid& id, std::optional<world::RigidBody> body);
@@ -64,6 +65,7 @@ private:
         std::optional<world::LocalTransform> local;
         std::optional<core::Uuid> parent;
         std::optional<core::Uuid> meshAsset;
+        std::optional<world::SurfaceFinish> finish;
         std::optional<world::BoxHalfExtents> boxCollider;
         std::optional<world::RigidBody> body;
         std::optional<world::DestructibleSegment> segment;
@@ -91,13 +93,19 @@ private:
         std::optional<T> previous;
         std::optional<T> next;
     };
-    using SetMeshAsset = SetComponent<core::Uuid>;
+    struct SetMeshAsset {
+        core::Uuid id;
+        std::optional<core::Uuid> previous;
+        std::optional<core::Uuid> next;
+        std::optional<world::SurfaceFinish> removedFinish;
+    };
+    using SetSurfaceFinish = SetComponent<world::SurfaceFinish>;
     using SetBoxCollider = SetComponent<world::BoxHalfExtents>;
     using SetName = SetComponent<std::string>;
     using SetRigidBody = SetComponent<world::RigidBody>;
     using SetSegment = SetComponent<world::DestructibleSegment>;
     using Command = std::variant<Create, Erase, SetTransform, Reparent, PlacePrefab, SetMeshAsset, SetBoxCollider,
-                                 SetName, SetRigidBody, SetSegment>;
+                                 SetName, SetRigidBody, SetSegment, SetSurfaceFinish>;
 
     [[nodiscard]] world::EntityHandle entity(const core::Uuid& id) const;
     [[nodiscard]] std::optional<core::Uuid> parentOf(const world::EntityHandle& child) const;

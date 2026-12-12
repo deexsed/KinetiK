@@ -11,6 +11,7 @@ Controls.ApplicationWindow {
 
     required property StudioDocument document
     required property AssetBrowser assets
+    required property list<color> finishColors
     property alias debugDraw: viewport.debugDraw
     property alias gridSnap: viewport.gridSnap
     property string pendingAction: ""
@@ -844,6 +845,32 @@ Controls.ApplicationWindow {
                         Controls.ToolTip.visible: meshHover.hovered
                         Controls.ToolTip.text: studio.document.selectedMeshAsset
                         HoverHandler { id: meshHover }
+                    }
+                    ColumnLayout {
+                        visible: studio.document.selectedMeshAsset.length > 0
+                        Layout.fillWidth: true
+                        spacing: StudioTheme.compactGap
+                        Controls.Label { text: qsTr("Visual material") }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Controls.ComboBox {
+                                id: finishChoice
+                                objectName: "surfaceFinishControl"
+                                Accessible.name: qsTr("Visual material")
+                                Layout.fillWidth: true
+                                model: [qsTr("From model"), qsTr("Chalk"), qsTr("Clay"), qsTr("Graphite")]
+                                currentIndex: studio.document.selectedSurfaceFinish
+                                onActivated: index => studio.document.setSelectedSurfaceFinish(studio.document.selectedId, index)
+                            }
+                            Rectangle {
+                                visible: finishChoice.currentIndex > 0
+                                Layout.preferredWidth: StudioTheme.iconSize
+                                Layout.preferredHeight: StudioTheme.iconSize
+                                radius: StudioTheme.controlRadius
+                                color: visible ? studio.finishColors[finishChoice.currentIndex - 1] : StudioTheme.panelBackground
+                                border.color: StudioTheme.controlBorder
+                            }
+                        }
                     }
                     EditorButton {
                         visible: studio.document.selectedMeshAsset.length > 0

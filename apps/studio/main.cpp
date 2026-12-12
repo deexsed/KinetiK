@@ -1,5 +1,6 @@
 #include <kinetik/forge/gltf_visual.hpp>
 #include <kinetik/rendering/vulkan_validation.hpp>
+#include <kinetik/rendering/surface_material.hpp>
 
 #include "asset_browser.hpp"
 #include "asset_thumbnail_provider.hpp"
@@ -1151,7 +1152,13 @@ int main(int argc, char** argv) try
         QQmlApplicationEngine engine;
         engine.addImageProvider(QStringLiteral("kinetik-asset"), new AssetThumbnailProvider(assets.thumbnailImages()));
         constexpr auto minimum = kinetik::studio::minimumWorkspaceWindowSize;
+        QVariantList finishColors;
+        for (const auto finish : kinetik::world::surfaceFinishes) {
+            const auto rgb = kinetik::rendering::surfaceColorSrgb(finish);
+            finishColors.append(QColor{rgb[0], rgb[1], rgb[2]});
+        }
         engine.setInitialProperties({{QStringLiteral("width"), workspace.windowSize.width()},
+                                     {QStringLiteral("finishColors"), finishColors},
                                      {QStringLiteral("height"), workspace.windowSize.height()},
                                      {QStringLiteral("minimumWidth"), minimum.width()},
                                      {QStringLiteral("minimumHeight"), minimum.height()},
@@ -1183,7 +1190,7 @@ int main(int argc, char** argv) try
                 for (const auto& instance : document.meshInstances()) {
                     ids.push_back(instance.asset);
                     if (const auto mesh = assets.sceneMeshes().find(instance.asset); mesh != assets.sceneMeshes().end()) {
-                        visuals.push_back({mesh->second, instance.worldFromModel, instance.entityId});
+                        visuals.push_back({mesh->second, instance.worldFromModel, instance.entityId, instance.finish});
                     }
                 }
                 viewport->setSceneVisuals(std::move(visuals));

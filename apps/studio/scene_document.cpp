@@ -25,6 +25,8 @@ std::string_view describe(world::WorldError error) noexcept
     case readInProgress: return "world traversal in progress";
     case capacityExhausted: return "world capacity exhausted";
     case missingTransform: return "entity requires a Transform";
+    case missingMesh: return "a surface finish requires a mesh";
+    case invalidSurfaceFinish: return "invalid surface finish";
     case invalidTransform: return "transform must be finite with a unit quaternion";
     case invalidCollider: return "box half-extents must be finite and positive";
     case missingCollider: return "a rigid body or destructible segment requires a collider";
@@ -101,7 +103,7 @@ std::optional<core::Uuid> SceneDocument::parentOf(const world::EntityHandle& chi
 
 bool SceneDocument::create(const core::Uuid& id, std::optional<core::Uuid> parent)
 {
-    return record(Create{{id, world::LocalTransform{}, parent, {}, {}, {}, {}, {}}});
+    return record(Create{{id, world::LocalTransform{}, parent, {}, {}, {}, {}, {}, {}}});
 }
 
 SceneDocument::EntityState SceneDocument::captureEntity(const world::World& source, const world::EntityHandle& handle,
@@ -110,6 +112,7 @@ SceneDocument::EntityState SceneDocument::captureEntity(const world::World& sour
     const auto local = checked(source.localTransform(handle), "Read scene transform");
     return {id, local, local ? readParent(source, handle) : std::nullopt,
             checked(source.meshAsset(handle), "Read scene mesh asset"),
+            checked(source.surfaceFinish(handle), "Read scene surface finish"),
             checked(source.boxCollider(handle), "Read scene box collider"),
             checked(source.rigidBody(handle), "Read scene rigid body"),
             checked(source.destructibleSegment(handle), "Read scene destructible segment"),
@@ -154,11 +157,22 @@ bool SceneDocument::reparent(const core::Uuid& id, std::optional<core::Uuid> par
 
 bool SceneDocument::setMeshAsset(const core::Uuid& id, std::optional<core::Uuid> asset)
 {
-    const auto previous = checked(world_->meshAsset(entity(id)), "Read scene mesh asset");
+    const auto handle = entity(id);
+    const auto previous = checked(world_->meshAsset(handle), "Read scene mesh asset");
     if (previous == asset) {
         return false;
     }
-    return record(SetMeshAsset{id, previous, asset});
+    const auto removedFinish = asset ? std::nullopt : checked(world_->surfaceFinish(handle), "Read scene surface finish");
+    return record(SetMeshAsset{id, previous, asset, removedFinish});
+}
+
+bool SceneDocument::setSurfaceFinish(const core::Uuid& id, std::optional<world::SurfaceFinish> finish)
+{
+    const auto previous = checked(world_->surfaceFinish(entity(id)), "Read scene surface finish");
+    if (previous == finish) {
+        return false;
+    }
+    return record(SetSurfaceFinish{id, previous, finish});
 }
 
 bool SceneDocument::setBoxCollider(const core::Uuid& id, std::optional<world::BoxHalfExtents> box)
@@ -311,6 +325,9 @@ void SceneDocument::createEntity(world::World& target, const EntityState& state)
         if (state.meshAsset) {
             checked(target.setMeshAsset(created, state.meshAsset), "Set scene mesh asset");
         }
+        if (state.finish) {
+            checked(target.setSurfaceFinish(created, state.finish), "Set scene surface finish");
+        }
         if (state.boxCollider) {
             checked(target.setBoxCollider(created, state.boxCollider), "Set scene box collider");
         }
@@ -403,8 +420,14 @@ void SceneDocument::apply(const Command& command, bool forward)
             checked(world_->setParent(entity(edit.id), parent ? std::optional{entity(*parent)} : std::nullopt),
                     "Reparent scene entity");
         } else if constexpr (std::is_same_v<Edit, SetMeshAsset>) {
-            checked(world_->setMeshAsset(entity(edit.id), forward ? edit.next : edit.previous),
-                    "Set scene mesh asset");
+            const auto handle = entity(edit.id);
+            checked(world_->setMeshAsset(handle, forward ? edit.next : edit.previous), "Set scene mesh asset");
+            if (!forward && edit.removedFinish) {
+                checked(world_->setSurfaceFinish(handle, edit.removedFinish), "Restore scene surface finish");
+            }
+        } else if constexpr (std::is_same_v<Edit, SetSurfaceFinish>) {
+            checked(world_->setSurfaceFinish(entity(edit.id), forward ? edit.next : edit.previous),
+                    "Set scene surface finish");
         } else if constexpr (std::is_same_v<Edit, SetBoxCollider>) {
             checked(world_->setBoxCollider(entity(edit.id), forward ? edit.next : edit.previous),
                     "Set scene box collider");

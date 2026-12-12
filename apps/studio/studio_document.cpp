@@ -795,6 +795,33 @@ QString StudioDocument::selectedMeshAsset() const
     return {};
 }
 
+int StudioDocument::selectedSurfaceFinish() const
+{
+    const auto& world = displayWorld();
+    const auto entity = selected_ ? world.find(*selected_) : std::nullopt;
+    const auto finish = entity ? world.surfaceFinish(*entity).value_or(std::nullopt) : std::nullopt;
+    return finish ? static_cast<int>(*finish) + 1 : 0;
+}
+
+bool StudioDocument::setSelectedSurfaceFinish(const QString& expectedId, int index)
+{
+    return attempt([&] {
+        if (!selected_ || expectedId != selectedId()) {
+            throw std::runtime_error{"Surface finish selection changed"};
+        }
+        if (index < 0 || index > static_cast<int>(kinetik::world::surfaceFinishes.size())) {
+            throw std::runtime_error{"Invalid surface finish"};
+        }
+        std::optional<kinetik::world::SurfaceFinish> finish;
+        if (index != 0) {
+            finish = kinetik::world::surfaceFinishes[static_cast<std::size_t>(index - 1)];
+        }
+        if (document_->setSurfaceFinish(*selected_, finish)) {
+            publishEdit(false);
+        }
+    });
+}
+
 std::vector<StudioDocument::MeshInstance> StudioDocument::meshInstances() const
 {
     return meshInstances(std::nullopt, nullptr);
@@ -833,7 +860,7 @@ std::vector<StudioDocument::MeshInstance> StudioDocument::meshInstances(
     world.forEach([&](const auto& entity, const auto& id) {
         if (const auto asset = world.meshAsset(entity); asset && *asset) {
             if (const auto matrix = matrixFor(entity)) {
-                instances.push_back({**asset, *matrix, id});
+                instances.push_back({**asset, *matrix, id, world.surfaceFinish(entity).value()});
             }
         }
     });

@@ -54,6 +54,7 @@ public:
         std::shared_ptr<const kinetik::forge::CompiledGltfModel> model;
         std::array<double, 16> worldFromModel;
         kinetik::core::Uuid entityId;
+        std::optional<kinetik::world::SurfaceFinish> finish;
     };
     struct SceneCollider {
         kinetik::serialization::StaticBox box;

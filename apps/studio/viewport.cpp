@@ -218,6 +218,7 @@ public:
             })) {
             for (std::size_t i = 0; i < visuals.size(); ++i) {
                 sceneInstances_[i].worldFromModel = visuals[i].worldFromModel;
+                sceneInstances_[i].finish = visuals[i].finish;
             }
             return;
         }
@@ -232,7 +233,7 @@ public:
             }
         }
         for (const auto& visual : visuals) {
-            instances.push_back({meshIndices.at(visual.model.get()), visual.worldFromModel});
+            instances.push_back({meshIndices.at(visual.model.get()), visual.worldFromModel, visual.finish});
         }
         if (sceneMeshes_ != models) {
             std::vector<kinetik::rendering::SolidMeshSource> sources;
@@ -630,7 +631,7 @@ void Viewport::refreshSimulationVisuals()
                 continue;
             }
             if (const auto transform = world.worldMatrix(*entity)) {
-                simulationVisuals_.push_back({visual.model, *transform, visual.entityId});
+                simulationVisuals_.push_back({visual.model, *transform, visual.entityId, visual.finish});
             }
         }
     }
