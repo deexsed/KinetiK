@@ -20,7 +20,7 @@
 namespace kinetik::serialization {
 namespace {
 
-constexpr std::uint16_t packageVersion = 4;
+constexpr std::uint16_t packageVersion = 5;
 constexpr std::size_t minPackageBytes = 16;
 constexpr std::size_t maxPackageMaterials = 131'072;
 constexpr auto noTexture = std::numeric_limits<std::uint32_t>::max();
@@ -29,6 +29,7 @@ constexpr std::array textureRoles{TextureRole::baseColor, TextureRole::metallicR
 static_assert(BLAKE3_OUT_LEN == Revision{}.size());
 static_assert(std::tuple_size_v<decltype(MeshMaterial::textures)> == textureRoles.size());
 static_assert(maxMapTextures < noTexture);
+static_assert(world::maxSegmentDebris <= std::numeric_limits<std::uint8_t>::max());
 
 template<class T>
 bool canonicalIds(const auto& records, T projection)
@@ -51,6 +52,10 @@ void validatePhysics(const MapPackage& package)
             throw std::runtime_error{"Map body references an unknown entity"};
         }
         static_cast<void>(mapRigidBody(package, body));
+        if (body.segment && (body.motion != world::MotionType::staticBody ||
+                             !world::validDestructibleSegment(*body.segment))) {
+            throw std::runtime_error{"Invalid map destructible segment settings or motion"};
+        }
         used[body.materialIndex] = true;
     }
     // Check all numeric fields before ordering, since NaN breaks strict weak ordering.
@@ -268,7 +273,9 @@ std::vector<std::byte> writePackage(const MapPackage& package, const Revision& r
     bodies.reserve(package.bodies.size());
     for (const auto& body : package.bodies) {
         bodies.emplace_back(mapfb::Uuid{wireBytes(body.entityId)}, wireMotion(body.motion),
-                            static_cast<std::uint8_t>(body.continuous), body.massKg, body.materialIndex);
+                            static_cast<std::uint8_t>(body.continuous), static_cast<std::uint8_t>(body.segment.has_value()),
+                            static_cast<std::uint8_t>(body.segment ? body.segment->debrisCount : 0),
+                            body.massKg, body.materialIndex, body.segment ? body.segment->health : 0);
     }
     std::vector<mapfb::PhysicsMaterial> physicsMaterials;
     physicsMaterials.reserve(package.physicsMaterials.size());
@@ -357,8 +364,14 @@ MapPackage readPackage(const mapfb::MapPackage& source)
         if (body->continuous() > 1) {
             throw std::runtime_error{"Invalid map body continuous flag"};
         }
+        std::optional<world::DestructibleSegment> segment;
+        if (body->segment_present() == 1) {
+            segment = world::DestructibleSegment{body->segment_health(), body->segment_debris_count()};
+        } else if (body->segment_present() != 0 || body->segment_health() != 0 || body->segment_debris_count() != 0) {
+            throw std::runtime_error{"Invalid map segment presence flag or unused settings"};
+        }
         result.bodies.push_back({readBytes(*body->entity_id().bytes()), readMotion(body->motion()),
-                                 body->mass_kg(), body->continuous() != 0, body->material_index()});
+                                 body->mass_kg(), body->continuous() != 0, body->material_index(), segment});
     }
     result.physicsMaterials.reserve(physicsMaterials.size());
     for (const auto* material : physicsMaterials) {
@@ -431,7 +444,8 @@ void setMapPhysics(MapPackage& package, const world::World& source)
             throw std::runtime_error{"Too many map bodies or missing collider entity"};
         }
         const auto settings = source.rigidBody(entity).value().value_or(world::RigidBody{});
-        bodies.push_back({id, settings.motion, settings.massKg, settings.continuous, 0});
+        bodies.push_back({id, settings.motion, settings.massKg, settings.continuous, 0,
+                          source.destructibleSegment(entity).value()});
         perBody.push_back({canonicalNumber(settings.friction), canonicalNumber(settings.restitution)});
     });
     auto materials = perBody;
@@ -459,7 +473,7 @@ Revision computeMapRevision(const MapPackage& client, const MapPackage& server)
     const auto clientHash = mapContentHash(writePackage(client, {}));
     const auto serverHash = mapContentHash(writePackage(server, {}));
     blake3_hasher hasher;
-    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v4");
+    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v5");
     blake3_hasher_update(&hasher, clientHash.data(), clientHash.size());
     blake3_hasher_update(&hasher, serverHash.data(), serverHash.size());
     return finishHash(hasher);

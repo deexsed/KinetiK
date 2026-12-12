@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -45,6 +46,8 @@ struct MapBody {
     float massKg;
     bool continuous;
     std::uint32_t materialIndex;
+    // Initial settings for a static segment. entityId is its stable fragment ID.
+    std::optional<world::DestructibleSegment> segment = std::nullopt;
 
     bool operator==(const MapBody&) const = default;
 };

@@ -59,8 +59,11 @@ struct Body {
   entity_id:Uuid;
   motion:Motion;
   continuous:ubyte;
+  segment_present:ubyte;
+  segment_debris_count:ubyte;
   mass_kg:float;
   material_index:uint;
+  segment_health:uint;
 }
 
 struct PhysicsMaterial {

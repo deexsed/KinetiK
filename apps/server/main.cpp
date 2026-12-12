@@ -43,6 +43,8 @@ int main(int argc, char** argv) try
             std::cout << "collision_boxes=" << collision.boxes.size()
                       << " dynamic_boxes=" << count(MotionType::dynamic)
                       << " kinematic_boxes=" << count(MotionType::kinematic)
+                      << " destructible_segments=" << std::ranges::count_if(map.bodies,
+                             [](const MapBody& body) { return body.segment.has_value(); })
                       << " physics_materials=" << map.physicsMaterials.size() << '\n';
             for (const auto& id : map.entityIds) {
                 std::cout << "entity=" << uuidString(id) << '\n';

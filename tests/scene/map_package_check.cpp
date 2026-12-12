@@ -17,6 +17,7 @@
 namespace {
 
 using kinetik::core::Uuid;
+using kinetik::world::DestructibleSegment;
 using kinetik::world::MotionType;
 using kinetik::world::RigidBody;
 using namespace kinetik::serialization;
@@ -173,6 +174,8 @@ void verifyPhysicsTables(const MapPackage& server)
     constexpr RigidBody moving{MotionType::dynamic, 15, 0.25f, 0.75f, true};
     constexpr RigidBody driven{MotionType::kinematic, 30, 0.25f, 0.75f, false};
     constexpr RigidBody fixed{MotionType::staticBody, 1, 0.25f, 0.1f, false};
+    constexpr DestructibleSegment fragile{1, 0};
+    constexpr DestructibleSegment strong{kinetik::world::maxSegmentHealth, kinetik::world::maxSegmentDebris};
     World source;
     const auto box = [&](const Uuid& id) {
         const auto entity = source.create(id).value();
@@ -181,8 +184,10 @@ void verifyPhysicsTables(const MapPackage& server)
         return entity;
     };
     source.setRigidBody(box(drivenId), driven).value();
-    box(entityId);
-    source.setRigidBody(box(fixedId), fixed).value();
+    source.setDestructibleSegment(box(entityId), fragile).value();
+    const auto wall = box(fixedId);
+    source.setRigidBody(wall, fixed).value();
+    source.setDestructibleSegment(wall, strong).value();
     source.setRigidBody(box(assetId), moving).value();
     static_cast<void>(source.create(visualOnlyId).value());
     auto package = server;
@@ -205,6 +210,33 @@ void verifyPhysicsTables(const MapPackage& server)
                     mapRigidBody(decoded, decoded.bodies[2]) == driven &&
                     mapRigidBody(decoded, decoded.bodies[3]) == fixed,
                 "Body settings or material bindings changed on roundtrip");
+        require(decoded.bodies[0].segment == fragile && decoded.bodies[3].segment == strong &&
+                    !decoded.bodies[1].segment && !decoded.bodies[2].segment,
+                "Segment settings were lost or attached to the wrong UUID");
+    }
+    const auto verifyChange = [&](const auto& change) {
+        auto changed = package;
+        change(changed.bodies.front().segment);
+        expectRejected([&] { static_cast<void>(computeMapRevision(client, changed)); },
+                       "mismatched segment settings");
+        auto both = client;
+        both.bodies = changed.bodies;
+        require(computeMapRevision(both, changed) != package.revision, "Segment change did not affect map revision");
+    };
+    verifyChange([](auto& segment) { segment.reset(); });
+    verifyChange([](auto& segment) { ++segment->health; });
+    verifyChange([](auto& segment) { ++segment->debrisCount; });
+    for (const auto segment : {DestructibleSegment{0, 0}, DestructibleSegment{kinetik::world::maxSegmentHealth + 1, 0},
+                               DestructibleSegment{1, kinetik::world::maxSegmentDebris + 1},
+                               DestructibleSegment{1, 256}}) {
+        auto bad = package;
+        bad.bodies.front().segment = segment;
+        expectRejected([&] { static_cast<void>(encodeMapPackage(bad)); }, "invalid segment limits", "segment");
+    }
+    for (const auto motion : {MotionType::dynamic, MotionType::kinematic}) {
+        auto bad = client;
+        bad.bodies.front().motion = motion;
+        expectRejected([&] { static_cast<void>(encodeMapPackage(bad)); }, "a moving segment", "segment");
     }
     auto invalid = package;
     std::ranges::reverse(invalid.bodies);
@@ -221,6 +253,10 @@ void verifyPhysicsTables(const MapPackage& server)
     invalid = package;
     invalid.physicsMaterials.back().restitution = -0.0f;
     require(encodeMapPackage(invalid) == encodeMapPackage(package), "Negative zero changed material bytes");
+    source.setDestructibleSegment(wall, std::nullopt).value();
+    setMapPhysics(package, source);
+    require(!package.bodies.back().segment && package.bodies.front().segment == fragile,
+            "Refreshing physics after segment removal retained obsolete settings");
     setMapPhysics(package, World{});
     require(package.bodies.empty() && package.physicsMaterials.empty(), "Empty world retained previous physics");
 }
