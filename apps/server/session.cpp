@@ -10,6 +10,7 @@
 #include <csignal>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <thread>
 
 namespace {
@@ -27,6 +28,7 @@ struct Peer {
     Clock::time_point windowStart = Clock::now();
     unsigned messages{};
     InputQueue input;
+    std::optional<Clock::time_point> reliableSince;
 };
 
 class Session {
@@ -64,6 +66,7 @@ public:
                 step();
                 next += interval;
             }
+            sampleNetwork();
             if (now >= report) {
                 diagnostics();
                 report = now + 1s;
@@ -82,6 +85,42 @@ private:
     std::map<Connection, Peer> peers_;
     std::uint64_t generation_{}, sequence_{}, rejected_{}, overruns_{};
     core::SimulationTicks nextInteraction_{};
+    float peakPeerRate_{};
+    double peakMatchRate_{};
+    int peakReliableBytes_{};
+    Clock::duration peakReliableAge_{};
+    std::size_t snapshotBytes_{};
+    std::uint64_t snapshotSends_{}, oversizedSnapshots_{};
+
+    void sampleNetwork()
+    {
+        const auto now = Clock::now();
+        double matchRate = 0;
+        for (auto& [id, peer] : peers_) {
+            const auto stats = transport_.stats(id);
+            if (!stats) {
+                peer.reliableSince.reset();
+                continue;
+            }
+            peakPeerRate_ = std::max(peakPeerRate_, stats->outBytesPerSecond);
+            matchRate += stats->outBytesPerSecond;
+
+            // Track a continuously nonempty backlog, including bytes awaiting ACK.
+            // This is sampled once per pump, not the age of a specific packet.
+            const auto outstanding = stats->pendingReliableBytes + stats->unackedReliableBytes;
+            if (outstanding == 0) {
+                peer.reliableSince.reset();
+                continue;
+            }
+            if (!peer.reliableSince) {
+                peer.reliableSince = now;
+            }
+            peakReliableBytes_ = std::max(peakReliableBytes_, outstanding);
+            peakReliableAge_ = std::max(peakReliableAge_, now - *peer.reliableSince);
+        }
+        // Sum simultaneous rates so peers peaking at different times are not added together.
+        peakMatchRate_ = std::max(peakMatchRate_, matchRate);
+    }
 
     void diagnostics() const
     {
@@ -90,6 +129,12 @@ private:
                   << " generation=" << generation_ << " snapshots=" << sequence_
                   << " rejected=" << rejected_ << " overruns=" << overruns_
                   << " tx_bytes=" << stats.sentBytes << " rx_bytes=" << stats.receivedBytes
+                  << " peak_peer_tx_Bps=" << std::llround(peakPeerRate_)
+                  << " peak_match_tx_Bps=" << std::llround(peakMatchRate_)
+                  << " peak_reliable_bytes=" << peakReliableBytes_
+                  << " peak_reliable_age_ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(peakReliableAge_).count()
+                  << " snapshot_bytes=" << snapshotBytes_ << " snapshot_sends=" << snapshotSends_
+                  << " snapshots_over_1100=" << oversizedSnapshots_
                   << " dropped=" << stats.droppedUnreliable << " expired=" << stats.expiredConnections;
         for (const auto& [id, peer] : peers_) {
             if (peer.driver) {
@@ -234,7 +279,14 @@ private:
         for (const auto& [id, peer] : peers_) {
             if (peer.ready) {
                 snapshot.processed = peer.input.processed();
-                static_cast<void>(transport_.send(id, encode(snapshot), false));
+                const auto payload = encode(snapshot);
+                if (transport_.send(id, payload, false)) {
+                    snapshotBytes_ = payload.size();
+                    ++snapshotSends_;
+                    if (payload.size() > 1100) {
+                        ++oversizedSnapshots_;
+                    }
+                }
             }
         }
     }

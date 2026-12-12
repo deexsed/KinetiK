@@ -298,7 +298,7 @@ std::optional<ConnectionStats> Transport::stats(Connection connection) const noe
         return std::nullopt;
     }
     return ConnectionStats{status.m_nPing, status.m_cbPendingReliable, status.m_cbPendingUnreliable,
-                           status.m_cbSentUnackedReliable};
+                           status.m_cbSentUnackedReliable, status.m_flOutBytesPerSec};
 }
 
 } // namespace kinetik::network

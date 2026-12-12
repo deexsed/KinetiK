@@ -45,6 +45,7 @@ struct ConnectionStats {
     int pendingReliableBytes;
     int pendingUnreliableBytes;
     int unackedReliableBytes;
+    float outBytesPerSecond; // GNS's recent outgoing rate, including retransmissions.
 };
 
 // Standalone GNS for local direct-IP sessions, without verified endpoint identities.
