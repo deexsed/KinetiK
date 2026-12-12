@@ -1,8 +1,9 @@
-# The Windows SDK also provides DXC. Use both tools from the selected Vulkan SDK.
+# The Windows SDK also provides DXC. Use all tools from the selected Vulkan SDK.
 get_filename_component(vulkan_sdk_directory "${Vulkan_INCLUDE_DIR}" DIRECTORY)
 set(shader_tools_directory "${vulkan_sdk_directory}/Bin")
 find_program(shader_dxc dxc HINTS "${shader_tools_directory}" NO_DEFAULT_PATH NO_CACHE REQUIRED)
 find_program(shader_spirv_val spirv-val HINTS "${shader_tools_directory}" NO_DEFAULT_PATH NO_CACHE REQUIRED)
+find_program(shader_spirv_cross spirv-cross HINTS "${shader_tools_directory}" NO_DEFAULT_PATH NO_CACHE REQUIRED)
 execute_process(COMMAND "${shader_dxc}" --version
     OUTPUT_VARIABLE dxc_version COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${shader_spirv_val}" --version
@@ -17,14 +18,20 @@ function(kinetik_compile_scene_shader name filename stage entry)
     set(shader_source "${PROJECT_SOURCE_DIR}/shaders/${filename}")
     set(bytecode "${shader_directory}/${name}.${stage}.spv")
     set(temporary_bytecode "${bytecode}.tmp")
+    set(check_layout "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/check_shader.cmake")
+    set(compile_args -spirv -fspv-target-env=vulkan1.3 -T "${stage}_6_0" ${ARGN} -E "${entry}")
+    # This DXC emits dependencies instead of bytecode with -MD.
     add_custom_command(
         OUTPUT "${bytecode}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${shader_directory}"
-        COMMAND "${shader_dxc}" -spirv -fspv-target-env=vulkan1.3 -T "${stage}_6_0"
-                ${ARGN} -E "${entry}" -Fo "${temporary_bytecode}" "${shader_source}"
+        COMMAND "${shader_dxc}" ${compile_args} -MD -MF "${bytecode}.d" "${shader_source}"
+        COMMAND "${shader_dxc}" ${compile_args} -Fo "${temporary_bytecode}" "${shader_source}"
         COMMAND "${shader_spirv_val}" --target-env vulkan1.3 "${temporary_bytecode}"
+        COMMAND "${CMAKE_COMMAND}" "-DCROSS=${shader_spirv_cross}" "-DOUTPUT=${bytecode}"
+                "-DPIPELINE=${name}" "-DSTAGE=${stage}" "-DENTRY=${entry}" -P "${check_layout}"
         COMMAND "${CMAKE_COMMAND}" -E rename "${temporary_bytecode}" "${bytecode}"
-        DEPENDS "${shader_source}" "${shader_dxc}" "${shader_spirv_val}"
+        DEPENDS "${shader_source}" "${shader_dxc}" "${shader_spirv_val}" "${shader_spirv_cross}" "${check_layout}"
+        DEPFILE "${bytecode}.d"
         VERBATIM)
     list(APPEND shader_outputs "${bytecode}")
     set(shader_outputs "${shader_outputs}" PARENT_SCOPE)

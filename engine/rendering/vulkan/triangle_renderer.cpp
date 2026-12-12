@@ -37,6 +37,7 @@ struct TrianglePushConstants {
     Float4 baseColor;
     Float4 lightDirectionAndAmbient;
 };
+static_assert(offsetof(TrianglePushConstants, projection) == 0);
 static_assert(offsetof(TrianglePushConstants, translation) == 64);
 static_assert(offsetof(TrianglePushConstants, baseColor) == 80);
 static_assert(offsetof(TrianglePushConstants, lightDirectionAndAmbient) == 96);
@@ -47,6 +48,7 @@ struct SolidPushConstants {
     std::array<Float4, 3> normalFromModel;
     Float4 towardCamera;
 };
+static_assert(offsetof(SolidPushConstants, clipFromModel) == 0);
 static_assert(offsetof(SolidPushConstants, normalFromModel) == 64);
 static_assert(offsetof(SolidPushConstants, towardCamera) == 112);
 static_assert(sizeof(SolidPushConstants) == 128);
@@ -56,6 +58,7 @@ struct MaterialConstants {
     Float4 emissiveMetallic;
     Float4 roughnessNormal;
 };
+static_assert(offsetof(MaterialConstants, baseColor) == 0);
 static_assert(offsetof(MaterialConstants, emissiveMetallic) == 16);
 static_assert(offsetof(MaterialConstants, roughnessNormal) == 32);
 static_assert(sizeof(MaterialConstants) == 48);
@@ -70,6 +73,7 @@ constexpr auto depthFormat = vk::Format::eD32Sfloat;
 constexpr auto shaderStages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
 constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
 constexpr std::uint32_t materialTextureCount = std::tuple_size_v<decltype(serialization::MeshMaterial{}.textures)>;
+static_assert(materialTextureCount == 4);
 constexpr auto imageType = vk::DescriptorType::eSampledImage;
 constexpr auto samplerType = vk::DescriptorType::eSampler;
 constexpr auto uniformType = vk::DescriptorType::eUniformBuffer;
