@@ -17,6 +17,7 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <algorithm>
@@ -93,6 +94,7 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
     core::SimulationTicks time{};
     std::vector<BodyState> states;
     std::vector<Binding> bindings;
+    std::map<std::pair<core::Uuid, core::Uuid>, JPH::Ref<JPH::TwoBodyConstraint>> constraints;
     std::vector<ContactEvent> events;
     std::array<core::Uuid, maxBodies> ids{};
     bool overflow = false;
@@ -119,11 +121,24 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
     ~Impl() override
     {
         system.SetContactListener(nullptr);
+        for (const auto& entry : constraints) {
+            system.RemoveConstraint(entry.second.GetPtr());
+        }
+        constraints.clear();
         auto& bodies = system.GetBodyInterface();
         for (const auto& binding : bindings) {
             bodies.RemoveBody(binding.body);
             bodies.DestroyBody(binding.body);
         }
+    }
+
+    [[nodiscard]] JPH::BodyID bodyId(const core::Uuid& id) const
+    {
+        const auto found = std::ranges::lower_bound(states, id, {}, &BodyState::id);
+        if (found == states.end() || found->id != id) {
+            return {};
+        }
+        return bindings[static_cast<std::size_t>(found - states.begin())].body;
     }
 
     void populate()
@@ -311,15 +326,64 @@ std::optional<CastHit> SimulationWorld::castBox(const QueryBox& box, std::array<
 
 bool SimulationWorld::setKinematicVelocity(const core::Uuid& id, std::array<float, 3> velocityMps)
 {
-    const auto& states = impl_->states;
-    const auto found = std::ranges::lower_bound(states, id, {}, &BodyState::id);
-    if (found == states.end() || found->id != id || found->motion != world::MotionType::kinematic ||
+    const auto body = impl_->bodyId(id);
+    auto& bodies = impl_->system.GetBodyInterface();
+    if (body.IsInvalid() || bodies.GetMotionType(body) != JPH::EMotionType::Kinematic ||
         !std::ranges::all_of(velocityMps, [](float value) { return std::isfinite(value); }) ||
         !(std::hypot(velocityMps[0], velocityMps[1], velocityMps[2]) <= 500.0f)) {
         return false;
     }
-    const auto index = static_cast<std::size_t>(found - states.begin());
-    impl_->system.GetBodyInterface().SetLinearVelocity(impl_->bindings[index].body, vector3(velocityMps));
+    bodies.SetLinearVelocity(body, vector3(velocityMps));
+    return true;
+}
+
+bool SimulationWorld::applyImpulse(const core::Uuid& id, std::array<float, 3> impulse)
+{
+    const auto body = impl_->bodyId(id);
+    if (body.IsInvalid() || !std::ranges::all_of(impulse, [](float value) { return std::isfinite(value); })) {
+        return false;
+    }
+    const auto delta = vector3(impulse);
+    {
+        const JPH::BodyLockRead lock{impl_->system.GetBodyLockInterface(), body};
+        if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) {
+            return false;
+        }
+        const auto& target = lock.GetBody();
+        const auto* properties = target.GetMotionProperties();
+        const auto velocity = target.GetLinearVelocity() + delta * properties->GetInverseMass();
+        if (!(velocity.LengthSq() <= JPH::Square(properties->GetMaxLinearVelocity()))) {
+            return false;
+        }
+    }
+    impl_->system.GetBodyInterface().AddImpulse(body, delta);
+    return true;
+}
+
+bool SimulationWorld::constrainDistance(core::Uuid first, core::Uuid second)
+{
+    if (second < first) {
+        std::swap(first, second);
+    }
+    const auto key = std::pair{first, second};
+    const auto a = impl_->bodyId(first);
+    const auto b = impl_->bodyId(second);
+    auto& bodies = impl_->system.GetBodyInterface();
+    if (a.IsInvalid() || b.IsInvalid() || a == b || impl_->constraints.contains(key) ||
+        impl_->constraints.size() >= maxBodies ||
+        (bodies.GetMotionType(a) != JPH::EMotionType::Dynamic && bodies.GetMotionType(b) != JPH::EMotionType::Dynamic)) {
+        return false;
+    }
+    JPH::DistanceConstraintSettings settings;
+    settings.mPoint1 = bodies.GetCenterOfMassPosition(a);
+    settings.mPoint2 = bodies.GetCenterOfMassPosition(b);
+    JPH::Ref<JPH::TwoBodyConstraint> constraint = bodies.CreateConstraint(&settings, a, b);
+    if (!constraint) {
+        return false;
+    }
+    impl_->constraints.emplace(key, constraint);
+    impl_->system.AddConstraint(constraint.GetPtr());
+    bodies.ActivateConstraint(constraint.GetPtr());
     return true;
 }
 

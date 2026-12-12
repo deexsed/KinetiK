@@ -75,6 +75,14 @@ public:
     // missing UUIDs and invalid velocities without changing the simulation.
     [[nodiscard]] bool setKinematicVelocity(const core::Uuid& id, std::array<float, 3> velocityMps);
 
+    // One centre impulse in N s for a dynamic body. Rejects invalid input and
+    // results above the 500 m/s speed limit. BodyState updates after step().
+    [[nodiscard]] bool applyImpulse(const core::Uuid& id, std::array<float, 3> impulse);
+
+    // Preserve the current centre distance until world destruction. At least
+    // one body must be dynamic. Duplicate pairs and missing bodies return false.
+    [[nodiscard]] bool constrainDistance(core::Uuid first, core::Uuid second);
+
     // Advance exactly one fixed tick. Discard this world on a runtime error.
     void step();
 

@@ -262,6 +262,43 @@ void rotatedSurface(const JoltRuntime& runtime)
     }
 }
 
+void constraintsAndImpulses(const JoltRuntime& runtime)
+{
+    World source;
+    prepareDrop(source, 0);
+    addBox(source, platformId, {.position = {0, 7, 0}}, cube);
+    SimulationWorld simulation{runtime, source};
+    require(!simulation.constrainDistance(boxId, boxId) && !simulation.constrainDistance(platformId, floorId) &&
+            !simulation.constrainDistance(boxId, {}) && simulation.constrainDistance(boxId, platformId) &&
+            !simulation.constrainDistance(platformId, boxId), "Invalid constraint ownership");
+    require(!simulation.applyImpulse(floorId, {1, 0, 0}) &&
+            !simulation.applyImpulse(boxId, {0, std::numeric_limits<float>::quiet_NaN(), 0}) &&
+            !simulation.applyImpulse(boxId, {1001, 0, 0}) &&
+            simulation.applyImpulse(boxId, {4, 0, 0}), "Impulse validation failed");
+    simulation.step();
+    require(std::abs(state(simulation, boxId).velocityMps[0] - 2.0f) < 0.01f,
+            "Impulse did not use authored mass");
+    for (int i = 0; i < 120; ++i) {
+        simulation.step();
+        const auto p = pose(simulation.world(), boxId).position;
+        require(std::abs(std::hypot(p[0], 7 - p[1], p[2]) - 3.0f) < 0.01f,
+                "Distance constraint did not hold the suspended body");
+    }
+}
+
+void fastBody(const JoltRuntime& runtime)
+{
+    World source;
+    addBox(source, floorId, {}, {4, 0.025f, 4});
+    const auto body = addBox(source, boxId, {.position = {0, 2, 0}}, {0.1f, 0.1f, 0.1f});
+    source.setRigidBody(body, RigidBody{MotionType::dynamic, 1, 0.5f, 0, true}).value();
+    SimulationWorld simulation{runtime, source};
+    require(simulation.applyImpulse(boxId, {0, -240, 0}), "Fast impulse rejected");
+    simulation.step();
+    const auto y = pose(simulation.world(), boxId).position[1];
+    require(y > 0 && y < 0.2f && !simulation.contacts().empty(), "CCD missed the thin floor");
+}
+
 void invalidHierarchy(const JoltRuntime& runtime)
 {
     World editor;
@@ -295,6 +332,8 @@ int main() try
     kinematicMotion(runtime);
     castQueries(runtime);
     rotatedSurface(runtime);
+    constraintsAndImpulses(runtime);
+    fastBody(runtime);
     invalidHierarchy(runtime);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
