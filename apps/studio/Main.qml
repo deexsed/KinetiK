@@ -14,6 +14,7 @@ Controls.ApplicationWindow {
     property alias debugDraw: viewport.debugDraw
     property alias gridSnap: viewport.gridSnap
     property string pendingAction: ""
+    property bool projectDiscardApproved: false
     property bool allowClose: false
     readonly property color panelColor: StudioTheme.panelBackground
     readonly property color edgeColor: StudioTheme.divider
@@ -55,9 +56,12 @@ Controls.ApplicationWindow {
     function performAction(action: string) {
         if (action === "new")
             document.newScene()
-        else if (action === "newProject" || action === "openProject")
+        else if (action === "newProject" || action === "openProject") {
+            // Discard covers only the changes reviewed before choosing a project.
+            projectDiscardApproved = document.dirty
+            viewport.cancelTransform()
             projects.begin(action)
-        else if (action === "open") {
+        } else if (action === "open") {
             if (assets.mapsFolder.toString().length)
                 openDialog.currentFolder = assets.mapsFolder
             openDialog.open()
@@ -135,6 +139,10 @@ Controls.ApplicationWindow {
     }
 
     onClosing: function(event) {
+        if (projects.modalOpen) {
+            event.accepted = false
+            return
+        }
         if (playing && !document.stop()) {
             event.accepted = false
             return
@@ -156,6 +164,11 @@ Controls.ApplicationWindow {
 
     Connections {
         target: studio.document
+        function onDocumentStateChanged() {
+            studio.projectDiscardApproved = false
+            if (projects.opening)
+                studio.assets.cancelProjectSwitch()
+        }
         function onSelectionChanged() {
             studio.syncTransform()
             studio.syncBox()
@@ -241,6 +254,7 @@ Controls.ApplicationWindow {
     }
 
     header: Controls.ToolBar {
+        enabled: !projects.opening
         padding: 8
         leftPadding: 12
         rightPadding: 12
@@ -269,7 +283,12 @@ Controls.ApplicationWindow {
                     id: projects
                     assets: studio.assets
                     onRequested: action => studio.requestAction(action)
-                    onActivated: studio.document.newScene()
+                    onActivated: {
+                        if (studio.projectDiscardApproved)
+                            studio.document.newScene()
+                        else
+                            studio.requestAction("new")
+                    }
                 }
                 EditorButton { objectName: "newSceneControl"; text: qsTr("New"); onClicked: studio.requestAction("new") }
                 EditorButton { objectName: "openSceneControl"; text: qsTr("Open…"); onClicked: studio.requestAction("open") }
@@ -331,6 +350,7 @@ Controls.ApplicationWindow {
 
     RowLayout {
         anchors.fill: parent
+        enabled: !projects.opening
         spacing: 1
         Rectangle {
             Layout.preferredWidth: Math.min(220, studio.width * 0.225)

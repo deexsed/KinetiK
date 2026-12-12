@@ -123,6 +123,12 @@ void checkProjects(AssetBrowser& browser, const QString& source, const QString& 
     checkResult(false);
     require(browser.projectId() == other && browser.rowCount() == 0 && QFile::remove(invalid),
             "A registry error replaced the current project");
+    const auto previousRoot = browser.root();
+    require(browser.openProject(file), "Could not start a cancellable project switch");
+    browser.cancelProjectSwitch();
+    checkResult(false);
+    require(browser.projectId() == other && browser.root() == previousRoot && browser.rowCount() == 0,
+            "Cancelled switch replaced the active project or its assets");
     require(browser.openProject(file), "Could not reopen an existing project");
     checkResult(true);
     require(browser.projectId() == id && browser.projectFile() == file &&

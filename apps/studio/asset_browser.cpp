@@ -589,12 +589,19 @@ void AssetBrowser::submit(QString status, Operation operation)
     });
 }
 
+void AssetBrowser::cancelProjectSwitch()
+{
+    if (projectOperation_ == ProjectOperation::opening) {
+        projectOperation_ = ProjectOperation::cancelled;
+    }
+}
+
 bool AssetBrowser::startProject(const QUrl& location, std::optional<QString> name)
 {
     if (busy_) {
         return false;
     }
-    openingProject_ = true;
+    projectOperation_ = ProjectOperation::opening;
     const auto status = name ? tr("Creating project…") : tr("Opening project…");
     submit(status, [location, name = std::move(name)](ModelCache& cache) -> Result {
         const auto path = absolutePath(location);
@@ -629,10 +636,12 @@ void AssetBrowser::start(QUrl root, QUrl source, QString previewId)
 
 void AssetBrowser::finish()
 {
-    const bool projectOperation = std::exchange(openingProject_, false);
+    const auto projectOperation = std::exchange(projectOperation_, ProjectOperation::none);
     bool projectOpened = false;
     auto future = watcher_.future();
-    if (future.resultCount() == 0) {
+    if (projectOperation == ProjectOperation::cancelled) {
+        setStatus(tr("The scene changed during loading. Save your work and reopen the project."));
+    } else if (future.resultCount() == 0) {
         setStatus(tr("The asset operation ended without a result."));
     } else {
         auto result = future.takeResult();
@@ -677,7 +686,7 @@ void AssetBrowser::finish()
     }
     busy_ = false;
     emit busyChanged();
-    if (projectOperation) {
+    if (projectOperation != ProjectOperation::none) {
         emit projectOperationFinished(projectOpened);
     }
     startSceneMeshes();

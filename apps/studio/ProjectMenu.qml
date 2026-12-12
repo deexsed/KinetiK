@@ -28,6 +28,17 @@ EditorButton {
             openFile.open()
     }
 
+    function showFailure(message: string) {
+        failure.message = message
+        failure.open()
+    }
+
+    function trackOperation(started: bool) {
+        opening = started
+        if (!started)
+            showFailure(qsTr("Another asset operation is in progress. Try again when it finishes."))
+    }
+
     Connections {
         target: projects.assets
         function onProjectOperationFinished(success: bool) {
@@ -37,7 +48,7 @@ EditorButton {
             if (success)
                 projects.activated()
             else
-                failure.open()
+                projects.showFailure(projects.assets.status)
         }
     }
 
@@ -78,7 +89,7 @@ EditorButton {
             standardButton(Controls.Dialog.Ok).enabled = Qt.binding(() => folderName.acceptableInput)
             folderName.forceActiveFocus()
         }
-        onAccepted: projects.opening = projects.assets.createProject(location.selectedFolder, folderName.text)
+        onAccepted: projects.trackOperation(projects.assets.createProject(location.selectedFolder, folderName.text))
         contentItem: ColumnLayout {
             spacing: StudioTheme.gap
             Controls.Label {
@@ -113,7 +124,7 @@ EditorButton {
         title: qsTr("Open project")
         fileMode: Dialogs.FileDialog.OpenFile
         nameFilters: [qsTr("KinetiK projects (*.kinproj)")]
-        onAccepted: projects.opening = projects.assets.openProject(selectedFile)
+        onAccepted: projects.trackOperation(projects.assets.openProject(selectedFile))
     }
     Controls.Popup {
         parent: Controls.Overlay.overlay
@@ -129,6 +140,7 @@ EditorButton {
     }
     Controls.Dialog {
         id: failure
+        property string message
         objectName: "projectErrorDialog"
         parent: Controls.Overlay.overlay
         anchors.centerIn: parent
@@ -137,9 +149,10 @@ EditorButton {
         width: Math.min(420, parent.width - 4 * StudioTheme.panelPadding)
         standardButtons: Controls.Dialog.Ok
         contentItem: Controls.Label {
+            objectName: "projectErrorMessage"
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: projects.assets.status
+            text: failure.message
         }
     }
 }

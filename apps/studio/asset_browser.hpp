@@ -98,6 +98,9 @@ public:
     // reports the result after the manifest and asset registry have been read.
     Q_INVOKABLE bool createProject(const QUrl& parentFolder, const QString& name);
     Q_INVOKABLE bool openProject(const QUrl& file);
+    // Reject publication if the editor changed after confirming a project switch.
+    // A newly created project remains available on disk.
+    Q_INVOKABLE void cancelProjectSwitch();
     Q_INVOKABLE void refresh();
     // Forge validates geometry and textures inside the selected root before
     // publishing metadata. Each job reads a fresh snapshot of all source bytes.
@@ -174,7 +177,8 @@ private:
 
     QUrl root_;
     std::optional<kinetik::serialization::Project> project_;
-    bool openingProject_{};
+    enum class ProjectOperation { none, opening, cancelled };
+    ProjectOperation projectOperation_ = ProjectOperation::none;
     std::vector<Row> rows_;
     QString status_;
     Model preview_;
