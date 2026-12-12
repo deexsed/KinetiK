@@ -286,6 +286,25 @@ void constraintsAndImpulses(const JoltRuntime& runtime)
     }
 }
 
+void slidingFriction(const JoltRuntime& runtime)
+{
+    const auto travel = [&](float friction) {
+        World source;
+        addBox(source, floorId, {.position = {0, -0.5f, 0}}, {10, 0.5f, 10});
+        const auto body = addBox(source, boxId, {.position = {0, 0.25f, 0}}, {1, 0.25f, 1});
+        source.setRigidBody(body, RigidBody{MotionType::dynamic, 1, friction}).value();
+        SimulationWorld simulation{runtime, source};
+        require(simulation.applyImpulse(boxId, {3, 0, 0}), "Sliding impulse rejected");
+        for (int i = 0; i < 60; ++i) {
+            simulation.step();
+        }
+        return pose(simulation.world(), boxId).position[0];
+    };
+    const auto smooth = travel(0);
+    const auto rough = travel(1);
+    require(smooth > 2.8f && smooth < 3.1f && rough > 0 && rough < 1.0f, "Friction did not slow sliding");
+}
+
 void fastBody(const JoltRuntime& runtime)
 {
     World source;
@@ -333,6 +352,7 @@ int main() try
     castQueries(runtime);
     rotatedSurface(runtime);
     constraintsAndImpulses(runtime);
+    slidingFriction(runtime);
     fastBody(runtime);
     invalidHierarchy(runtime);
     return EXIT_SUCCESS;
