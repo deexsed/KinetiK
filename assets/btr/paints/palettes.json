@@ -1,0 +1,6 @@
+{
+  "arctic":   { "Primary": "#E4F2FA", "Secondary": "#477391", "Accent": "#19D9EF" },
+  "dune":     { "Primary": "#DEB373", "Secondary": "#86502D", "Accent": "#FF751F" },
+  "pine":     { "Primary": "#508063", "Secondary": "#153B37", "Accent": "#C2E758" },
+  "graphite": { "Primary": "#303442", "Secondary": "#B41931", "Accent": "#FF4838" }
+}

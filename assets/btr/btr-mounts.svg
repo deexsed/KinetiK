@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 740" role="img" aria-labelledby="title description">
   <title id="title">BTR · Стыки модульной техники</title>
-  <desc id="description">Пример установки тяжёлого корпуса на 4×4 и общие стыки модулей. Нижний ряд показывает колёсные ходовые от 2×2 до 8×8.</desc>
+  <desc id="description">Борта ходовой входят в слоты корпуса слева и справа. Вид сверху и поперечный разрез.</desc>
   <defs>
     <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
       <path d="M24 0H0V24" fill="none" stroke="#ffffff" stroke-opacity=".055"/>
@@ -27,61 +27,47 @@
   <rect width="1280" height="740" fill="#191f26"/>
   <rect width="1280" height="740" fill="url(#grid)"/>
   <text x="36" y="56" font-size="33" font-weight="700">BTR / Стыки модульной техники</text>
-  <text x="36" y="84" class="muted" font-size="16">Общие посадочные места для всех корпусов, ходовых и турелей</text>
-
+  <text x="36" y="84" class="muted" font-size="16">Габариты задаёт корпус. Ходовая помещается в боковых нишах и не увеличивает ширину машины.</text>
   <rect class="panel" x="36" y="110" width="532" height="448" rx="12"/>
-  <text x="58" y="144" font-size="20" font-weight="600">4×4 + тяжёлый корпус сверху</text>
-  <text x="58" y="169" class="muted" font-size="14">Габариты и посадочные места в одном масштабе</text>
-  <g transform="translate(294 363)">
-    <rect x="-121.5" y="-164.25" width="243" height="328.5" rx="12" fill="#303b47" stroke="#8d9aa7" stroke-width="1.5"/>
-    <rect x="-111.6" y="-150.75" width="223.2" height="301.5" rx="18" fill="none" stroke="#a9ddfa" stroke-dasharray="5 5"/>
-    <path class="axis" d="M0-175V175"/>
-    <path d="M0-168v-15" stroke="#ffae6b" marker-end="url(#arrow)"/>
-    <text x="13" y="-174" class="accent" font-size="14">Нос · −Z</text>
-    <rect class="dock" x="-72" y="-108" width="144" height="216" rx="4"/>
-    <path d="m-9-108 9 10 9-10z" fill="#ffae6b"/>
+  <text x="58" y="144" font-size="20" font-weight="600">Средний корпус · схема монтажа</text>
+  <g transform="translate(301 348)">
+    <path class="shape" d="M-67-152H67L99-111V120L72 152H-72L-99 120V-111Z"/>
     <circle r="54" fill="#232b35" stroke="#ffae6b" stroke-width="4"/>
-    <path class="axis" d="M-46 0H46M0-46V46"/>
-    <circle r="3" fill="#ffae6b"/>
-    <path class="dim" d="M-52 0H52"/>
-    <text x="0" y="-17" text-anchor="middle" class="accent" font-size="17" font-weight="700">Ø 1,2 м</text>
-    <path class="guide" d="M-72-108h-29m29 216h-29M-72 108v29m144-29v29"/>
-    <path class="dim" d="M-94-106v212M-70 130H70"/>
-    <text x="-128" y="5" text-anchor="end" class="accent" font-size="16">2,4 м</text>
-    <text x="0" y="145" text-anchor="middle" class="accent" font-size="14">1,6 м</text>
-    <path class="guide" d="M37-41l43-39h67M72 72l22 20h53"/>
-    <text x="127" y="-91" class="muted" font-size="14">Кольцо турели</text>
-    <text x="127" y="112" class="muted" font-size="14">Площадка корпуса</text>
+    <path class="axis" d="M0-169V161M-124 0H124"/>
+    <path d="M0-159v-18" stroke="#ffae6b" marker-end="url(#arrow)"/>
+    <text x="13" y="-166" class="accent" font-size="14">−Z</text>
+    <text text-anchor="middle" y="-9" font-size="17">Top</text>
+    <text text-anchor="middle" y="22" font-size="16">Ø 1,20 м</text>
+    <g id="side">
+      <rect x="-196" y="-140" width="40" height="280" rx="10" fill="#47546a" stroke="#9fa8b8"/>
+      <rect class="dock" x="-156" y="-35" width="8" height="70"/>
+      <path d="M-142 0h77" stroke="#ffae6b" stroke-width="2" marker-end="url(#arrow)"/>
+      <rect x="-99" y="-104" width="41" height="208" rx="5" fill="#242c36" fill-opacity=".16" stroke="#ffae6b" stroke-dasharray="5 4"/>
+    </g>
+    <use href="#side" transform="scale(-1 1)"/>
+    <text x="-176" y="185" text-anchor="middle" class="accent">Chassis.L</text>
+    <text x="176" y="185" text-anchor="middle" class="accent">Chassis.R</text>
+    <text y="185" text-anchor="middle">Днище корпуса</text>
   </g>
-  <path d="M62 545h14" stroke="#8d9aa7" stroke-width="2"/>
-  <text x="83" y="550" class="muted" font-size="13">4×4 · 3,65 × 2,70 м</text>
-  <path d="M283 545h14" stroke="#a9ddfa" stroke-width="2" stroke-dasharray="4 3"/>
-  <text x="304" y="550" class="muted" font-size="13">Корпус · 3,35 × 2,48 м</text>
-
   <rect class="panel" x="586" y="110" width="658" height="448" rx="12"/>
-  <text x="608" y="144" font-size="20" font-weight="600">Сборка сбоку</text>
-  <text x="608" y="169" class="muted" font-size="14">Плоскости и порядок сборки показаны схематично</text>
-  <path class="axis" d="M822 187v338"/>
-  <path d="M822 258v29m0 121v28" stroke="#ffae6b" stroke-width="2" marker-end="url(#arrow)"/>
-  <path class="shape" d="M756 242l14-30 30-15h69l18 18v27z"/>
-  <path class="shape" d="M777 214H695l-12 11 12 9h72z"/>
-  <rect class="dock" x="772" y="242" width="100" height="12" rx="2"/>
-  <path class="shape" d="M657 378l24-25 64-28h55l12-16h52l11 16h57l21 25v28z"/>
-  <rect class="dock" x="772" y="297" width="100" height="12" rx="2"/>
-  <rect class="dock" x="736" y="378" width="172" height="12" rx="2"/>
-  <path class="axis" d="M648 297h309m-309 93h309"/>
-  <rect class="dock" x="736" y="447" width="172" height="12" rx="2"/>
-  <path d="M696 459h252l32 25-19 35H683l-19-35z" fill="#4e5b69" stroke="#8796a6" stroke-width="2"/>
-  <path d="M700 470h246l19 18-12 21H692l-12-21z" fill="#232b35" stroke="#8796a6" stroke-width="2"/>
-  <path d="M648 459h327" class="axis"/>
-  <g font-size="15">
-    <text x="995" y="232" font-weight="600">Турель</text>
-    <text x="995" y="253" class="muted">Вращение вокруг +Y</text>
-    <text x="995" y="315" class="accent">Кольцевой стык</text>
-    <text x="995" y="355" font-weight="600">Корпус</text>
-    <text x="995" y="396" class="accent">Плоскость стыка корпуса</text>
-    <text x="995" y="484" font-weight="600">Ходовая</text>
-    <text x="995" y="505" class="muted">Ход подвески ниже стыка</text>
+  <text x="608" y="144" font-size="20" font-weight="600">Сечение по боковым гнёздам</text>
+  <g transform="translate(914 339)">
+    <path class="shape" d="M-179-127H179L198-110V-68H115V-16H100V16H115V33H-115V16H-100V-16H-115V-68H-198V-110Z"/>
+    <path class="axis" d="M0-165V64"/>
+    <rect class="dock" x="-108" y="-146" width="216" height="19"/>
+    <text text-anchor="middle" y="-157">Top</text>
+    <text fill="#232b35" style="fill:#232b35" text-anchor="middle" font-weight="600" y="-5">Корпус</text>
+    <g id="installed">
+      <rect x="-197" y="-58" width="68" height="119" rx="15" fill="#435066" stroke="#9fa8b8"/>
+      <path class="dock" d="M-129-26H-115V-13H-102V13H-115V26H-129Z"/>
+      <path d="M-198-125V65" class="axis"/>
+    </g>
+    <use href="#installed" transform="scale(-1 1)"/>
+    <path d="M-115 34V109M115 34V109" class="guide"/>
+    <path d="M-112 99H112" class="dim"/>
+    <text text-anchor="middle" y="87" font-size="15">1,28 м</text>
+    <text text-anchor="middle" y="139" font-size="15">Расстояние между слотами</text>
+    <text text-anchor="middle" y="175" class="muted" font-size="15">Лёгкий 1,03 м · Средний 1,28 м · Тяжёлый 1,56 м</text>
   </g>
 
   <rect class="panel" x="36" y="574" width="1208" height="130" rx="12"/>
