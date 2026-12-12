@@ -44,6 +44,6 @@ if(BUILD_TESTING)
     add_test(NAME assets.mesh-format COMMAND kinetik-mesh-format-check)
 endif()
 
-add_library(kinetik-scene-format STATIC scene.cpp)
+add_library(kinetik-scene-format STATIC scene.cpp project.cpp)
 target_include_directories(kinetik-scene-format PUBLIC include)
 target_link_libraries(kinetik-scene-format PUBLIC kinetik-world PRIVATE kinetik-core nlohmann_json::nlohmann_json)
