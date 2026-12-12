@@ -36,11 +36,11 @@ struct Client::Impl {
     bool pressed{};
     std::uint64_t discarded{};
 
-    Impl(const serialization::MapPackage& source, const char* endpoint, bool driver)
-        : map{source}, roster{source}, controlled{driver ? roster.seat : 0}, presentation{controlled}
+    Impl(const serialization::MapPackage& source, const char* endpoint, NetworkId seat)
+        : map{source}, roster{source}, controlled{seat}, presentation{controlled}
     {
-        if (map.target != serialization::MapTarget::client || (driver && !controlled)) {
-            throw std::invalid_argument{"A driver needs a client map with a kinematic body"};
+        if (map.target != serialization::MapTarget::client || (controlled && !std::ranges::binary_search(roster.actors, controlled))) {
+            throw std::invalid_argument{"Expected a client package and an existing moving seat"};
         }
         connection = transport.connect(parseEndpoint(endpoint));
     }
@@ -101,10 +101,10 @@ struct Client::Impl {
         latest = std::move(*snapshot);
     }
 
-    void update(float axis, bool interact)
+    void update(physics::VehicleControl control)
     {
-        if (!validCommand({1, axis, interact})) {
-            throw std::invalid_argument{"Invalid control axis"};
+        if (!physics::validControl(control)) {
+            throw std::invalid_argument{"Invalid vehicle control"};
         }
         transport.pump([this](Received packet) { receive(packet); });
         const auto now = Clock::now();
@@ -112,7 +112,7 @@ struct Client::Impl {
             throw std::runtime_error{"Disconnected or server snapshot deadline exceeded"};
         }
         if (!sentHello && transport.connected(connection)) {
-            send(Hello{map.mapId, map.revision, controlled != 0});
+            send(Hello{map.mapId, map.revision, controlled});
             sentHello = true;
         }
         if (!latest.sequence) {
@@ -126,7 +126,7 @@ struct Client::Impl {
         if (!controlled) {
             return;
         }
-        pressed |= interact;
+        pressed |= control.interact;
         // Bound catch-up after a stalled frame. Keep sending history even when
         // prediction is full so packet loss cannot deadlock acknowledgement.
         nextInput = std::max(nextInput, now - 3 * inputInterval);
@@ -140,7 +140,8 @@ struct Client::Impl {
                 break;
             }
             auto& recent = history.commands;
-            const Command command{recent.empty() ? 1U : recent.back().sequence + 1U, axis, pressed};
+            control.interact = pressed;
+            const Command command{recent.empty() ? 1U : recent.back().sequence + 1U, control};
             if (!presentation.predict(command)) {
                 throw std::runtime_error{"Input sequence exhausted"};
             }
@@ -154,10 +155,10 @@ struct Client::Impl {
     }
 };
 
-Client::Client(const serialization::MapPackage& map, const char* endpoint, bool driver)
-    : impl_{std::make_unique<Impl>(map, endpoint, driver)} {}
+Client::Client(const serialization::MapPackage& map, const char* endpoint, NetworkId seat)
+    : impl_{std::make_unique<Impl>(map, endpoint, seat)} {}
 Client::~Client() = default;
-void Client::update(float axis, bool interact) { impl_->update(axis, interact); }
+void Client::update(physics::VehicleControl control) { impl_->update(control); }
 bool Client::leave()
 {
     if (!ready()) {
@@ -177,6 +178,7 @@ bool Client::ready() const noexcept { return impl_->latest.sequence != 0; }
 bool Client::destroyed(const core::Uuid& id) const noexcept { return impl_->state && impl_->state->destroyed(id); }
 std::uint64_t Client::generation() const noexcept { return impl_->generation; }
 const Snapshot& Client::latest() const noexcept { return impl_->latest; }
+float Client::correctionP95() const { return impl_->presentation.correctionP95(); }
 
 std::vector<Actor> Client::sample() const
 {

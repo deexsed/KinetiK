@@ -1,10 +1,12 @@
 #include "network_scene.hpp"
+#include "vehicle_camera.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 
 namespace {
@@ -69,11 +71,227 @@ void posedScene()
     throw std::runtime_error{"Accepted an unbound actor"};
 }
 
+void partAsset()
+{
+    serialization::Mesh mesh;
+    for (unsigned i = 0; i < 8; ++i) {
+        mesh.vertices.push_back({{(i & 1) ? 0.5F : -0.5F, (i & 2) ? 0.5F : -0.5F, (i & 4) ? 0.5F : -0.5F}});
+    }
+    mesh.indices = {0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1,
+                    2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3};
+    mesh.primitives.push_back({0, 36});
+    require(sandbox::unitPartsMesh(mesh), "Centred unit cube was rejected");
+    mesh.indices[5] = 1;
+    require(!sandbox::unitPartsMesh(mesh), "Duplicated triangle was accepted as a complete face");
+    mesh.indices[5] = 2;
+    mesh.vertices[3].position[0] = 1;
+    require(!sandbox::unitPartsMesh(mesh), "Arbitrary mesh was accepted as a unit cube");
+}
+
+template<class F>
+void rejects(F operation)
+{
+    try {
+        operation();
+    } catch (const std::exception&) {
+        return;
+    }
+    throw std::runtime_error{"Accepted an invalid modular vehicle binding"};
+}
+
+void boundParts()
+{
+    using namespace sandbox;
+    using enum PartRole;
+    constexpr core::Uuid wall{std::byte{1}}, chassis{std::byte{2}}, hub{std::byte{3}}, cap{std::byte{4}};
+    constexpr core::Uuid second{std::byte{5}}, frame{std::byte{6}};
+    const auto prefix = core::uuidString(hub) + ":" + core::uuidString(chassis) + ":";
+    const auto mount = parsePart(prefix + "right-front");
+    require(mount.part == hub && mount.chassis == chassis && mount.role == rightFront,
+            "Part argument lost a UUID or side");
+    rejects([&] { (void)parsePart(prefix + "top:fixed"); });
+    rejects([&] { (void)parsePart(prefix + "Left"); });
+    rejects([&] { (void)parsePart("1:2:top"); });
+    rejects([&] { (void)parsePart(prefix.substr(1) + "fixed"); });
+    rejects([&] { (void)parsePart(core::uuidString({}) + prefix.substr(36) + "left"); });
+
+    constexpr float half = 0.70710678F;
+    constexpr std::array<float, 4> identity{0, 0, 0, 1};
+    constexpr world::AffineMatrix source{0, 2, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 9, 21, 30, 1};
+    serialization::MapPackage map{};
+    map.entityIds = {wall, chassis, hub, cap, second, frame};
+    for (const auto& id : map.entityIds) {
+        map.instances.push_back({id, id, source});
+    }
+    map.bodies = {{wall, world::MotionType::staticBody, 1, false, 0}, {chassis, world::MotionType::dynamic, 1, false, 0},
+                  {second, world::MotionType::dynamic, 1, false, 0}};
+    const std::array boxes{serialization::StaticBox{wall, {}, {1, 1, 1}, identity},
+                           serialization::StaticBox{chassis, {10, 20, 30}, {1, 1, 1}, {0, 0, half, half}},
+                           serialization::StaticBox{second, {}, {1, 1, 1}, identity}};
+    map.meshes.push_back({hub, {}, {}});
+    std::array<serialization::Mesh, 1> resources;
+    auto& rim = resources.front();
+    rim.vertices = {{{1, 0.05F, 0}}, {{0, 0, 0.05F}}, {{0, 0, -0.05F}}, {{0, 1, 1}}};
+    rim.indices = {0, 1, 2};
+    rejects([&] { (void)rollingRadius({}, source, boxes[1]); });
+    const auto invalid = [&](std::initializer_list<PartRequest> list) {
+        rejects([&] { (void)resolveParts(map, list, boxes, resources); });
+    };
+    invalid({{chassis, chassis, fixed}});
+    invalid({{chassis, second, top}});
+    invalid({{wall, chassis, top}});
+    invalid({{hub, wall, fixed}});
+    invalid({{hub, cap, top}});
+    invalid({{core::Uuid{std::byte{7}}, chassis, fixed}});
+    invalid({mount, {hub, second, leftRoller}});
+    invalid({mount, {cap, chassis, rightFront}});
+    invalid({{hub, chassis, top}, {cap, chassis, top}});
+
+    const std::array requests{mount, PartRequest{cap, chassis, top}, PartRequest{frame, chassis, fixed}};
+    const auto parts = resolveParts(map, requests, boxes, resources);
+    require(std::abs(parts.front().radius - 0.2F) < 1e-6F,
+            "Rolling radius included axle width, translation or unreferenced vertices");
+    const std::vector meshes(map.instances.size(), rendering::SolidMeshInstance{0, source});
+    network::VehiclePose pose{physics::VehicleKind::wheeled, 2};
+    pose.suspensionCompression = 0.2142857F;
+    std::array actors{network::Actor{2, {4, 5, 6}, identity, {}, pose}, network::Actor{5}};
+    NetworkScene scene;
+    scene.synchronize(map, boxes, meshes, 0, [](const auto&) { return false; }, parts);
+    scene.apply(actors);
+    const auto rest = scene.instances[2].worldFromModel;
+    const auto near = [](double a, double b) { return std::abs(a - b) < 1e-5; };
+    require(near(rest[12], 5) && near(rest[13], 6) && near(rest[14], 6) && near(rest[5], -3),
+            "Import scale, reflection, pivot or suspension rest pose changed");
+    auto& current = *actors[0].vehicle;
+    current.steering = 1;
+    current.suspensionCompression = 1;
+    current.rightWheelAngle = std::numbers::pi_v<float> / 3;
+    current.turretYaw = std::numbers::pi_v<float> / 2;
+    scene.apply(actors);
+    const auto wheel = scene.instances[2].worldFromModel;
+    const auto pod = scene.instances[3].worldFromModel;
+    require(near(wheel[13], 6.22) && near(wheel[12], 5) && near(wheel[14], 6) && wheel[2] > 0.8 &&
+                near(wheel[9], 4), "Front wheel lost steering, suspension or right-side travel");
+    require(near(pod[12], 5) && near(pod[13], 6) && near(pod[8], -4) && near(pod[2], 2) &&
+                near(scene.instances[5].worldFromModel[0], 2), "Pod rotated the mount or a fixed part");
+    constexpr float edge = std::numbers::pi_v<float> - 0.1F;
+    current.rightWheelAngle = edge;
+    scene.apply(actors);
+    require(near(scene.instances[2].worldFromModel[5], 3 * std::sin(0.15)), "Wrong pre-wrap wheel travel");
+    current.rightWheelAngle = -edge;
+    scene.apply(actors);
+    const auto wrapped = scene.instances[2].worldFromModel;
+    require(near(wrapped[5], -3 * std::sin(0.15)) && near(wrapped[9], -4 * std::cos(0.15)),
+            "Scaled wheel jumped when the source angle wrapped forwards");
+    scene.synchronize(map, boxes, meshes, 1, [&](const auto& id) { return id == wall; }, parts);
+    scene.apply(actors);
+    require(scene.instances[1].worldFromModel == wrapped && scene.instances[2].worldFromModel == pod,
+            "Destruction changed the visual part bindings");
+    current.rightWheelAngle = edge;
+    scene.apply(actors);
+    const auto reversed = scene.instances[1].worldFromModel;
+    require(near(reversed[5], 3 * std::sin(0.15)), "Scaled wheel jumped when the source angle wrapped backwards");
+    current.kind = physics::VehicleKind::tracked;
+    current.axles = 0;
+    rejects([&] { scene.apply(actors); });
+    require(scene.instances[1].worldFromModel == reversed, "Drive mismatch partially changed a vehicle");
+    current.rightWheelAngle = std::numbers::pi_v<float> / 4;
+    WheelRotation rightSpin, leftSpin, sideSpin;
+    const auto roller = partMotion({0, 0, rightRoller, 0.15F}, current, rightSpin);
+    const auto side = partMotion({0, 0, right, 0}, current, sideSpin);
+    require(near(roller.rotation[0], -half) && near(roller.lift, 0.22) && near(side.lift, 0.22) &&
+                side.rotation == identity && partMotion({0, 0, leftRoller, 0.15F}, current, leftSpin).rotation == identity,
+            "Track suspension or independent left and right rollers lost synchronization");
+}
+
+void vehicleScene()
+{
+    constexpr core::Uuid tracked{std::byte{1}}, wheeled{std::byte{2}}, wall{std::byte{3}};
+    constexpr std::array<float, 4> identity{0, 0, 0, 1};
+    constexpr world::AffineMatrix source{1.56, 0, 0, 0, 0, 0.52, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1};
+    serialization::MapPackage map{};
+    map.entityIds = {tracked, wheeled, wall};
+    map.instances = {{tracked, tracked, source}, {wheeled, wheeled, source}};
+    map.bodies = {{tracked, world::MotionType::dynamic, 2400, false, 0},
+                  {wheeled, world::MotionType::dynamic, 1250, false, 0},
+                  {wall, world::MotionType::staticBody, 1, false, 0, world::DestructibleSegment{}}};
+    const std::array meshes{rendering::SolidMeshInstance{0, source}, rendering::SolidMeshInstance{1, source}};
+    const std::array boxes{serialization::StaticBox{tracked, {}, {0.78F, 0.26F, 1.5F}, identity},
+                           serialization::StaticBox{wheeled, {}, {0.78F, 0.26F, 1.5F}, identity},
+                           serialization::StaticBox{wall, {0, 1, 3}, {2, 2, 0.5F}, identity}};
+    std::array actors{network::Actor{1, {}, identity, {}, network::VehiclePose{physics::VehicleKind::tracked, 0}},
+                      network::Actor{2, {4, 0, 0}, identity, {}, network::VehiclePose{physics::VehicleKind::wheeled, 2}}};
+    sandbox::NetworkScene scene;
+    scene.synchronize(map, boxes, meshes, 0, [](const auto&) { return false; });
+    scene.apply(actors);
+    require(scene.instances.size() == 2, "Unrequested procedural parts were drawn on authored meshes");
+    scene.apply(actors, 2);
+    require(scene.instances.size() > 2 && scene.instances[0].meshIndex == 0 && scene.instances[1].meshIndex == 1 &&
+                std::ranges::all_of(std::span{scene.instances}.subspan(2), [](const auto& part) {
+                    return part.meshIndex == 2;
+                }), "The hull was copied instead of the dedicated parts mesh");
+    const auto detailedCount = scene.instances.size();
+    scene.apply(actors, 0);
+    const auto initial = scene.instances;
+    require(initial.size() > detailedCount, "Decorative hull panels were applied to the authored model");
+    actors[0].vehicle->wheelAngle = 0.3F;
+    actors[1].vehicle->rightWheelAngle = -0.4F;
+    scene.apply(actors, 0);
+    require(scene.instances.size() == initial.size(), "Animating the chassis grew the scene");
+    bool leftBelt = false;
+    bool rightTyre = false;
+    for (std::size_t i = 0; i < initial.size(); ++i) {
+        const auto& before = initial[i].worldFromModel;
+        const auto& after = scene.instances[i].worldFromModel;
+        if (before == after) {
+            continue;
+        }
+        if (before[12] < 2) {
+            require(after[12] < 0, "Left track animation moved the right track");
+            leftBelt |= std::abs(before[14] - after[14]) > 0.04;
+        } else {
+            require(after[12] > 4, "Right wheel animation moved a left wheel");
+            rightTyre |= before[5] != after[5];
+        }
+    }
+    require(leftBelt && rightTyre, "Replicated wheel angles did not advance the belt and tyre");
+    actors[0].vehicle->turretYaw = std::numbers::pi_v<float> / 2;
+    actors[1].vehicle->steering = 1;
+    actors[1].vehicle->suspensionCompression = 1;
+    scene.apply(actors, 0);
+    require(std::ranges::any_of(scene.instances, [](const auto& part) {
+                const auto& m = part.worldFromModel;
+                return m[12] > 0.45 && m[12] < 1 && m[13] > 0.4 && m[8] < 0;
+            }), "Positive yaw did not turn the pod to the right");
+    require(std::ranges::any_of(scene.instances, [](const auto& part) {
+                const auto& m = part.worldFromModel;
+                return m[12] > 2 && m[14] < -1 && m[13] > -0.4 && m[2] > 0.05;
+            }), "Steering and compression did not move the front axle");
+
+    sandbox::VehicleCamera camera;
+    require(camera.update(actors, 1, scene, 1.7F, 1), "Cannot follow the first vehicle");
+    const auto blocked = camera.viewProjection(1.7F);
+    scene.synchronize(map, boxes, meshes, 1, [&](const auto& id) { return id == wall; });
+    scene.apply(actors, 0);
+    require(camera.update(actors, 1, scene, 1.7F, 1) && camera.viewProjection(1.7F)[7] > blocked[7],
+            "Camera did not lower after the occluder disappeared");
+    require(camera.update(actors, 0, scene, 1.7F, 1), "Spectator did not frame both chassis");
+    const auto overview = camera.viewProjection(1.7F);
+    for (const auto& actor : actors) {
+        const auto x = actor.position[0];
+        require(std::abs(overview[0] * x + overview[12]) < overview[3] * x + overview[15],
+                "Spectator camera lost a vehicle outside the horizontal field of view");
+    }
+}
+
 } // namespace
 
 int main() try
 {
     posedScene();
+    partAsset();
+    boundParts();
+    vehicleScene();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

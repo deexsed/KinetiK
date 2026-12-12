@@ -11,6 +11,7 @@
 
 #ifdef KINETIK_NETWORK_RUNTIME
 #include "network_scene.hpp"
+#include "vehicle_camera.hpp"
 #include <kinetik/network/client.hpp>
 #endif
 
@@ -64,6 +65,9 @@ struct SandboxOptions {
 #ifdef KINETIK_NETWORK_RUNTIME
     std::string endpoint;
     bool driver = false;
+    kinetik::network::NetworkId vehicle{};
+    std::optional<kinetik::core::Uuid> vehicleParts;
+    std::vector<kinetik::sandbox::PartRequest> parts;
 #endif
 };
 
@@ -72,7 +76,8 @@ SandboxOptions parseOptions(int argc, char** argv)
     constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] "
                            "[--resources <directory>] [--map <windows-client directory> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
-                           " [--connect <ip:port> [--driver]]"
+                           " [--connect <ip:port> [--driver | --vehicle <network-id>]"
+                           " [--vehicle-parts <asset-uuid> | --part <instance-uuid>:<chassis-uuid>:<role> ...]]"
 #endif
                            "]";
     SandboxOptions options;
@@ -102,8 +107,22 @@ SandboxOptions parseOptions(int argc, char** argv)
 #ifdef KINETIK_NETWORK_RUNTIME
         } else if (argument == "--connect") {
             options.endpoint = readValue(!options.endpoint.empty());
-        } else if (argument == "--driver" && !options.driver) {
+        } else if (argument == "--vehicle-parts") {
+            options.vehicleParts = kinetik::core::parseUuid(readValue(options.vehicleParts.has_value()));
+        } else if (argument == "--part") {
+            if (options.parts.size() == serialization::maxMapEntities) {
+                throw std::runtime_error{"Too many --part bindings"};
+            }
+            options.parts.push_back(kinetik::sandbox::parsePart(readValue(false)));
+        } else if (argument == "--driver" && !options.driver && !options.vehicle) {
             options.driver = true;
+        } else if (argument == "--vehicle" && !options.driver && !options.vehicle) {
+            const auto value = readValue(false);
+            const auto end = value.data() + value.size();
+            const auto [last, error] = std::from_chars(value.data(), end, options.vehicle);
+            if (error != std::errc{} || last != end || options.vehicle == 0 || options.vehicle > serialization::maxMapEntities) {
+                throw std::runtime_error{"--vehicle requires a positive network ID from the map"};
+            }
 #endif
         } else if (argument == "--exercise" && !options.exercise) {
             options.exercise = true;
@@ -123,8 +142,11 @@ SandboxOptions parseOptions(int argc, char** argv)
         throw std::runtime_error{"--destruction requires --map"};
     }
 #ifdef KINETIK_NETWORK_RUNTIME
-    if (options.driver && options.endpoint.empty()) {
-        throw std::runtime_error{"--driver requires --connect"};
+    if ((options.driver || options.vehicle || options.vehicleParts || !options.parts.empty()) && options.endpoint.empty()) {
+        throw std::runtime_error{"--driver, --vehicle, --vehicle-parts and --part require --connect"};
+    }
+    if (options.vehicleParts && !options.parts.empty()) {
+        throw std::runtime_error{"--vehicle-parts and --part cannot be combined"};
     }
     if (!options.endpoint.empty() && (options.mapDirectory.empty() || !options.destructionFile.empty() || options.exercise)) {
         throw std::runtime_error{"--connect requires --map and cannot be combined with --destruction or --exercise"};
@@ -185,6 +207,10 @@ struct ClientMap {
     std::vector<serialization::MeshTexture> textures;
     std::vector<std::size_t> visibleMeshes;
     std::vector<SolidMeshInstance> instances;
+#ifdef KINETIK_NETWORK_RUNTIME
+    std::optional<std::size_t> partsMesh;
+    std::vector<kinetik::sandbox::PartBinding> parts;
+#endif
     std::optional<kinetik::core::SimulationTicks> destructionTick;
     std::size_t hiddenSegments{};
     kinetik::rendering::DebugDraw colliders;
@@ -226,8 +252,10 @@ struct ClientMap {
     }
 };
 
-ClientMap loadClientMap(const std::filesystem::path& directory, const std::filesystem::path& destructionFile)
+ClientMap loadClientMap(const SandboxOptions& options)
 {
+    const auto& directory = options.mapDirectory;
+    const auto& destructionFile = options.destructionFile;
     ClientMap map{};
     map.manifest = serialization::readMapPackage(directory / "manifest.kmap");
     if (map.manifest.target != serialization::MapTarget::client) {
@@ -273,6 +301,9 @@ ClientMap loadClientMap(const std::filesystem::path& directory, const std::files
         }
     }
 
+#ifdef KINETIK_NETWORK_RUNTIME
+    map.parts = kinetik::sandbox::resolveParts(map.manifest, options.parts, map.boxes, map.meshes);
+#endif
     map.textures.reserve(map.manifest.textures.size());
     for (const auto& texture : map.manifest.textures) {
         const auto digest = serialization::revisionHex(texture.contentHash);
@@ -288,6 +319,27 @@ ClientMap loadClientMap(const std::filesystem::path& directory, const std::files
     Bounds worldBounds;
     // Verify every packaged resource above, but upload only meshes with surviving instances.
     std::vector<std::optional<std::size_t>> gpuIndices(map.meshes.size());
+    const auto uploadIndex = [&](std::size_t index) {
+        auto& gpuIndex = gpuIndices[index];
+        if (!gpuIndex) {
+            gpuIndex = map.visibleMeshes.size();
+            map.visibleMeshes.push_back(index);
+        }
+        return *gpuIndex;
+    };
+#ifdef KINETIK_NETWORK_RUNTIME
+    if (options.vehicleParts) {
+        const auto resource = std::ranges::find(map.manifest.meshes, *options.vehicleParts, &serialization::MapMesh::assetId);
+        if (resource == map.manifest.meshes.end()) {
+            throw std::runtime_error{"--vehicle-parts asset UUID is missing from the map"};
+        }
+        const auto index = static_cast<std::size_t>(resource - map.manifest.meshes.begin());
+        if (!kinetik::sandbox::unitPartsMesh(map.meshes[index])) {
+            throw std::runtime_error{"--vehicle-parts requires a centred unit cube with one primitive and twelve triangles"};
+        }
+        map.partsMesh = uploadIndex(index);
+    }
+#endif
     map.instances.reserve(map.manifest.instances.size());
     for (const auto& instance : map.manifest.instances) {
         if (destruction && destruction->destroyed(instance.entityId)) {
@@ -297,12 +349,7 @@ ClientMap loadClientMap(const std::filesystem::path& directory, const std::files
         const auto resource = std::ranges::lower_bound(map.manifest.meshes, instance.assetId, {},
                                                        &serialization::MapMesh::assetId);
         const auto index = static_cast<std::size_t>(resource - map.manifest.meshes.begin());
-        auto& gpuIndex = gpuIndices[index];
-        if (!gpuIndex) {
-            gpuIndex = map.visibleMeshes.size();
-            map.visibleMeshes.push_back(index);
-        }
-        map.instances.push_back({*gpuIndex, instance.worldFromModel, instance.finish});
+        map.instances.push_back({uploadIndex(index), instance.worldFromModel, instance.finish});
         worldBounds.include(localBounds[index], instance.worldFromModel);
     }
     // Include collider-only entities in the initial view. F3 must not move the camera.
@@ -529,12 +576,31 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
 #ifdef KINETIK_NETWORK_RUNTIME
     std::optional<kinetik::network::Client> client;
     kinetik::sandbox::NetworkScene scene;
+    kinetik::sandbox::VehicleCamera vehicleCamera;
+    bool announcedFrame = false;
+    auto previousSample = Clock::now();
     auto nextReport = Clock::now();
     if (!options.endpoint.empty()) {
-        client.emplace(map->manifest, options.endpoint.c_str(), options.driver);
-        if (!SDL_SetWindowTitle(window, options.driver
-                ? "KinetiK - Driver | A/D or arrows: move | Space: interact | F3: colliders"
-                : "KinetiK - Spectator | F3: colliders")) {
+        const auto seat = options.driver ? kinetik::network::Roster{map->manifest}.seat : options.vehicle;
+        if (options.driver && !seat) {
+            throw std::runtime_error{"--driver requires a kinematic body"};
+        }
+        if (options.vehicle) {
+            if (seat > map->manifest.entityIds.size()) {
+                throw std::runtime_error{"Unknown vehicle network ID"};
+            }
+            const auto& id = map->manifest.entityIds[seat - 1];
+            const auto body = std::ranges::find(map->manifest.bodies, id, &serialization::MapBody::entityId);
+            if (body == map->manifest.bodies.end() || body->motion != kinetik::world::MotionType::dynamic) {
+                throw std::runtime_error{"--vehicle requires a dynamic chassis"};
+            }
+        }
+        client.emplace(map->manifest, options.endpoint.c_str(), seat);
+        const auto title = options.vehicle
+            ? "KinetiK - WASD: drive | Shift: brake | Q/E: rotate pod | Space: interact | F3: colliders"
+            : options.driver ? "KinetiK - Driver | A/D or arrows: move | Space: interact | F3: colliders"
+                             : "KinetiK - Spectator | F3: colliders";
+        if (!SDL_SetWindowTitle(window, title)) {
             throw std::runtime_error{SDL_GetError()};
         }
     }
@@ -586,16 +652,27 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         }
 #ifdef KINETIK_NETWORK_RUNTIME
         if (client) {
-            const bool driving = focused && options.driver;
-            const auto* keys = SDL_GetKeyboardState(nullptr);
-            const bool positive = keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT] ||
-                                  keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP];
-            const bool negative = keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT] ||
-                                  keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN];
-            const float axis = static_cast<float>(positive) - static_cast<float>(negative);
-            // Held movement can start on the first usable tick. Never carry
-            // a one-shot action from the handshake into the joined session.
-            client->update(driving ? axis : 0.0F, driving && client->ready() && interact);
+            kinetik::physics::VehicleControl control;
+            if (focused && (options.driver || options.vehicle)) {
+                const auto* keys = SDL_GetKeyboardState(nullptr);
+                const auto axis = [](bool positive, bool negative) {
+                    return static_cast<float>(positive) - static_cast<float>(negative);
+                };
+                const bool right = keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT];
+                const bool left = keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT];
+                const bool forward = keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP];
+                const bool back = keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN];
+                if (options.vehicle) {
+                    control.brake = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT] ? 1.0F : 0.0F;
+                    control.throttle = control.brake > 0 ? 0.0F : axis(forward, back);
+                    control.steering = axis(right, left);
+                    control.turret = axis(keys[SDL_SCANCODE_E], keys[SDL_SCANCODE_Q]);
+                } else {
+                    control.throttle = axis(right || forward, left || back);
+                }
+                control.interact = client->ready() && interact;
+            }
+            client->update(control);
             if (Clock::now() >= nextReport) {
                 std::println("{}", client->diagnostics());
                 nextReport = Clock::now() + std::chrono::seconds{1};
@@ -629,21 +706,6 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         if (debugDraw) {
             guides = map ? map->colliders.vertices() : kinetik::rendering::triangleSceneDebugVertices();
         }
-#ifdef KINETIK_NETWORK_RUNTIME
-        if (client) {
-            scene.synchronize(map->manifest, map->boxes, map->instances, client->generation(),
-                              [&](const auto& id) { return client->destroyed(id); });
-            scene.apply(client->sample());
-            instances = scene.instances;
-            if (debugDraw) {
-                scene.colliders.clear();
-                for (const auto index : scene.visibleBoxes) {
-                    map->drawCollider(scene.colliders, index, scene.boxes[index]);
-                }
-                guides = scene.colliders.vertices();
-            }
-        }
-#endif
         if (rebuild) {
             device->waitIdle();
             std::cout << "display_scale=" << SDL_GetWindowDisplayScale(window)
@@ -664,6 +726,29 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             rebuild = false;
             previousFrame = Clock::now();
         }
+#ifdef KINETIK_NETWORK_RUNTIME
+        if (client) {
+            scene.synchronize(map->manifest, map->boxes, map->instances, client->generation(),
+                              [&](const auto& id) { return client->destroyed(id); }, map->parts);
+            const auto actors = client->sample();
+            scene.apply(actors, map->partsMesh);
+            instances = scene.instances;
+            const auto aspect = static_cast<float>(swapchain->extent.width) / static_cast<float>(swapchain->extent.height);
+            const auto now = Clock::now();
+            if (!options.driver && vehicleCamera.update(actors, options.vehicle, scene, aspect,
+                                                        std::chrono::duration<double>(now - previousSample).count())) {
+                mapViewProjection = vehicleCamera.viewProjection(aspect);
+            }
+            previousSample = now;
+            if (debugDraw) {
+                scene.colliders.clear();
+                for (const auto index : scene.visibleBoxes) {
+                    map->drawCollider(scene.colliders, index, scene.boxes[index]);
+                }
+                guides = scene.colliders.vertices();
+            }
+        }
+#endif
 
 #ifdef TRACY_ENABLE
         ZoneScopedN("Sandbox frame");
@@ -712,6 +797,12 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             throw std::runtime_error{vk::to_string(presented)};
         }
         rebuild = acquireResult == vk::Result::eSuboptimalKHR || presented != vk::Result::eSuccess;
+#ifdef KINETIK_NETWORK_RUNTIME
+        if (client && !announcedFrame && presented != vk::Result::eErrorOutOfDateKHR) {
+            std::cout << "network_frame_ready=1" << std::endl;
+            announcedFrame = true;
+        }
+#endif
         if (exerciseShutdown) {
             ++rendered;
             pushExerciseInput(windowId, SDL_EVENT_WINDOW_FOCUS_LOST);
@@ -847,7 +938,7 @@ int main(int argc, char** argv)
     try {
         const auto options = parseOptions(argc, argv);
         const auto map = options.mapDirectory.empty() ? std::nullopt
-            : std::optional{loadClientMap(options.mapDirectory, options.destructionFile)};
+            : std::optional{loadClientMap(options)};
         const auto resourceDirectoryUtf8 = options.resourceDirectory.u8string();
         std::println("resource_directory={}", reinterpret_cast<const char*>(resourceDirectoryUtf8.c_str()));
         const auto rendered = runSandbox(options, map ? &*map : nullptr);

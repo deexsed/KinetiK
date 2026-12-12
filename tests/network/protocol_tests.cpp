@@ -78,18 +78,18 @@ void endpointArguments()
 
 void handshake()
 {
-    Hello hello{{std::byte{1}}, {std::byte{2}}, true};
+    Hello hello{{std::byte{1}}, {std::byte{2}}, 257};
     const auto wire = check(hello, true);
-    require(wire.size() == 55 && wire[6] == std::byte{1} && wire[22] == std::byte{2} && wire.back() == std::byte{1},
+    require(wire.size() == 58 && wire[6] == std::byte{1} && wire[22] == std::byte{2} && wire[54] == std::byte{1} && wire[55] == std::byte{1},
             "Hello changed UUID, revision or role offsets");
     badByte(wire, 0, 0);
-    badByte(wire, 4, 2);
+    badByte(wire, 4, 1);
     badByte(wire, 5, 255);
     badByte(wire, 6, 0);
     badByte(wire, 22, 0);
-    badByte(wire, 54, 2);
-    invalid(Hello{{}, hello.revision, true});
-    invalid(Hello{hello.map, {}, false});
+    badByte(wire, 55, 17);
+    invalid(Hello{{}, hello.revision, 1});
+    invalid(Hello{hello.map, {}, 0});
     check(Ready{}, true);
     check(Leave{}, true);
     require(!decode(Bytes(maxMessageBytes + 1)), "Accepted an oversized message");
@@ -97,34 +97,37 @@ void handshake()
 
 void inputs()
 {
-    const auto wire = check(Input{{{1, -0.5F, true}, {2, 1.0F, false}}}, false);
+    const auto wire = check(Input{{{1, {-0.5F, 1, 0, 0, true}}, {2, {1.0F, 0, 0.5F, -1}}}}, false);
     constexpr unsigned char expected[]{
-        'K', 'N', 'E', 'T', 1, 4, 2,
-        1, 0, 0, 0, 0, 0, 0, 0xbf, 1,
-        2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0};
+        'K', 'N', 'E', 'T', 2, 4, 2,
+        1, 0, 0, 0, 0, 0, 0, 0xbf, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+        2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf, 0};
     require(std::ranges::equal(wire, std::as_bytes(std::span{expected})), "Nonportable input encoding");
     badByte(wire, 6, 0);
     badByte(wire, 6, 9);
     badByte(wire, 7, 0);
-    badByte(wire, 15, 2);
-    badByte(wire, 16, 1);
-    badByte(wire, 16, 3);
+    badByte(wire, 27, 2);
+    badFloat(wire, 15, -1.01f);
+    badFloat(wire, 19, -0.1f);
+    badFloat(wire, 23, std::numeric_limits<float>::infinity());
+    badByte(wire, 28, 1);
+    badByte(wire, 28, 3);
     badFloat(wire, 11, std::numeric_limits<float>::quiet_NaN());
     badFloat(wire, 11, std::numeric_limits<float>::infinity());
     badFloat(wire, 11, -1.001F);
-    badFloat(wire, 20, 1.001F);
+    badFloat(wire, 32, 1.001F);
     invalid(Input{});
-    invalid(Input{{{0, 0, false}}});
-    invalid(Input{{{1, 2, false}}});
-    invalid(Input{{{1, 0, false}, {3, 0, false}}});
+    invalid(Input{{{0, {0}}}});
+    invalid(Input{{{1, {2}}}});
+    invalid(Input{{{1, {0}}, {3, {0}}}});
     constexpr auto last = std::numeric_limits<std::uint32_t>::max();
-    invalid(Input{{{last, 0, false}, {0, 0, true}}});
+    invalid(Input{{{last, {0}}, {0, {0}}}});
     Input full;
     for (std::uint32_t i = 0; i < recentInputs; ++i) {
-        full.commands.push_back({last - static_cast<std::uint32_t>(recentInputs - 1) + i, -1.0F, true});
+        full.commands.push_back({last - static_cast<std::uint32_t>(recentInputs - 1) + i, {.throttle = -1.0F, .interact = true}});
     }
-    require(check(full, false).size() == 79, "Full input packet size changed");
-    full.commands.push_back({1, 0, false});
+    require(check(full, false).size() == 175, "Full input packet size changed");
+    full.commands.push_back({1, {0}});
     invalid(full);
 }
 
@@ -138,7 +141,8 @@ void snapshots()
     badByte(wire, 34, 17);
     badByte(wire, 35, 0);
     badByte(wire, 36, 17);
-    badByte(wire, 79, 1);
+    badByte(wire, 80, 1);
+    badByte(wire, 79, 5);
     badByte(wire, 35, 3);
     badFloat(wire, 39, 100'001.0F);
     badFloat(wire, 43, std::numeric_limits<float>::quiet_NaN());
@@ -153,7 +157,17 @@ void snapshots()
         frame.actors.push_back(Actor{id, {-100'000, 0, 100'000}, {0, 1, 0, 0}, {300, 0, -400}});
     }
     frame.actors.back().id = 4096;
-    require(check(frame, false).size() == 739, "Full snapshot size changed");
+    require(check(frame, false).size() == 755, "Full snapshot size changed");
+    for (auto& actor : frame.actors) {
+        actor.vehicle = VehiclePose{kinetik::physics::VehicleKind::wheeled, 4, -1, 0.5f, -3, 3, 0.75f};
+    }
+    frame.actors.front().vehicle = VehiclePose{kinetik::physics::VehicleKind::tracked};
+    const auto fleet = check(frame, false);
+    require(fleet.size() == 1075, "Full vehicle snapshot exceeded the datagram budget");
+    badByte(fleet, 79, 0);
+    badByte(fleet, 79, 5);
+    badFloat(fleet, 84, 3.2f);
+    badFloat(fleet, 96, -0.1f);
     frame.actors.back().id = 4097;
     invalid(frame);
     frame.actors.back().id = 16;

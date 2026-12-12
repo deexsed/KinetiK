@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kinetik/core/uuid.hpp>
+#include <kinetik/physics/vehicle.hpp>
 #include <kinetik/serialization/destruction_state.hpp>
 
 #include <array>
@@ -15,6 +16,7 @@ namespace kinetik::network {
 
 using NetworkId = std::uint32_t;
 inline constexpr std::size_t recentInputs = 8;
+inline constexpr std::size_t maxInputBytes = 7 + recentInputs * 21;
 inline constexpr std::size_t maxActors = 16;
 // Check before narrowing a cast endpoint to float, just as SimulationWorld does.
 [[nodiscard]] constexpr bool validCoordinate(double metres) noexcept
@@ -25,9 +27,15 @@ inline constexpr std::size_t maxMessageBytes = 6 + 4 + 8 + 4 + serialization::ma
 
 struct Command {
     std::uint32_t sequence{};
-    float axis{}; // [-1, 1]
-    bool interact{};
+    physics::VehicleControl control{};
     bool operator==(const Command&) const = default;
+};
+
+struct VehiclePose {
+    physics::VehicleKind kind{};
+    unsigned axles{}; // zero for tracks
+    float steering{}, turretYaw{}, wheelAngle{}, rightWheelAngle{}, suspensionCompression{};
+    bool operator==(const VehiclePose&) const = default;
 };
 
 struct Actor {
@@ -35,13 +43,14 @@ struct Actor {
     std::array<float, 3> position{}; // metres
     std::array<float, 4> rotation{0, 0, 0, 1}; // unit quaternion XYZW
     std::array<float, 3> velocity{}; // metres per second
+    std::optional<VehiclePose> vehicle = std::nullopt;
     bool operator==(const Actor&) const = default;
 };
 
 struct Hello {
     core::Uuid map{};
     serialization::Revision revision{};
-    bool driver{};
+    NetworkId seat{}; // zero requests an observer connection
     bool operator==(const Hello&) const = default;
 };
 

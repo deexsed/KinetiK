@@ -23,7 +23,7 @@ std::atomic_flag stopping{};
 void stop(int) { stopping.test_and_set(); }
 
 struct Peer {
-    bool driver;
+    NetworkId seat;
     bool ready{};
     Clock::time_point windowStart = Clock::now();
     unsigned messages{};
@@ -31,19 +31,39 @@ struct Peer {
     std::optional<Clock::time_point> reliableSince;
 };
 
+struct Seat {
+    serialization::StaticBox shape;
+    std::optional<physics::VehicleTuning> tuning;
+    core::SimulationTicks nextInteraction{};
+};
+
 class Session {
 public:
     Session(const serialization::MapPackage& map, const serialization::CollisionAsset& collision,
-            physics::SimulationWorld& simulation)
+            physics::SimulationWorld& simulation, const VehicleAssignments& vehicles)
         : map_{map}, roster_{map}, world_{simulation}
     {
-        if (roster_.seat) {
-            const auto id = map_.entityIds[roster_.seat - 1];
-            const auto box = std::ranges::find(collision.boxes, id, &serialization::StaticBox::id);
+        const auto addSeat = [&](NetworkId id, std::optional<physics::VehicleTuning> tuning) {
+            const auto uuid = map_.entityIds[id - 1];
+            const auto box = std::ranges::find(collision.boxes, uuid, &serialization::StaticBox::id);
             if (box == collision.boxes.end()) {
                 throw std::runtime_error{"Controlled body lacks collision geometry"};
             }
-            seat_ = *box;
+            seats_.emplace(id, Seat{*box, tuning});
+        };
+        if (roster_.seat) {
+            addSeat(roster_.seat, std::nullopt);
+        }
+        for (const auto& [uuid, tuning] : vehicles) {
+            const auto pos = std::ranges::lower_bound(map_.entityIds, uuid);
+            if (pos == map_.entityIds.end() || *pos != uuid || !world_.attachVehicle(uuid, tuning)) {
+                throw std::invalid_argument{"Vehicle assignment requires a valid dynamic chassis"};
+            }
+            const auto id = static_cast<NetworkId>(pos - map_.entityIds.begin() + 1);
+            addSeat(id, tuning);
+            std::cout << "vehicle_id=" << id << " uuid=" << core::uuidString(uuid)
+                      << " layout=" << (tuning.kind == physics::VehicleKind::tracked ? "tracked" : "wheeled")
+                      << " axles=" << tuning.axles << '\n';
         }
     }
 
@@ -80,11 +100,10 @@ private:
     const serialization::MapPackage& map_;
     Roster roster_;
     physics::SimulationWorld& world_;
-    serialization::StaticBox seat_{};
+    std::map<NetworkId, Seat> seats_;
     Transport transport_;
     std::map<Connection, Peer> peers_;
     std::uint64_t generation_{}, sequence_{}, rejected_{}, overruns_{};
-    core::SimulationTicks nextInteraction_{};
     float peakPeerRate_{};
     double peakMatchRate_{};
     int peakReliableBytes_{};
@@ -137,8 +156,8 @@ private:
                   << " snapshots_over_1100=" << oversizedSnapshots_
                   << " dropped=" << stats.droppedUnreliable << " expired=" << stats.expiredConnections;
         for (const auto& [id, peer] : peers_) {
-            if (peer.driver) {
-                std::cout << " ack=" << peer.input.processed() << " duplicates=" << peer.input.duplicates()
+            if (peer.seat) {
+                std::cout << " driver=" << peer.seat << " ack=" << peer.input.processed() << " duplicates=" << peer.input.duplicates()
                           << " gaps=" << peer.input.gaps() << " outside_window=" << peer.input.rejected();
             }
         }
@@ -164,7 +183,7 @@ private:
         const auto id = packet.connection;
         const auto it = peers_.find(id);
         // No client message can contain a snapshot or KDST payload.
-        if (packet.bytes.size() > 128) {
+        if (packet.bytes.size() > maxInputBytes) {
             return reject(id, "client payload too large");
         }
         const auto message = decode(packet.bytes);
@@ -176,16 +195,16 @@ private:
             if (!hello || hello->map != map_.mapId || hello->revision != map_.revision) {
                 return reject(id, "session or content mismatch");
             }
-            if (hello->driver && (!roster_.seat || std::ranges::any_of(peers_, [this](const auto& pair) {
-                    return pair.second.driver && transport_.owns(pair.first);
+            if (hello->seat && (!seats_.contains(hello->seat) || std::ranges::any_of(peers_, [this, hello](const auto& pair) {
+                    return pair.second.seat == hello->seat && transport_.owns(pair.first);
                 }))) {
                 return reject(id, "seat unavailable");
             }
-            const Welcome welcome{hello->driver ? roster_.seat : 0U, generation_, destructionState()};
+            const Welcome welcome{hello->seat, generation_, destructionState()};
             if (!transport_.send(id, encode(welcome), true)) {
                 return reject(id, "cannot send initial state");
             }
-            peers_.try_emplace(id, hello->driver);
+            peers_.try_emplace(id, hello->seat);
             return;
         }
         auto& peer = it->second;
@@ -200,7 +219,7 @@ private:
             return;
         }
         const auto* input = std::get_if<Input>(&*message);
-        if (!peer.driver || !peer.ready || !input) {
+        if (!peer.seat || !peer.ready || !input) {
             return reject(id, "unauthorized command");
         }
         const auto now = Clock::now();
@@ -214,44 +233,67 @@ private:
         peer.input.receive(*input);
     }
 
-    void drive(Command command)
+    void drive(Seat& seat, physics::VehicleControl control)
     {
+        const auto& shape = seat.shape;
         const auto& scene = world_.world();
-        const auto pose = scene.localTransform(scene.find(seat_.id).value()).value().value();
-        const physics::QueryBox box{pose.position, seat_.halfExtents, pose.rotation};
-        const physics::QueryFilter obstacles{true, false, true, seat_.id};
-        float speed = command.axis * driveSpeedMps;
-        const float distance = speed * core::simulationStepSeconds;
-        const float direction = speed < 0 ? -1.0f : 1.0f;
-        // The client supplies an action edge, never a target UUID or damage.
-        const auto reach = direction * 0.25f;
-        if (command.interact && world_.elapsed() >= nextInteraction_ &&
-            validCoordinate(double{pose.position[0]} + reach)) {
-            const auto nearby = world_.castBox(box, {reach, 0, 0}, obstacles);
-            if (nearby && world_.queueDamage(nearby->entity, world::maxSegmentHealth)) {
-                nextInteraction_ = world_.elapsed() + core::SimulationTicks{15};
+        const auto entity = scene.find(shape.id).value();
+        const auto pose = scene.localTransform(entity).value().value();
+        const physics::QueryBox box{pose.position, shape.halfExtents, pose.rotation};
+        const physics::QueryFilter obstacles{true, true, true, shape.id};
+        if (control.interact && world_.elapsed() >= seat.nextInteraction) {
+            // Sweep only the local bumper. The owner cannot nominate a target or damage.
+            const float reach = control.throttle < 0 ? -0.25f : 0.25f;
+            std::array<float, 3> travel{reach, 0, 0};
+            if (seat.tuning) {
+                const auto matrix = scene.worldMatrix(entity).value();
+                const auto scale = std::hypot(matrix[8], matrix[9], matrix[10]);
+                for (std::size_t i = 0; i < 3; ++i) {
+                    travel[i] = static_cast<float>(-reach * matrix[8 + i] / scale);
+                }
+            }
+            bool inside = true;
+            for (std::size_t i = 0; i < travel.size(); ++i) {
+                inside &= validCoordinate(double{pose.position[i]} + travel[i]);
+            }
+            if (inside) {
+                const auto nearby = world_.castBox(box, travel, obstacles);
+                if (nearby && world_.queueDamage(nearby->entity, world::maxSegmentHealth)) {
+                    seat.nextInteraction = world_.elapsed() + core::SimulationTicks{15};
+                }
             }
         }
+        if (seat.tuning) {
+            if (!world_.controlVehicle(shape.id, control)) {
+                throw std::runtime_error{"Unable to drive the assigned chassis"};
+            }
+            return;
+        }
+        float speed = control.throttle * driveSpeedMps;
+        const float distance = speed * core::simulationStepSeconds;
         if (std::abs(distance) < 0.000001f ||
             !validCoordinate(double{pose.position[0]} + distance) ||
             world_.castBox(box, {distance, 0, 0}, obstacles)) {
             speed = 0;
         }
-        if (!world_.setKinematicVelocity(seat_.id, {speed, 0, 0})) {
+        if (!world_.setKinematicVelocity(shape.id, {speed, 0, 0})) {
             throw std::runtime_error{"Unable to move the session body"};
         }
     }
 
     void step()
     {
-        if (roster_.seat) {
-            Command command{};
-            for (auto& [id, peer] : peers_) {
-                if (peer.ready && peer.driver) {
-                    command = peer.input.consume();
-                }
+        for (auto& [id, seat] : seats_) {
+            const auto owner = std::ranges::find_if(peers_, [id](const auto& pair) {
+                return pair.second.ready && pair.second.seat == id;
+            });
+            physics::VehicleControl control{};
+            if (owner != peers_.end()) {
+                control = owner->second.input.consume().control;
+            } else if (seat.tuning) {
+                control.brake = 1;
             }
-            drive(command);
+            drive(seat, control);
         }
         world_.step();
         if (!world_.segmentChanges().empty()) {
@@ -276,7 +318,14 @@ private:
             if (body == bodies.end() || body->id != uuid) {
                 throw std::runtime_error{"Replicated body missing from simulation"};
             }
-            snapshot.actors.push_back({id, pose.position, pose.rotation, body->velocityMps});
+            Actor actor{id, pose.position, pose.rotation, body->velocityMps};
+            if (const auto seat = seats_.find(id); seat != seats_.end() && seat->second.tuning) {
+                const auto& tuning = *seat->second.tuning;
+                const auto state = world_.vehicleState(uuid).value();
+                actor.vehicle = VehiclePose{tuning.kind, tuning.kind == physics::VehicleKind::tracked ? 0U : tuning.axles,
+                    state.steering, state.turretYaw, state.wheelAngle, state.rightWheelAngle, state.suspensionCompression};
+            }
+            snapshot.actors.push_back(actor);
         }
         for (const auto& [id, peer] : peers_) {
             if (peer.ready) {
@@ -297,9 +346,10 @@ private:
 } // namespace
 
 void serve(const char* endpoint, const serialization::MapPackage& map,
-           const serialization::CollisionAsset& collision, physics::SimulationWorld& simulation)
+           const serialization::CollisionAsset& collision, physics::SimulationWorld& simulation,
+           const VehicleAssignments& vehicles)
 {
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
-    Session{map, collision, simulation}.run(endpoint);
+    Session{map, collision, simulation, vehicles}.run(endpoint);
 }

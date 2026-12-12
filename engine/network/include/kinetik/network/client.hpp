@@ -8,16 +8,16 @@
 namespace kinetik::network {
 
 // One local test connection. Call update on the owner thread each frame, with
-// axis in [-1,1] and a rising edge for interact. The validated map must outlive
+// normalized controls and a rising edge for interact. The validated map must outlive
 // the client. A disconnect, deadline or protocol violation throws runtime_error.
 class Client final {
 public:
-    Client(const serialization::MapPackage& map, const char* endpoint, bool driver);
+    Client(const serialization::MapPackage& map, const char* endpoint, NetworkId seat);
     ~Client();
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
 
-    void update(float axis, bool interact);
+    void update(physics::VehicleControl control);
     // Terminal operation after the frame loop. Wait up to 2 s for the server
     // to release the seat. Returns false if the peer did not close in time.
     [[nodiscard]] bool leave();
@@ -27,6 +27,7 @@ public:
     [[nodiscard]] std::uint64_t generation() const noexcept;
     // Valid until update. Sequence zero indicates no snapshot has arrived.
     [[nodiscard]] const Snapshot& latest() const noexcept;
+    [[nodiscard]] float correctionP95() const; // metres, last 1024 corrections over 1 mm
     [[nodiscard]] std::string diagnostics() const;
 
 private:

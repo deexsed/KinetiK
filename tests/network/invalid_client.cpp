@@ -1,5 +1,5 @@
 #include <kinetik/network/endpoint_argument.hpp>
-#include <kinetik/network/protocol.hpp>
+#include <kinetik/network/replication.hpp>
 #include <kinetik/network/transport.hpp>
 #include <kinetik/serialization/map_package.hpp>
 
@@ -24,13 +24,18 @@ void verifyRejection(const char* endpoint, const serialization::MapPackage& map,
     const bool testInput = overload || mode == "unauthorized";
     const bool silent = mode == "silent";
     const bool occupied = mode == "occupied";
-    if (!testInput && !silent && !occupied && mode != "malformed" && mode != "protocol" && mode != "content") {
-        throw std::invalid_argument{"Expected malformed, protocol, content, unauthorized, overload, silent or occupied"};
+    const bool occupiedVehicle = mode == "occupied-vehicle";
+    const bool staticVehicle = mode == "static-vehicle";
+    if (!occupiedVehicle && !staticVehicle && !testInput && !silent && !occupied && mode != "malformed" && mode != "protocol" && mode != "content") {
+        throw std::invalid_argument{"Expected malformed, protocol, content, unauthorized, overload, silent, occupied, occupied-vehicle or static-vehicle"};
     }
     if (map.target != serialization::MapTarget::client) {
         throw std::invalid_argument{"Expected a client package"};
     }
-    Hello hello{map.mapId, map.revision, overload || occupied};
+    Hello hello{map.mapId, map.revision, (overload || occupied) ? Roster{map}.seat : 0U};
+    if (occupiedVehicle || staticVehicle) {
+        hello.seat = occupiedVehicle ? 1U : 3U;
+    }
     if (mode == "content") {
         hello.revision.front() ^= std::byte{1};
     }
@@ -66,7 +71,7 @@ void verifyRejection(const char* endpoint, const serialization::MapPackage& map,
                 // A post-Ready snapshot confirms that input cannot race session admission.
                 const auto count = overload ? 80u : 1u;
                 for (unsigned sequence = 1; sequence <= count; ++sequence) {
-                    const Input input{{Command{sequence, 0.0f, false}}};
+                    const Input input{{Command{sequence, {}}}};
                     if (transport.send(peer, encode(input), false)) {
                         ++inputs;
                     }

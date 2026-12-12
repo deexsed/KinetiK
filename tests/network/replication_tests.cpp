@@ -14,17 +14,17 @@ void require(bool value)
 int main()
 {
     InputQueue queue;
-    queue.receive({{{2, 1, true}}});
+    queue.receive({{{2, {.throttle = 1, .interact = true}}}});
     require(queue.consume() == Command{} && queue.processed() == 0);
-    queue.receive({{{1, -1, false}, {2, 0, false}}});
-    require(queue.consume() == Command{1, -1, false});
-    require(queue.consume() == Command{2, 1, true});
-    queue.receive({{{2, 1, true}, {3 + inputWindow, 1, false}}});
+    queue.receive({{{1, {.throttle = -1, .interact = false}}, {2, {.throttle = 0, .interact = false}}}});
+    require(queue.consume() == Command{1, {.throttle = -1, .interact = false}});
+    require(queue.consume() == Command{2, {.throttle = 1, .interact = true}});
+    queue.receive({{{2, {.throttle = 1, .interact = true}}, {3 + inputWindow, {.throttle = 1, .interact = false}}}});
     require(queue.duplicates() == 2 && queue.rejected() == 1 && queue.consume() == Command{});
-    queue.receive({{{11, 1, false}}});
+    queue.receive({{{11, {.throttle = 1, .interact = false}}}});
     require(queue.consume() == Command{} && queue.processed() == 3 && queue.gaps() == 1);
     for (std::uint32_t sequence = 4; sequence < 200; ++sequence) {
-        queue.receive({{{sequence, 1, false}}});
+        queue.receive({{{sequence, {.throttle = 1, .interact = false}}}});
         require(queue.consume().sequence == sequence);
     }
     kinetik::serialization::MapPackage map{};

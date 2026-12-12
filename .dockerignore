@@ -24,6 +24,7 @@ engine/rendering/vulkan/
 !tests/network/*_tests.cpp
 !tests/network/invalid_client.cpp
 !tests/network/session_client.cpp
+!tests/network/fleet_client.cpp
 !tests/network/impairment.hpp
 !tests/assets/
 !tests/assets/mesh_format_check.cpp

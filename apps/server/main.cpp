@@ -37,6 +37,7 @@ int main(int argc, char** argv) try
         std::filesystem::path snapshot;
 #ifdef KINETIK_NETWORK_RUNTIME
         std::string endpoint;
+        VehicleAssignments vehicles;
 #endif
         if (argc < 3 || argc % 2 == 0 || (argc > 3 && option != "--map")) {
             throw std::invalid_argument{"Expected --map <server directory> or --collision <map.kcol>"};
@@ -51,11 +52,29 @@ int main(int argc, char** argv) try
 #ifdef KINETIK_NETWORK_RUNTIME
             } else if (flag == "--listen-test" && endpoint.empty()) {
                 endpoint = kinetik::network::asciiArgument(argv[i + 1]);
+            } else if (flag == "--tracked" || flag == "--wheeled" ||
+                       flag == "--wheeled-6x6" || flag == "--wheeled-8x8") {
+                using namespace kinetik::physics;
+                const auto id = parseUuid(kinetik::network::asciiArgument(argv[i + 1]));
+                auto tuning = vehicleTuning(flag == "--tracked" ? VehicleKind::tracked : VehicleKind::wheeled);
+                if (flag == "--wheeled-6x6") {
+                    tuning.axles = 3;
+                } else if (flag == "--wheeled-8x8") {
+                    tuning.axles = 4;
+                }
+                if (!vehicles.emplace(id, tuning).second) {
+                    throw std::invalid_argument{"Duplicate vehicle UUID"};
+                }
 #endif
             } else {
                 throw std::invalid_argument{"Unknown or duplicate server option"};
             }
         }
+#ifdef KINETIK_NETWORK_RUNTIME
+        if (!vehicles.empty() && endpoint.empty()) {
+            throw std::invalid_argument{"Vehicle assignments require --listen-test"};
+        }
+#endif
         if (option == "--map") {
             const std::filesystem::path path{argv[2]};
             const auto map = readMapPackage(path / "manifest.kmap");
@@ -91,7 +110,7 @@ int main(int argc, char** argv) try
             }
 #ifdef KINETIK_NETWORK_RUNTIME
             if (!endpoint.empty()) {
-                serve(endpoint.c_str(), map, collision, simulation);
+                serve(endpoint.c_str(), map, collision, simulation, vehicles);
             }
 #endif
         } else if (option == "--collision") {

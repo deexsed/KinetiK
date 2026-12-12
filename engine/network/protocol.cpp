@@ -6,6 +6,7 @@
 #include <concepts>
 #include <cstring>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -13,16 +14,17 @@
 namespace kinetik::network {
 namespace {
 
-constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{1}};
+constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{2}};
 enum class Kind : std::uint8_t {
     hello = 1, welcome = 2, ready = 3, input = 4, snapshot = 5, destruction = 6, leave = 7
 };
 constexpr auto headerBytes = prefix.size() + 1;
-constexpr std::size_t commandBytes = 4 + 4 + 1;
-constexpr std::size_t actorBytes = 4 + 10 * 4;
+constexpr std::size_t commandBytes = 4 + 4 * 4 + 1;
+constexpr std::size_t actorBytes = 4 + 10 * 4 + 1;
+constexpr std::size_t vehicleBytes = 5 * 4;
 constexpr std::size_t snapshotFields = 8 + 8 + 4 + 8 + 1;
-constexpr std::size_t largestSnapshot = headerBytes + snapshotFields + maxActors * actorBytes;
-static_assert(largestSnapshot <= 1200 && headerBytes + 1 + recentInputs * commandBytes <= 1200);
+constexpr std::size_t largestSnapshot = headerBytes + snapshotFields + maxActors * (actorBytes + vehicleBytes);
+static_assert(largestSnapshot <= 1100 && headerBytes + 1 + recentInputs * commandBytes == maxInputBytes);
 static_assert(maxMessageBytes == headerBytes + 4 + 8 + 4 + serialization::maxDestructionStateBytes);
 static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4);
 static_assert(std::endian::native == std::endian::little || std::endian::native == std::endian::big);
@@ -49,7 +51,8 @@ bool validInput(const Input& input)
 
 bool validHello(const Hello& hello)
 {
-    return hello.map != core::Uuid{} && hello.revision != serialization::Revision{};
+    return hello.seat <= serialization::maxCollisionBoxes &&
+           hello.map != core::Uuid{} && hello.revision != serialization::Revision{};
 }
 
 template <std::unsigned_integral T>
@@ -126,7 +129,7 @@ struct Reader {
 
 bool validCommand(const Command& command) noexcept
 {
-    return command.sequence > 0 && std::abs(command.axis) <= 1.0f;
+    return command.sequence > 0 && physics::validControl(command.control);
 }
 
 bool validActor(const Actor& actor) noexcept
@@ -134,6 +137,17 @@ bool validActor(const Actor& actor) noexcept
     if (actor.id == 0 || actor.id > serialization::maxCollisionBoxes ||
         !std::ranges::all_of(actor.position, validCoordinate)) {
         return false;
+    }
+    if (actor.vehicle) {
+        const auto& v = *actor.vehicle;
+        const bool tracked = v.kind == physics::VehicleKind::tracked && v.axles == 0;
+        const bool wheeled = v.kind == physics::VehicleKind::wheeled && v.axles >= 2 && v.axles <= 4;
+        constexpr auto pi = std::numbers::pi_v<float>;
+        if ((!tracked && !wheeled) || !(std::abs(v.steering) <= 1 && std::abs(v.turretYaw) <= pi &&
+              std::abs(v.wheelAngle) <= pi && std::abs(v.rightWheelAngle) <= pi &&
+              v.suspensionCompression >= 0 && v.suspensionCompression <= 1)) {
+            return false;
+        }
     }
     const auto squaredLength = [](const auto& values) {
         double sum = 0;
@@ -176,10 +190,10 @@ std::vector<std::byte> encode(const Message& message)
             if (!validHello(value)) {
                 throw std::invalid_argument{"Missing map identity or revision"};
             }
-            writer.begin(Kind::hello, value.map.size() + value.revision.size() + 1);
+            writer.begin(Kind::hello, value.map.size() + value.revision.size() + 4);
             writer.append(value.map);
             writer.append(value.revision);
-            writer.byte(value.driver);
+            writer.integer(value.seat);
         } else if constexpr (std::same_as<T, Welcome>) {
             if (value.controlled > serialization::maxCollisionBoxes || !validStateSize(value.destruction.size())) {
                 throw std::invalid_argument{"Invalid welcome actor or state length"};
@@ -199,14 +213,17 @@ std::vector<std::byte> encode(const Message& message)
             writer.byte(static_cast<std::uint8_t>(value.commands.size()));
             for (const auto& command : value.commands) {
                 writer.integer(command.sequence);
-                writer.scalar(command.axis);
-                writer.byte(command.interact);
+                writer.scalar(command.control.throttle);
+                writer.scalar(command.control.steering);
+                writer.scalar(command.control.brake);
+                writer.scalar(command.control.turret);
+                writer.byte(command.control.interact);
             }
         } else if constexpr (std::same_as<T, Snapshot>) {
             if (!validSnapshot(value)) {
                 throw std::invalid_argument{"Invalid snapshot"};
             }
-            writer.begin(Kind::snapshot, snapshotFields + value.actors.size() * actorBytes);
+            writer.begin(Kind::snapshot, snapshotFields + value.actors.size() * (actorBytes + vehicleBytes));
             writer.integer(value.sequence);
             writer.integer(value.tick);
             writer.integer(value.processed);
@@ -222,6 +239,17 @@ std::vector<std::byte> encode(const Message& message)
                 }
                 for (float v : actor.velocity) {
                     writer.scalar(v);
+                }
+                if (actor.vehicle) {
+                    const auto& pose = *actor.vehicle;
+                    writer.byte(static_cast<std::uint8_t>(pose.axles ? pose.axles : 1));
+                    writer.scalar(pose.steering);
+                    writer.scalar(pose.turretYaw);
+                    writer.scalar(pose.wheelAngle);
+                    writer.scalar(pose.rightWheelAngle);
+                    writer.scalar(pose.suspensionCompression);
+                } else {
+                    writer.byte(0);
                 }
             }
         } else if constexpr (std::same_as<T, Destruction>) {
@@ -245,12 +273,13 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
     switch (static_cast<Kind>(bytes[prefix.size()])) {
     case Kind::hello: {
         Hello hello;
-        if (reader.bytes.size() != hello.map.size() + hello.revision.size() + 1 || reader.bytes.back() > std::byte{1}) {
+        if (reader.bytes.size() != hello.map.size() + hello.revision.size() + 4) {
             return std::nullopt;
         }
         std::ranges::copy(reader.bytes.first(hello.map.size()), hello.map.begin());
         std::ranges::copy(reader.bytes.subspan(hello.map.size(), hello.revision.size()), hello.revision.begin());
-        hello.driver = reader.bytes.back() == std::byte{1};
+        reader.bytes = reader.bytes.last(4);
+        hello.seat = reader.integer<NetworkId>();
         if (validHello(hello)) {
             return hello;
         }
@@ -289,12 +318,15 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
         input.commands.resize(count);
         for (auto& command : input.commands) {
             command.sequence = reader.integer<std::uint32_t>();
-            command.axis = reader.scalar();
+            command.control.throttle = reader.scalar();
+            command.control.steering = reader.scalar();
+            command.control.brake = reader.scalar();
+            command.control.turret = reader.scalar();
             const auto interact = reader.integer<std::uint8_t>();
             if (interact > 1) {
                 return std::nullopt;
             }
-            command.interact = interact != 0;
+            command.control.interact = interact != 0;
         }
         if (validInput(input)) {
             return input;
@@ -311,17 +343,31 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
         snapshot.processed = reader.integer<std::uint32_t>();
         snapshot.generation = reader.integer<std::uint64_t>();
         const auto count = reader.integer<std::uint8_t>();
-        if (count > maxActors || reader.bytes.size() != count * actorBytes) {
+        if (count > maxActors || reader.bytes.size() < count * actorBytes ||
+            reader.bytes.size() > count * (actorBytes + vehicleBytes)) {
             return std::nullopt;
         }
         snapshot.actors.resize(count);
         for (auto& actor : snapshot.actors) {
+            if (reader.bytes.size() < actorBytes) {
+                return std::nullopt;
+            }
             actor.id = reader.integer<NetworkId>();
             std::ranges::generate(actor.position, [&] { return reader.scalar(); });
             std::ranges::generate(actor.rotation, [&] { return reader.scalar(); });
             std::ranges::generate(actor.velocity, [&] { return reader.scalar(); });
+            const auto layout = reader.integer<std::uint8_t>();
+            if (layout) {
+                if (layout > 4 || reader.bytes.size() < vehicleBytes) {
+                    return std::nullopt;
+                }
+                using physics::VehicleKind;
+                actor.vehicle = VehiclePose{layout == 1 ? VehicleKind::tracked : VehicleKind::wheeled,
+                    layout == 1 ? 0U : layout, reader.scalar(), reader.scalar(), reader.scalar(),
+                    reader.scalar(), reader.scalar()};
+            }
         }
-        if (validSnapshot(snapshot)) {
+        if (reader.bytes.empty() && validSnapshot(snapshot)) {
             return snapshot;
         }
         break;

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "vehicle_parts.hpp"
+#include "vehicle_visual.hpp"
+
 #include <kinetik/network/replication.hpp>
 #include <kinetik/rendering/debug_draw.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
@@ -18,7 +21,8 @@ namespace kinetik::sandbox {
 // rigid pose to every basis column and to the offset from the original pivot.
 [[nodiscard]] inline world::AffineMatrix posedMesh(const world::AffineMatrix& original,
                                                    const serialization::StaticBox& box,
-                                                   const network::Actor& actor)
+                                                   const network::Actor& actor,
+                                                   std::optional<PartMotion> motion = std::nullopt)
 {
     const auto& [x, y, z, w] = box.rotation;
     const std::array inverse{-x, -y, -z, w};
@@ -28,7 +32,15 @@ namespace kinetik::sandbox {
         for (std::size_t row = 0; row < 3; ++row) {
             offset[row] = original[4 * column + row] - (column == 3 ? box.center[row] : 0.0F);
         }
-        const auto rotated = rendering::rotateOffset(actor.rotation, rendering::rotateOffset(inverse, offset));
+        auto local = rendering::rotateOffset(inverse, offset);
+        if (motion) {
+            if (column == 3) {
+                local[1] += motion->lift;
+            } else {
+                local = rendering::rotateOffset(motion->rotation, local);
+            }
+        }
+        const auto rotated = rendering::rotateOffset(actor.rotation, local);
         for (std::size_t row = 0; row < 3; ++row) {
             result[4 * column + row] = rotated[row] + (column == 3 ? actor.position[row] : 0.0F);
         }
@@ -47,7 +59,7 @@ struct NetworkScene {
 
     void synchronize(const serialization::MapPackage& map, std::span<const serialization::StaticBox> sourceBoxes,
                      std::span<const rendering::SolidMeshInstance> sourceMeshes, std::uint64_t revision,
-                     const auto& destroyed)
+                     const auto& destroyed, std::span<const PartBinding> parts = {})
     {
         if (generation == revision) {
             return;
@@ -66,6 +78,7 @@ struct NetworkScene {
                 instances.push_back(sourceMeshes[i]);
             }
         }
+        baseCount_ = instances.size();
         const network::Roster roster{map};
         for (std::size_t i = 0; i < boxes.size(); ++i) {
             const auto& id = boxes[i].id;
@@ -80,22 +93,56 @@ struct NetworkScene {
             const auto mesh = instance != map.instances.end() && instance->entityId == id
                 ? meshIndex[static_cast<std::size_t>(instance - map.instances.begin())] : std::nullopt;
             bindings_.push_back({roster.actors.at(bindings_.size()), i, mesh, boxes[i],
-                                 mesh ? instances[*mesh].worldFromModel : world::AffineMatrix{}});
+                                 mesh ? instances[*mesh].worldFromModel : world::AffineMatrix{}, {}});
+        }
+        // The immutable part list keeps its order across visibility rebuilds.
+        rotations_.resize(parts.size());
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            const auto& part = parts[i];
+            const auto owner = std::ranges::find(bindings_, part.body, &Binding::box);
+            const auto mesh = meshIndex.at(part.instance);
+            if (owner == bindings_.end() || !mesh) {
+                throw std::runtime_error{"Bound vehicle part or owner missing from the live scene"};
+            }
+            owner->parts.push_back({*mesh, instances[*mesh].worldFromModel, part, i});
         }
         generation = revision;
     }
 
-    void apply(std::span<const network::Actor> actors)
+    [[nodiscard]] std::optional<std::size_t> boxIndex(network::NetworkId id) const
+    {
+        const auto binding = std::ranges::find(bindings_, id, &Binding::id);
+        return binding == bindings_.end() ? std::nullopt : std::optional{binding->box};
+    }
+
+    void apply(std::span<const network::Actor> actors, std::optional<std::size_t> partsMesh = std::nullopt)
     {
         if (!std::ranges::equal(bindings_, actors, {}, &Binding::id, &network::Actor::id)) {
             throw std::runtime_error{"Snapshot body IDs do not match the loaded map"};
         }
+        for (std::size_t i = 0; i < actors.size(); ++i) {
+            const auto& pose = actors[i].vehicle;
+            for (const auto& part : bindings_[i].parts) {
+                if (partsMesh || !pose || !compatiblePart(part.binding.role, pose->kind)) {
+                    throw std::runtime_error{"Vehicle part does not match the authoritative drive layout"};
+                }
+            }
+        }
+        instances.resize(baseCount_);
         for (std::size_t i = 0; i < actors.size(); ++i) {
             const auto& actor = actors[i];
             const auto& binding = bindings_[i];
             auto& box = boxes[binding.box];
             if (binding.mesh) {
                 instances[*binding.mesh].worldFromModel = posedMesh(binding.initial, binding.originalBox, actor);
+                if (actor.vehicle && partsMesh) {
+                    const bool simpleHull = instances[*binding.mesh].meshIndex == *partsMesh;
+                    VehicleVisual{instances, *partsMesh}.append(actor, *actor.vehicle, simpleHull);
+                }
+            }
+            for (const auto& part : binding.parts) {
+                const auto motion = partMotion(part.binding, *actor.vehicle, rotations_[part.index]);
+                instances[part.mesh].worldFromModel = posedMesh(part.initial, binding.originalBox, actor, motion);
             }
             box.center = actor.position;
             box.rotation = actor.rotation;
@@ -103,14 +150,24 @@ struct NetworkScene {
     }
 
 private:
+    struct Part {
+        std::size_t mesh;
+        world::AffineMatrix initial;
+        PartBinding binding;
+        std::size_t index;
+    };
+
     struct Binding {
         network::NetworkId id;
         std::size_t box;
         std::optional<std::size_t> mesh;
         serialization::StaticBox originalBox;
         world::AffineMatrix initial;
+        std::vector<Part> parts;
     };
     std::vector<Binding> bindings_;
+    std::vector<WheelRotation> rotations_;
+    std::size_t baseCount_{};
 };
 
 } // namespace kinetik::sandbox

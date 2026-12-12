@@ -37,7 +37,7 @@ void run(const std::filesystem::path& directory, const char* endpoint, std::stri
         throw std::runtime_error{"Expected a client package with a kinematic seat and a destructible barrier"};
     }
 
-    Client client{map, endpoint, driver};
+    Client client{map, endpoint, driver ? roster.seat : 0U};
     if (impaired) {
         test::enableImpairment();
     }
@@ -58,7 +58,7 @@ void run(const std::filesystem::path& directory, const char* endpoint, std::stri
         }
         // A returning driver must see the restored state before moving back through the passage.
         const float axis = reconnect ? -1.0F : 1.0F;
-        client.update(driver && started && !braking ? axis : 0.0F, interact);
+        client.update({.throttle = driver && started && !braking ? axis : 0.0F, .interact = interact});
         interacted |= interact;
         std::this_thread::sleep_for(2ms);
         if (!client.ready()) {
