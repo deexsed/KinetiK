@@ -1,0 +1,56 @@
+#include <kinetik/network/replication.hpp>
+
+#include <stdexcept>
+
+using namespace kinetik::network;
+
+void require(bool value)
+{
+    if (!value) {
+        throw std::runtime_error{"Replication invariant failed"};
+    }
+}
+
+int main()
+{
+    InputQueue queue;
+    queue.receive({{{2, 1, true}}});
+    require(queue.consume() == Command{} && queue.processed() == 0);
+    queue.receive({{{1, -1, false}, {2, 0, false}}});
+    require(queue.consume() == Command{1, -1, false});
+    require(queue.consume() == Command{2, 1, true});
+    queue.receive({{{2, 1, true}, {3 + inputWindow, 1, false}}});
+    require(queue.duplicates() == 2 && queue.rejected() == 1 && queue.consume() == Command{});
+    queue.receive({{{11, 1, false}}});
+    require(queue.consume() == Command{} && queue.processed() == 3 && queue.gaps() == 1);
+    for (std::uint32_t sequence = 4; sequence < 200; ++sequence) {
+        queue.receive({{{sequence, 1, false}}});
+        require(queue.consume().sequence == sequence);
+    }
+    kinetik::serialization::MapPackage map{};
+    for (unsigned i = 1; i <= maxActors + 1; ++i) {
+        map.entityIds.push_back({std::byte(i)});
+        kinetik::serialization::MapBody body{};
+        body.entityId = map.entityIds.back();
+        if (i != 1) {
+            body.motion = kinetik::world::MotionType::kinematic;
+        }
+        map.bodies.push_back(body);
+    }
+    const Roster roster{map};
+    require(roster.seat == 2 && roster.actors.size() == maxActors);
+    Snapshot snapshot;
+    for (auto id : roster.actors) {
+        snapshot.actors.push_back(Actor{id});
+    }
+    require(roster.matches(snapshot));
+    snapshot.actors.front().id = 1;
+    require(!roster.matches(snapshot));
+    map.bodies.front().motion = kinetik::world::MotionType::dynamic;
+    try {
+        const Roster oversized{map};
+    } catch (const std::runtime_error&) {
+        return 0;
+    }
+    return 1;
+}

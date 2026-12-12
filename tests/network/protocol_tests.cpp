@@ -1,0 +1,200 @@
+#include <kinetik/network/endpoint_argument.hpp>
+#include <kinetik/network/protocol.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+namespace {
+
+using namespace kinetik::network;
+using namespace kinetik::serialization;
+using Bytes = std::vector<std::byte>;
+
+void require(bool condition, const char* error)
+{
+    if (!condition) {
+        throw std::runtime_error{error};
+    }
+}
+
+void invalid(const Message& message)
+{
+    try {
+        static_cast<void>(encode(message));
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error{"Encoded an invalid message"};
+}
+
+Bytes check(const Message& message, bool ordered)
+{
+    require(reliable(message) == ordered, "Wrong delivery policy");
+    auto wire = encode(message);
+    const auto decoded = decode(wire);
+    require(decoded && *decoded == message && encode(*decoded) == wire, "Message roundtrip changed fields");
+    for (std::size_t n = 0; n < wire.size(); ++n) {
+        require(!decode(std::span{wire}.first(n)), "Accepted a truncated message");
+    }
+    wire.push_back(std::byte{});
+    require(!decode(wire), "Accepted trailing data");
+    wire.pop_back();
+    return wire;
+}
+
+void badByte(Bytes wire, std::size_t offset, unsigned char value)
+{
+    wire.at(offset) = std::byte{value};
+    require(!decode(wire), "Accepted an invalid field");
+}
+
+void badFloat(Bytes wire, std::size_t offset, float value)
+{
+    const auto bits = std::bit_cast<std::uint32_t>(value);
+    for (unsigned i = 0; i < 4; ++i) {
+        wire.at(offset + i) = static_cast<std::byte>((bits >> (8 * i)) & 255u);
+    }
+    require(!decode(wire), "Accepted an invalid float");
+}
+
+void endpointArguments()
+{
+    using Native = std::filesystem::path::string_type;
+    require(asciiArgument(std::filesystem::path{"[::1]:27015"}.native()) == "[::1]:27015",
+            "Native endpoint lost an IPv6 delimiter");
+    for (const auto& value : {std::filesystem::path{u8"адрес"}.native(), Native(1, 0)}) {
+        try {
+            static_cast<void>(asciiArgument(value));
+        } catch (const std::invalid_argument&) {
+            continue;
+        }
+        throw std::runtime_error{"Converted non-ASCII or embedded NUL in an endpoint"};
+    }
+}
+
+void handshake()
+{
+    Hello hello{{std::byte{1}}, {std::byte{2}}, true};
+    const auto wire = check(hello, true);
+    require(wire.size() == 55 && wire[6] == std::byte{1} && wire[22] == std::byte{2} && wire.back() == std::byte{1},
+            "Hello changed UUID, revision or role offsets");
+    badByte(wire, 0, 0);
+    badByte(wire, 4, 2);
+    badByte(wire, 5, 255);
+    badByte(wire, 6, 0);
+    badByte(wire, 22, 0);
+    badByte(wire, 54, 2);
+    invalid(Hello{{}, hello.revision, true});
+    invalid(Hello{hello.map, {}, false});
+    check(Ready{}, true);
+    require(!decode(Bytes(maxMessageBytes + 1)), "Accepted an oversized message");
+}
+
+void inputs()
+{
+    const auto wire = check(Input{{{1, -0.5F, true}, {2, 1.0F, false}}}, false);
+    constexpr unsigned char expected[]{
+        'K', 'N', 'E', 'T', 1, 4, 2,
+        1, 0, 0, 0, 0, 0, 0, 0xbf, 1,
+        2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0};
+    require(std::ranges::equal(wire, std::as_bytes(std::span{expected})), "Nonportable input encoding");
+    badByte(wire, 6, 0);
+    badByte(wire, 6, 9);
+    badByte(wire, 7, 0);
+    badByte(wire, 15, 2);
+    badByte(wire, 16, 1);
+    badByte(wire, 16, 3);
+    badFloat(wire, 11, std::numeric_limits<float>::quiet_NaN());
+    badFloat(wire, 11, std::numeric_limits<float>::infinity());
+    badFloat(wire, 11, -1.001F);
+    badFloat(wire, 20, 1.001F);
+    invalid(Input{});
+    invalid(Input{{{0, 0, false}}});
+    invalid(Input{{{1, 2, false}}});
+    invalid(Input{{{1, 0, false}, {3, 0, false}}});
+    constexpr auto last = std::numeric_limits<std::uint32_t>::max();
+    invalid(Input{{{last, 0, false}, {0, 0, true}}});
+    Input full;
+    for (std::uint32_t i = 0; i < recentInputs; ++i) {
+        full.commands.push_back({last - static_cast<std::uint32_t>(recentInputs - 1) + i, -1.0F, true});
+    }
+    require(check(full, false).size() == 79, "Full input packet size changed");
+    full.commands.push_back({1, 0, false});
+    invalid(full);
+}
+
+void snapshots()
+{
+    Snapshot frame{1, 0x0102030405060708ULL, 42, 0x123456789ULL, {{1}, {2}}};
+    const auto wire = check(frame, false);
+    require(wire[14] == std::byte{8} && wire[21] == std::byte{1} && wire[22] == std::byte{42} &&
+            wire[26] == std::byte{0x89} && wire[30] == std::byte{1}, "Snapshot integer order changed");
+    badByte(wire, 6, 0);
+    badByte(wire, 34, 17);
+    badByte(wire, 35, 0);
+    badByte(wire, 36, 17);
+    badByte(wire, 79, 1);
+    badByte(wire, 35, 3);
+    badFloat(wire, 39, 100'001.0F);
+    badFloat(wire, 43, std::numeric_limits<float>::quiet_NaN());
+    badFloat(wire, 63, 0);
+    badFloat(wire, 51, std::numeric_limits<float>::infinity());
+    badFloat(wire, 71, 501);
+    badFloat(wire, 75, std::numeric_limits<float>::quiet_NaN());
+    invalid(Snapshot{});
+    frame.actors.clear();
+    check(frame, false);
+    for (NetworkId id = 1; id <= maxActors; ++id) {
+        frame.actors.push_back(Actor{id, {-100'000, 0, 100'000}, {0, 1, 0, 0}, {300, 0, -400}});
+    }
+    frame.actors.back().id = 4096;
+    require(check(frame, false).size() == 739, "Full snapshot size changed");
+    frame.actors.back().id = 4097;
+    invalid(frame);
+    frame.actors.back().id = 16;
+    frame.actors.push_back(Actor{17});
+    invalid(frame);
+    frame.actors = {{1}, {1}};
+    invalid(frame);
+    frame.actors = {{1, {}, {}}};
+    invalid(frame);
+}
+
+void destruction()
+{
+    // The network layer owns the envelope. KDST contents are validated by the session.
+    const Bytes data(minDestructionStateBytes, std::byte{0x42});
+    const auto welcome = check(Welcome{0, 0, data}, true);
+    badByte(welcome, 7, 17);
+    badByte(welcome, 18, 99);
+    badByte(welcome, 18, 101);
+    badByte(welcome, 21, 255);
+    invalid(Welcome{4097, 0, data});
+    invalid(Welcome{1, 0, Bytes(minDestructionStateBytes - 1)});
+    const auto events = check(Destruction{1, data}, true);
+    badByte(events, 6, 0);
+    badByte(events, 14, 0);
+    invalid(Destruction{0, data});
+    invalid(Destruction{1, Bytes(maxDestructionStateBytes + 1)});
+    const auto full = check(Welcome{4096, 0xff11223344556677ULL, Bytes(maxDestructionStateBytes)}, true);
+    require(full.size() == maxMessageBytes, "Maximum KDST does not fit the transport envelope");
+}
+
+} // namespace
+
+int main() try
+{
+    endpointArguments();
+    handshake();
+    inputs();
+    snapshots();
+    destruction();
+    return EXIT_SUCCESS;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return EXIT_FAILURE;
+}

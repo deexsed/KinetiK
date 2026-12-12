@@ -1,5 +1,5 @@
 #include "scenario.hpp"
-#include "transport.hpp"
+#include "scenario_messages.hpp"
 
 #ifdef TRACY_ENABLE
 #include <tracy/Tracy.hpp>
@@ -94,7 +94,7 @@ public:
         auto nextTick = Clock::now() + tickInterval;
         auto greatestLateness = Clock::duration::zero();
         while (Clock::now() < deadline) {
-            transport_.pump([this](Received received) { process(std::move(received)); });
+            transport_.pump([this](Received received) { process(received); });
             if (courseConfirmed()) {
                 const auto milliseconds = std::chrono::duration<double, std::milli>(greatestLateness).count();
                 std::cout << "processed_input=" << pending_.processed()
@@ -103,8 +103,8 @@ public:
                           << " max_tick_lateness_ms=" << milliseconds
                           << " late_join_generation=" << *peer(Role::lateObserver).acknowledgedGeneration
                           << " rejected_messages=" << rejected_ << '\n';
-                transport_.send(peer(Role::driver).connection, Done{});
-                transport_.send(peer(Role::lateObserver).connection, Done{});
+                sendMessage(transport_, peer(Role::driver).connection, Done{});
+                sendMessage(transport_, peer(Role::lateObserver).connection, Done{});
                 // Keep the transport alive while it acknowledges the final reliable sends.
                 const auto drainDeadline = Clock::now() + 2s;
                 while (Clock::now() < drainDeadline &&
@@ -140,11 +140,12 @@ private:
     void process(Received received)
     {
         const auto id = received.connection;
-        if (!received.message) {
+        const auto decoded = decodeMessage(received);
+        if (!decoded) {
             reject(id, "invalid wire message or protocol version");
             return;
         }
-        const auto& message = *received.message;
+        const auto& message = *decoded;
         const auto current = std::ranges::find(peers_, id, &Peer::connection);
         if (const auto* hello = std::get_if<Hello>(&message)) {
             const bool isLate = hello->role == Role::lateObserver;
@@ -154,11 +155,12 @@ private:
                 reject(id, "invalid role, revision or reconnect attempt");
                 return;
             }
+            transport_.authorize(id);
             entry.connection = id;
             entry.joinedTick = ticks_;
             auto initialWorld = world_;
             initialWorld.tick = ticks_;
-            transport_.send(id, Initial{asset_.revision, initialWorld, chassisPacket(rig_.state())});
+            sendMessage(transport_, id, Initial{asset_.revision, initialWorld, chassisPacket(rig_.state())});
             return;
         }
         if (current == peers_.end()) {
@@ -193,7 +195,7 @@ private:
                    current->acknowledgedGeneration == 1u && crossedExit_) {
             current->passed = true;
             if (current == peers_.begin() + 1) {
-                transport_.send(id, CoursePassed{});
+                sendMessage(transport_, id, CoursePassed{});
             }
         } else {
             reject(id, "message not allowed in this session state");
@@ -237,8 +239,8 @@ private:
                 openedAt_ = Clock::now();
                 std::cout << "barrier_opened tick=" << ticks_ << " z_m=" << state.position[2]
                           << " vz_mps=" << state.linearVelocity[2] << '\n';
-                transport_.send(peer(Role::driver).connection, world_);
-                transport_.send(peer(Role::observer).connection, world_);
+                sendMessage(transport_, peer(Role::driver).connection, world_);
+                sendMessage(transport_, peer(Role::observer).connection, world_);
             }
         }
         if (ticks_ % 3 == 0) {
@@ -246,7 +248,7 @@ private:
                                     world_.generation == 0 && rig_.barrierContact(), state};
             for (const auto& entry : peers_) {
                 if (transport_.connected(entry.connection)) {
-                    transport_.send(entry.connection, snapshot);
+                    sendMessage(transport_, entry.connection, snapshot);
                 }
             }
         }

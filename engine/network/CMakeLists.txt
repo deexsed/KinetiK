@@ -1,0 +1,18 @@
+add_library(kinetik-replication STATIC protocol.cpp presentation.cpp replication.cpp)
+target_include_directories(kinetik-replication PUBLIC include)
+target_link_libraries(kinetik-replication PUBLIC kinetik-destruction-state)
+
+if(KINETIK_NETWORK_RUNTIME OR KINETIK_NETWORK_SPIKE)
+    add_library(kinetik-transport STATIC transport.cpp)
+    target_include_directories(kinetik-transport PUBLIC include)
+    target_link_libraries(kinetik-transport PUBLIC kinetik-core GameNetworkingSockets::GameNetworkingSockets_s)
+endif()
+
+if(BUILD_TESTING)
+    foreach(check IN ITEMS protocol presentation replication)
+        add_executable(kinetik-${check}-tests "${PROJECT_SOURCE_DIR}/tests/network/${check}_tests.cpp")
+        target_link_libraries(kinetik-${check}-tests PRIVATE kinetik-replication)
+        add_test(NAME network.${check} COMMAND kinetik-${check}-tests)
+        set_tests_properties(network.${check} PROPERTIES TIMEOUT 10)
+    endforeach()
+endif()

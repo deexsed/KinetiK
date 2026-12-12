@@ -10,6 +10,10 @@
 !engine/world/**
 !engine/physics/
 !engine/physics/**
+!engine/network/
+!engine/network/**
+!tests/network/
+!tests/network/*_tests.cpp
 !engine/rendering/
 !engine/rendering/CMakeLists.txt
 !engine/rendering/include/

@@ -1,5 +1,5 @@
 #include "scenario.hpp"
-#include "transport.hpp"
+#include "scenario_messages.hpp"
 
 #ifdef TRACY_ENABLE
 #include <tracy/Tracy.hpp>
@@ -62,7 +62,7 @@ public:
         const auto deadline = Clock::now() + timeout;
         auto nextTick = Clock::now() + tickInterval;
         while (Clock::now() < deadline && !done_) {
-            transport_.pump([this](Received received) { process(std::move(received)); });
+            transport_.pump([this](Received received) { process(received); });
             if (reconnect_) {
                 beginLateJoin();
             }
@@ -70,7 +70,7 @@ public:
                 throw std::runtime_error("UDP connection terminated before scenario completion");
             }
             if (!helloSent_ && transport_.connected(connection_)) {
-                transport_.send(connection_, Hello{asset_.revision, role_});
+                sendMessage(transport_, connection_, Hello{asset_.revision, role_});
                 helloSent_ = true;
             }
             const auto now = Clock::now();
@@ -123,7 +123,7 @@ private:
             throw std::runtime_error("local collision did not match the applied world generation");
         }
         world_ = state;
-        transport_.send(connection_, WorldAck{state.generation});
+        sendMessage(transport_, connection_, WorldAck{state.generation});
         std::cout << "applied_collision_generation=" << state.generation
                   << " server_tick=" << state.tick
                   << " role=" << static_cast<unsigned>(role_) << '\n';
@@ -134,10 +134,11 @@ private:
         if (received.connection != connection_) {
             return;
         }
-        if (!received.message) {
+        const auto decoded = decodeMessage(received);
+        if (!decoded) {
             throw std::runtime_error("server delivered an invalid wire message");
         }
-        const auto& message = *received.message;
+        const auto& message = *decoded;
         if (const auto* init = std::get_if<Initial>(&message)) {
             if (world_ || init->revision != asset_.revision ||
                 init->world.generation != (role_ == Role::lateObserver ? 1u : 0u)) {
@@ -179,7 +180,7 @@ private:
             }
             if (!witnessedBarrier_ && snapshot.barrierContact && std::abs(snapshot.chassis.linearVelocity[2]) < 0.30F) {
                 witnessedBarrier_ = true;
-                transport_.send(connection_, BarrierObserved{snapshot.tick});
+                sendMessage(transport_, connection_, BarrierObserved{snapshot.tick});
             }
         }
         if (role_ == Role::driver) {
@@ -190,7 +191,7 @@ private:
                 throw std::runtime_error("client never observed the closed barrier stop");
             }
             passed_ = true;
-            transport_.send(connection_, CoursePassed{});
+            sendMessage(transport_, connection_, CoursePassed{});
         }
     }
 
@@ -211,7 +212,7 @@ private:
         for (std::uint8_t index = 0; index < bundle.count; ++index) {
             bundle.throttle[index] = (first + index)->throttle;
         }
-        transport_.send(connection_, bundle);
+        sendMessage(transport_, connection_, bundle);
     }
 
     void reconcile(const Snapshot& snapshot)
