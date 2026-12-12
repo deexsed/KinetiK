@@ -60,9 +60,68 @@ struct Lane {
     }
 };
 
+// Re-enter the stopped vehicles after the lane test. Compare the server heading
+// and the displayed pose at render cadence while holding only the right key.
+void stationarySteering(Client& client, NetworkId seat)
+{
+    const auto heading = [](const Actor& actor) {
+        const auto& [x, y, z, w] = actor.rotation;
+        return std::atan2(-2 * (x * z + y * w), 1 - 2 * (x * x + y * y));
+    };
+    const auto deadline = Clock::now() + 10s;
+    bool initialized{};
+    float initial{}, previous{}, backwards{}, drift{};
+    float startX{}, startZ{};
+    bool steered{};
+    while (Clock::now() < deadline) {
+        client.update({.steering = 1});
+        std::this_thread::sleep_for(4ms);
+        const auto& frame = client.latest();
+        if (!client.ready() || !frame.sequence) {
+            continue;
+        }
+        const auto& actor = frame.actors.at(seat - 1);
+        const auto display = client.sample().at(seat - 1);
+        if (!actor.vehicle || !display.vehicle || actor.id != seat || display.id != seat) {
+            throw std::runtime_error{"Missing vehicle while testing stationary steering"};
+        }
+        if (!initialized) {
+            initialized = true;
+            initial = heading(actor);
+            previous = heading(display);
+            startX = actor.position[0];
+            startZ = actor.position[2];
+        }
+        steered |= actor.vehicle->steering > 0.9f && display.vehicle->steering > 0.9f;
+        drift = std::max(drift, std::hypot(actor.position[0] - startX, actor.position[2] - startZ));
+        const float current = heading(display);
+        backwards += std::max(0.0f, physics::wrapVehicleAngle(previous - current));
+        previous = current;
+        const float turn = physics::wrapVehicleAngle(heading(actor) - initial);
+        const float shown = physics::wrapVehicleAngle(current - initial);
+        if (seat == 2 && (std::abs(turn) > 0.002f || std::abs(shown) > 0.002f || drift > 0.01f)) {
+            throw std::runtime_error{"Wheeled chassis pivoted without throttle"};
+        }
+        // Count commands consumed at the server. The first snapshot can precede
+        // seat readiness and input delivery by several round trips.
+        if (frame.processed >= 90) {
+            std::cout << "steering_seat=" << seat << " yaw=" << turn << " shown=" << shown
+                      << " reverse_yaw=" << backwards << " drift_m=" << drift << std::endl;
+            if (!steered || (seat == 1 && (turn < 1.5f || shown < 1.5f || drift > 0.45f || backwards > 0.04f))) {
+                throw std::runtime_error{"Stationary steering failed or displayed a turn reversal"};
+            }
+            std::cout << "result=passed\n";
+            return;
+        }
+    }
+    throw std::runtime_error{"Timed out testing stationary steering"};
+}
+
 void run(const std::filesystem::path& package, const char* endpoint, std::string_view role, bool impaired)
 {
-    const NetworkId seat = role == "tracked" ? 1U : role == "wheeled" ? 2U : 0U;
+    const bool pivot = role == "pivot";
+    const bool steer = role == "steer";
+    const NetworkId seat = (pivot || role == "tracked") ? 1U : (steer || role == "wheeled") ? 2U : 0U;
     const bool late = role == "late";
     if (!seat && !late && role != "observer") {
         throw std::invalid_argument{"Unknown test role"};
@@ -75,6 +134,9 @@ void run(const std::filesystem::path& package, const char* endpoint, std::string
     Client client{map, endpoint, seat};
     if (impaired) {
         test::enableImpairment();
+    }
+    if (pivot || steer) {
+        return stationarySteering(client, seat);
     }
     const auto deadline = Clock::now() + 30s;
     std::uint64_t previous{}, stopped{};

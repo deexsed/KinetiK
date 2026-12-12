@@ -47,4 +47,7 @@ Invoke-NetworkSession $BuildDirectory $PackageDirectory $OutputDirectory $Port $
             throw "Clients disagree on $field ($($values[0]) to $($values[-1]) m)"
         }
     }
+    $steering = @((Start-SessionClient 'pivot'), (Start-SessionClient 'steer'))
+    Wait-SessionStage $steering 15
+    foreach ($peer in $steering) { $null = Read-SessionOutput $peer }
 }
