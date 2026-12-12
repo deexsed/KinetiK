@@ -129,7 +129,7 @@ private:
             pose.halfExtents[axis] = std::min(radius * (0.36f + 0.42f * unit()), 0.18f);
             offset[axis] = (2 * static_cast<float>(coordinates[axis]) + 1) * radius - source.halfExtents[axis];
         }
-        const auto delta = detail::rotateBoxOffset(source.rotation, offset);
+        const auto delta = rotateOffset(source.rotation, offset);
         const double speedScale = (1.0 + 2.0 * unit()) / std::hypot(delta[0], delta[1], delta[2]);
         std::array<float, 3> velocity;
         for (std::size_t axis = 0; axis < 3; ++axis) {

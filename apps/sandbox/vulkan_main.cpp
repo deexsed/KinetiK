@@ -9,6 +9,11 @@
 #include <kinetik/serialization/map_package.hpp>
 #include <kinetik/serialization/mesh.hpp>
 
+#ifdef KINETIK_NETWORK_RUNTIME
+#include "network_scene.hpp"
+#include <kinetik/network/client.hpp>
+#endif
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_vulkan.h>
@@ -56,23 +61,35 @@ struct SandboxOptions {
     std::filesystem::path resourceDirectory;
     std::filesystem::path mapDirectory;
     std::filesystem::path destructionFile;
+#ifdef KINETIK_NETWORK_RUNTIME
+    std::string endpoint;
+    bool driver = false;
+#endif
 };
 
 SandboxOptions parseOptions(int argc, char** argv)
 {
     constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] "
-                           "[--resources <directory>] [--map <windows-client directory> [--destruction <snapshot.kdst>]]";
+                           "[--resources <directory>] [--map <windows-client directory> [--destruction <snapshot.kdst>]"
+#ifdef KINETIK_NETWORK_RUNTIME
+                           " [--connect <ip:port> [--driver]]"
+#endif
+                           "]";
     SandboxOptions options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument{argv[index]};
-        const auto readPath = [&](std::filesystem::path& path) {
-            if (!path.empty() || ++index == argc) {
+        const auto readValue = [&](bool duplicate) {
+            if (duplicate || ++index == argc) {
                 throw std::runtime_error{usage};
             }
             const std::string_view value{argv[index]};
             if (value.empty() || value.starts_with("--")) {
                 throw std::runtime_error{usage};
             }
+            return value;
+        };
+        const auto readPath = [&](std::filesystem::path& path) {
+            const auto value = readValue(!path.empty());
             // SDL converts Windows' native command line to UTF-8.
             path = std::u8string{value.begin(), value.end()};
         };
@@ -82,6 +99,12 @@ SandboxOptions parseOptions(int argc, char** argv)
             readPath(options.mapDirectory);
         } else if (argument == "--destruction") {
             readPath(options.destructionFile);
+#ifdef KINETIK_NETWORK_RUNTIME
+        } else if (argument == "--connect") {
+            options.endpoint = readValue(!options.endpoint.empty());
+        } else if (argument == "--driver" && !options.driver) {
+            options.driver = true;
+#endif
         } else if (argument == "--exercise" && !options.exercise) {
             options.exercise = true;
         } else if (argument == "--debug-draw" && !options.debugDraw) {
@@ -99,6 +122,14 @@ SandboxOptions parseOptions(int argc, char** argv)
     if (!options.destructionFile.empty() && options.mapDirectory.empty()) {
         throw std::runtime_error{"--destruction requires --map"};
     }
+#ifdef KINETIK_NETWORK_RUNTIME
+    if (options.driver && options.endpoint.empty()) {
+        throw std::runtime_error{"--driver requires --connect"};
+    }
+    if (!options.endpoint.empty() && (options.mapDirectory.empty() || !options.destructionFile.empty() || options.exercise)) {
+        throw std::runtime_error{"--connect requires --map and cannot be combined with --destruction or --exercise"};
+    }
+#endif
     if (options.exercise && options.frames <= 80) {
         throw std::runtime_error{"--exercise requires a frame count greater than 80"};
     }
@@ -149,6 +180,7 @@ struct Bounds {
 
 struct ClientMap {
     serialization::MapPackage manifest;
+    std::vector<serialization::StaticBox> boxes;
     std::vector<serialization::Mesh> meshes;
     std::vector<serialization::MeshTexture> textures;
     std::vector<std::size_t> visibleMeshes;
@@ -158,8 +190,30 @@ struct ClientMap {
     kinetik::rendering::DebugDraw colliders;
     std::array<float, 3> centre{};
     double radius{};
-    std::uint64_t primitives{};
-    std::uint64_t triangles{};
+
+    void drawCollider(kinetik::rendering::DebugDraw& draw, std::size_t index, const serialization::StaticBox& box) const
+    {
+        const auto color = kinetik::rendering::colliderColor(manifest.bodies[index].motion);
+        if (!draw.orientedBox(box.center, box.halfExtents, box.rotation, color)) {
+            throw std::runtime_error{"Cannot draw the map collider for " + uuidString(box.id)};
+        }
+    }
+
+    void report(unsigned frames, std::span<const SolidMeshInstance> scene) const
+    {
+        std::vector<bool> used(visibleMeshes.size());
+        std::uint64_t primitives{}, triangles{};
+        if (frames) {
+            for (const auto& instance : scene) {
+                used[instance.meshIndex] = true;
+                const auto& mesh = meshes[visibleMeshes[instance.meshIndex]];
+                primitives += mesh.primitives.size();
+                triangles += mesh.indices.size() / 3;
+            }
+        }
+        std::println("frames={} rendered_meshes={} rendered_instances={} draw_calls_per_frame={} triangles_per_frame={}",
+                     frames, std::ranges::count(used, true), frames ? scene.size() : 0, primitives, triangles);
+    }
 
     void upload(TriangleRenderer& renderer) const
     {
@@ -186,17 +240,14 @@ ClientMap loadClientMap(const std::filesystem::path& directory, const std::files
     }
     static_assert(serialization::maxCollisionBoxes * kinetik::rendering::debugBoxVertices <=
                   kinetik::rendering::maxDebugVertices);
-    const auto collision = serialization::readMapCollision(directory, map.manifest);
-    for (std::size_t i = 0; i < collision.boxes.size(); ++i) {
-        const auto& box = collision.boxes[i];
+    map.boxes = serialization::readMapCollision(directory, map.manifest).boxes;
+    for (std::size_t i = 0; i < map.boxes.size(); ++i) {
+        const auto& box = map.boxes[i];
         if (destruction && destruction->destroyed(box.id)) {
             ++map.hiddenSegments;
             continue;
         }
-        const auto color = kinetik::rendering::colliderColor(map.manifest.bodies[i].motion);
-        if (!map.colliders.orientedBox(box.center, box.halfExtents, box.rotation, color)) {
-            throw std::runtime_error{"Cannot draw the map collider for " + uuidString(box.id)};
-        }
+        map.drawCollider(map.colliders, i, box);
     }
 
     std::vector<Bounds> localBounds;
@@ -253,8 +304,6 @@ ClientMap loadClientMap(const std::filesystem::path& directory, const std::files
         }
         map.instances.push_back({*gpuIndex, instance.worldFromModel, instance.finish});
         worldBounds.include(localBounds[index], instance.worldFromModel);
-        map.primitives += map.meshes[index].primitives.size();
-        map.triangles += map.meshes[index].indices.size() / 3;
     }
     // Include collider-only entities in the initial view. F3 must not move the camera.
     for (const auto& vertex : map.colliders.vertices()) {
@@ -477,7 +526,23 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     if (map && map->centre != std::array<float, 3>{} && !mapCamera.frame(map->centre)) {
         throw std::runtime_error{"Map centre is outside the editor camera's supported range"};
     }
+#ifdef KINETIK_NETWORK_RUNTIME
+    std::optional<kinetik::network::Client> client;
+    kinetik::sandbox::NetworkScene scene;
+    auto nextReport = Clock::now();
+    if (!options.endpoint.empty()) {
+        client.emplace(map->manifest, options.endpoint.c_str(), options.driver);
+        if (!SDL_SetWindowTitle(window, options.driver
+                ? "KinetiK - Driver | A/D or arrows: move | Space: interact | F3: colliders"
+                : "KinetiK - Spectator | F3: colliders")) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+    }
+#endif
     while (!quit) {
+#ifdef KINETIK_NETWORK_RUNTIME
+        bool interact = false;
+#endif
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT) {
@@ -486,7 +551,16 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             }
             if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                 focused = event.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
+#ifdef KINETIK_NETWORK_RUNTIME
+                interact = false;
+#endif
             }
+#ifdef KINETIK_NETWORK_RUNTIME
+            if (focused && event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_SPACE &&
+                !event.key.repeat) {
+                interact = true;
+            }
+#endif
             if (focused && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
                 if (event.button.which == exerciseMouse) {
                     ++exerciseClicks;
@@ -510,6 +584,29 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         if (quit || (frameLimit != 0 && rendered >= frameLimit)) {
             break;
         }
+#ifdef KINETIK_NETWORK_RUNTIME
+        if (client) {
+            const bool driving = focused && options.driver;
+            const auto* keys = SDL_GetKeyboardState(nullptr);
+            const bool positive = keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT] ||
+                                  keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP];
+            const bool negative = keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT] ||
+                                  keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN];
+            const float axis = static_cast<float>(positive) - static_cast<float>(negative);
+            // Held movement can start on the first usable tick. Never carry
+            // a one-shot action from the handshake into the joined session.
+            client->update(driving ? axis : 0.0F, driving && client->ready() && interact);
+            if (Clock::now() >= nextReport) {
+                std::println("{}", client->diagnostics());
+                nextReport = Clock::now() + std::chrono::seconds{1};
+            }
+            // A late joiner must never see the intact map before the initial state.
+            if (!client->ready()) {
+                SDL_Delay(2);
+                continue;
+            }
+        }
+#endif
         if (restoreAt && Clock::now() >= *restoreAt) {
             if (!SDL_RestoreWindow(window)) {
                 throw std::runtime_error{SDL_GetError()};
@@ -524,6 +621,29 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             SDL_Delay(16);
             continue;
         }
+        std::span<const SolidMeshInstance> instances;
+        std::span<const kinetik::rendering::DebugVertex> guides;
+        if (map) {
+            instances = map->instances;
+        }
+        if (debugDraw) {
+            guides = map ? map->colliders.vertices() : kinetik::rendering::triangleSceneDebugVertices();
+        }
+#ifdef KINETIK_NETWORK_RUNTIME
+        if (client) {
+            scene.synchronize(map->manifest, map->boxes, map->instances, client->generation(),
+                              [&](const auto& id) { return client->destroyed(id); });
+            scene.apply(client->sample());
+            instances = scene.instances;
+            if (debugDraw) {
+                scene.colliders.clear();
+                for (const auto index : scene.visibleBoxes) {
+                    map->drawCollider(scene.colliders, index, scene.boxes[index]);
+                }
+                guides = scene.colliders.vertices();
+            }
+        }
+#endif
         if (rebuild) {
             device->waitIdle();
             std::cout << "display_scale=" << SDL_GetWindowDisplayScale(window)
@@ -565,13 +685,9 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         commands.resetQueryPool(*queries, 0, 2);
         commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries, 0);
         const auto& target = swapchain->images.at(index);
-        std::span<const kinetik::rendering::DebugVertex> guides;
-        if (debugDraw) {
-            guides = map ? map->colliders.vertices() : kinetik::rendering::triangleSceneDebugVertices();
-        }
         if (map) {
             swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent,
-                                        mapViewProjection, guides, map->instances);
+                                        mapViewProjection, guides, instances);
             if (!guides.empty()) {
                 ++colliderFrames;
             }
@@ -656,6 +772,16 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             }
         }
     }
+#ifdef KINETIK_NETWORK_RUNTIME
+    if (client) {
+        std::println("{} visible_colliders={} hidden_segments={}", client->diagnostics(), scene.visibleBoxes.size(),
+                     scene.generation ? map->boxes.size() - scene.visibleBoxes.size() : 0);
+        map->report(rendered, scene.instances);
+        if (!client->leave()) {
+            std::cerr << "Server did not confirm session exit in time\n";
+        }
+    }
+#endif
     frameMs.report("frame");
     cpuMs.report("cpu_record_submit");
     gpuMs.report("gpu");
@@ -747,9 +873,10 @@ int main(int argc, char** argv)
             for (const auto& entity : map->manifest.entityIds) {
                 std::println("entity={}", uuidString(entity));
             }
-            std::println("frames={} rendered_meshes={} rendered_instances={} draw_calls_per_frame={} triangles_per_frame={}",
-                         *rendered, *rendered ? map->visibleMeshes.size() : 0, *rendered ? map->instances.size() : 0,
-                         *rendered ? map->primitives : 0, *rendered ? map->triangles : 0);
+#ifdef KINETIK_NETWORK_RUNTIME
+            if (options.endpoint.empty())
+#endif
+                map->report(*rendered, map->instances);
         }
         if (options.exercise) {
             constexpr unsigned recreatedFrames = 60;

@@ -16,11 +16,10 @@ inline constexpr std::size_t debugBoxVertices = 24;
 inline constexpr std::size_t maxCosmeticDebris = 256;
 inline constexpr std::size_t maxDebugVertices = 2048 + (4096 + maxCosmeticDebris) * debugBoxVertices;
 
-namespace detail {
-
 // Rotate by q * p * inverse(q), compensating for float rounding in a validated unit quaternion.
-inline std::array<double, 3> rotateBoxOffset(const std::array<float, 4>& rotation,
-                                              const std::array<float, 3>& offset) noexcept
+template <typename T>
+inline std::array<double, 3> rotateOffset(const std::array<float, 4>& rotation,
+                                          const std::array<T, 3>& offset) noexcept
 {
     const double i = rotation[0], j = rotation[1], k = rotation[2], w = rotation[3];
     const auto cross = [=](const auto& p) {
@@ -35,8 +34,6 @@ inline std::array<double, 3> rotateBoxOffset(const std::array<float, 4>& rotatio
     }
     return result;
 }
-
-} // namespace detail
 
 struct DebugVertex {
     std::array<float, 3> position;
@@ -92,7 +89,7 @@ public:
         const auto& [x, y, z] = halfExtents;
         auto points = corners({-x, -y, -z}, halfExtents);
         for (auto& point : points) {
-            const auto rotated = detail::rotateBoxOffset(rotation, point);
+            const auto rotated = rotateOffset(rotation, point);
             for (std::size_t axis = 0; axis < point.size(); ++axis) {
                 const auto world = center[axis] + rotated[axis];
                 if (std::abs(world) > std::numeric_limits<float>::max()) {
