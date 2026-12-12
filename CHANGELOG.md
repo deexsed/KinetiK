@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.9.0-preview.1] - 2026-12-12
+
+### Added
+
+- В локальном режиме Sandbox подключается к Dedicated Server по прямому UDP. Водитель и наблюдатели видят движение и разрушение преграды, включая поздний вход и переподключение.
+- Сервер и клиент показывают сетевые метрики. Добавлены проверки с потерями пакетов, ограничениями ввода и полными снимками на 16 подключений.
+
+### Changed
+
+- Studio и Sandbox при запуске открываются на основном мониторе.
+
 ## [0.8.0] - 2026-12-12
 
 ### Added
@@ -90,7 +101,8 @@
 
 - Phase 0. Основа репозитория, CMake-пресеты, общий Core, Windows Sandbox и Linux headless Server.
 
-[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.9.0-preview.1...HEAD
+[0.9.0-preview.1]: https://github.com/deexsed/KinetiK/compare/v0.8.0...v0.9.0-preview.1
 [0.8.0]: https://github.com/deexsed/KinetiK/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/deexsed/KinetiK/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/deexsed/KinetiK/compare/v0.5.0...v0.6.0
