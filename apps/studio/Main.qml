@@ -19,8 +19,9 @@ Controls.ApplicationWindow {
     readonly property color edgeColor: StudioTheme.divider
     readonly property color mutedText: StudioTheme.textSecondary
     readonly property string sceneTitle: document.fileName.length ? document.fileName : qsTr("Untitled")
-    readonly property bool editingTransform: axisX.activeFocus || axisY.activeFocus || axisZ.activeFocus
-                                             || boxX.activeFocus || boxY.activeFocus || boxZ.activeFocus
+    readonly property bool editingField: axisX.activeFocus || axisY.activeFocus || axisZ.activeFocus
+                                         || boxX.activeFocus || boxY.activeFocus || boxZ.activeFocus
+                                         || bodyInspector.editing || entityNameField.activeFocus
     readonly property bool documentModalOpen: discardDialog.visible || openDialog.visible || saveDialog.visible
                                                || assetFolderDialog.visible || importAssetDialog.visible
                                                || savePrefabDialog.visible || placePrefabDialog.visible || prefabMenu.visible
@@ -143,26 +144,6 @@ Controls.ApplicationWindow {
         }
     }
 
-    component EditorButton: Controls.Button {
-        id: button
-        hoverEnabled: true
-        focusPolicy: Qt.StrongFocus
-        padding: 5
-        horizontalPadding: 9
-        icon.width: StudioTheme.iconSize
-        icon.height: StudioTheme.iconSize
-        icon.color: button.enabled ? studio.palette.buttonText : StudioTheme.textDisabled
-        background: Rectangle {
-            implicitWidth: 0
-            implicitHeight: StudioTheme.controlHeight
-            radius: StudioTheme.controlRadius
-            color: !button.enabled ? "transparent" : button.down ? StudioTheme.buttonPressed
-                   : button.checked ? StudioTheme.buttonSelected : button.hovered ? StudioTheme.buttonHovered : studio.palette.button
-            border.color: button.visualFocus || button.checked ? studio.palette.highlight : StudioTheme.controlBorder
-            border.width: button.enabled ? (button.visualFocus ? 2 : 1) : 0
-        }
-    }
-
     component PanelTitle: Controls.Label {
         font.weight: StudioTheme.sectionWeight
         font.pixelSize: StudioTheme.sectionPixelSize
@@ -199,66 +180,11 @@ Controls.ApplicationWindow {
         }
     }
 
-    component InspectorField: Controls.TextField {
-        id: field
-        selectByMouse: true
-        leftPadding: 8
-        rightPadding: 8
-        background: Rectangle {
-            implicitHeight: StudioTheme.controlHeight
-            radius: StudioTheme.controlRadius
-            color: studio.palette.base
-            border.color: field.activeFocus ? studio.palette.highlight : StudioTheme.controlBorder
-        }
-    }
-
-    component CoordinateField: InspectorField {
-        id: field
-        property bool edited: false
+    component CoordinateField: NumericField {
         property bool boxField: false
-        readonly property var numberLocale: Qt.locale()
-        readonly property real maximumFloat: 3.4028234663852886e38
-        readonly property bool angleField: !boxField && viewport.transformTool === VulkanViewport.Rotate
-        readonly property real parsedValue: parseValue(text, acceptableInput)
-        readonly property bool readyToApply: !edited || Number.isFinite(parsedValue)
-
-        function setValue(value: real) {
-            const available = boxField ? studio.document.hasSelectedBoxCollider : studio.document.hasSelectedTransform
-            text = available ? value.toLocaleString(numberLocale, "g", 7) : ""
-            edited = false
-        }
-
-        function parseValue(input: string, acceptable: bool): real {
-            if (!acceptable)
-                return NaN
-            try {
-                const value = Number.fromLocaleString(numberLocale, input)
-                if (!Number.isFinite(value))
-                    return NaN
-                if (angleField)
-                    return value
-                if (Math.abs(value) > maximumFloat)
-                    return NaN
-                const rounded = Math.fround(value)
-                if (boxField ? rounded <= 0 : value !== 0 && rounded === 0)
-                    return NaN
-                return value
-            } catch (_) {
-                return NaN
-            }
-        }
-
-        function editedValue(original: real): real {
-            return edited ? parsedValue : original
-        }
-
-        inputMethodHints: Qt.ImhFormattedNumbersOnly
-        validator: DoubleValidator {
-            locale: field.numberLocale.name
-            bottom: field.boxField ? 0 : field.angleField ? -Infinity : -field.maximumFloat
-            top: field.angleField ? Infinity : field.maximumFloat
-        }
-        onTextEdited: edited = true
+        available: boxField ? studio.document.hasSelectedBoxCollider : studio.document.hasSelectedTransform
+        angleField: !boxField && viewport.transformTool === VulkanViewport.Rotate
+        positive: boxField
         onAccepted: boxField ? studio.applyBox() : studio.applyTransform()
     }
 
@@ -729,6 +655,7 @@ Controls.ApplicationWindow {
             color: studio.panelColor
             Controls.ScrollView {
                 id: inspector
+                objectName: "inspectorScroll"
                 anchors.fill: parent
                 anchors.margins: 10
                 contentWidth: availableWidth
@@ -824,8 +751,9 @@ Controls.ApplicationWindow {
                     Controls.ComboBox {
                         id: parentChoice
                         objectName: "parentEntityControl"
+                        palette.dark: StudioTheme.textSecondary
                         visible: studio.document.hasSelectedTransform
-                        enabled: count > 1
+                        enabled: count > 1 && studio.document.selectedBodyMotion === StudioDocument.StaticBody
                         Layout.fillWidth: true
                         model: studio.document
                         textRole: "displayName"
@@ -853,7 +781,7 @@ Controls.ApplicationWindow {
                         EditorButton {
                             objectName: "applyParentControl"
                             text: qsTr("Reparent")
-                            enabled: parentChoice.currentIndex >= 0 && parentChoice.currentValue !== studio.document.selectedId
+                            enabled: parentChoice.enabled && parentChoice.currentIndex >= 0 && parentChoice.currentValue !== studio.document.selectedId
                                      && parentChoice.currentValue !== studio.document.selectedParentId
                             onClicked: {
                                 if (studio.document.reparentSelected(parentChoice.currentValue))
@@ -899,9 +827,17 @@ Controls.ApplicationWindow {
                             onClicked: studio.applyBox()
                         }
                         EditorButton {
+                            objectName: "removeBoxColliderControl"
                             text: qsTr("Remove box")
+                            enabled: !studio.document.hasSelectedRigidBody
                             onClicked: studio.document.removeSelectedBoxCollider()
                         }
+                    }
+                    RigidBodyInspector {
+                        id: bodyInspector
+                        Layout.fillWidth: true
+                        visible: studio.document.hasSelectedBoxCollider
+                        document: studio.document
                     }
                 }
             }
@@ -940,12 +876,12 @@ Controls.ApplicationWindow {
     Shortcut { sequences: [StandardKey.SaveAs]; enabled: !studio.documentModalOpen; onActivated: studio.requestSave("", true) }
     Shortcut {
         sequences: [StandardKey.Undo]
-        enabled: studio.document.canUndo && !studio.editingTransform && !studio.documentModalOpen
+        enabled: studio.document.canUndo && !studio.editingField && !studio.documentModalOpen
         onActivated: studio.document.undo()
     }
     Shortcut {
         sequences: [StandardKey.Redo]
-        enabled: studio.document.canRedo && !studio.editingTransform && !studio.documentModalOpen
+        enabled: studio.document.canRedo && !studio.editingField && !studio.documentModalOpen
         onActivated: studio.document.redo()
     }
 

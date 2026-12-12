@@ -34,7 +34,8 @@ foreach(name IN ITEMS entity grid snap translate rotate scale)
 endforeach()
 qt_add_resources(kinetik-studio-spike "studio-spike"
     PREFIX "/"
-    FILES Main.qml "${studio_logo}" "${studio_icon}" ${studio_icons})
+    FILES Main.qml EditorButton.qml InspectorField.qml NumericField.qml RigidBodyInspector.qml
+          "${studio_logo}" "${studio_icon}" ${studio_icons})
 
 if(BUILD_TESTING)
     add_executable(kinetik-asset-browser-check "${PROJECT_SOURCE_DIR}/tests/studio/asset_browser.cpp")

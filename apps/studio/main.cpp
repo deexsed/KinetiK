@@ -488,39 +488,89 @@ bool exerciseScale(QQuickWindow& window, StudioDocument& document, bool verifyRe
     return false;
 }
 
+bool editInspectorField(QQuickWindow& window, const char* fieldName, const char* actionName, const QString& text)
+{
+    auto* field = window.findChild<QQuickItem*>(QString::fromLatin1(fieldName));
+    auto* action = window.findChild<QQuickItem*>(QString::fromLatin1(actionName));
+    if (!field || !action || !field->isVisible() || !field->isEnabled()) {
+        return false;
+    }
+    clickItem(window, *field);
+    QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
+    QInputMethodEvent input;
+    input.setCommitString(text);
+    QCoreApplication::sendEvent(field, &input);
+    if (!field->hasActiveFocus() || !action->isEnabled()) {
+        return false;
+    }
+    clickItem(window, *action);
+    return true;
+}
+
+bool exerciseBodyInspector(QQuickWindow& window, StudioDocument& document)
+{
+    const auto previous = document.selectedId();
+    const auto originalCount = document.rowCount();
+    auto* scroll = window.findChild<QQuickItem*>(QStringLiteral("inspectorScroll"));
+    auto* content = scroll ? scroll->property("contentItem").value<QQuickItem*>() : nullptr;
+    if (!content || !document.createEntity(false)) {
+        return false;
+    }
+    const auto scrollToEnd = [&] {
+        if (!waitForPreview(window)) {
+            return false;
+        }
+        const auto bottom = content->property("contentHeight").toDouble() - content->height();
+        return content->setProperty("contentY", qMax(0.0, bottom)) && waitForPreview(window);
+    };
+    const auto click = [&](const char* name) {
+        auto* control = window.findChild<QQuickItem*>(QString::fromLatin1(name));
+        if (!control || !control->isVisible() || !control->isEnabled()) {
+            return false;
+        }
+        clickItem(window, *control);
+        return true;
+    };
+    const bool added = scrollToEnd() && click("addBoxColliderControl") && document.hasSelectedBoxCollider() &&
+        scrollToEnd() && click("addRigidBodyControl") && document.hasSelectedRigidBody() &&
+        document.selectedBodyMotion() == StudioDocument::DynamicBody;
+    const auto initialMass = document.selectedBodyMassKg();
+    auto* removeBox = window.findChild<QQuickItem*>(QStringLiteral("removeBoxColliderControl"));
+    const bool applied = added && scrollToEnd() && removeBox && removeBox->isVisible() && !removeBox->isEnabled() &&
+        click("bodyContinuousControl") && !document.selectedBodyContinuous() &&
+        editInspectorField(window, "bodyMassKg", "applyRigidBodyControl", QLocale{}.toString(12.5, 'f', 1)) &&
+        document.selectedBodyMassKg() == 12.5f && document.selectedBodyContinuous();
+    const bool history = applied && document.undo() && document.selectedBodyMassKg() == initialMass &&
+        !document.selectedBodyContinuous() && document.redo() && document.selectedBodyMassKg() == 12.5f &&
+        document.selectedBodyContinuous();
+    const bool removed = history && click("removeRigidBodyControl") && !document.hasSelectedRigidBody() &&
+        document.hasSelectedBoxCollider() && document.undo() && document.selectedBodyMassKg() == 12.5f;
+    qInfo("body_add=%d body_apply=%d body_undo_redo=%d body_remove=%d", added, applied, history, removed);
+    if (!removed || !document.undo() || document.selectedBodyMassKg() != initialMass ||
+        !document.undo() || document.hasSelectedRigidBody() || !document.undo() || document.hasSelectedBoxCollider() ||
+        !document.undo() || document.rowCount() != originalCount) {
+        return false;
+    }
+    document.setSelectedId(previous);
+    return document.selectedId() == previous && content->setProperty("contentY", 0.0);
+}
+
 bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
 {
     auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
     if (!viewport) {
         return false;
     }
-    const auto edit = [&](const char* fieldName, const char* actionName, const QString& text) {
-        auto* field = window.findChild<QQuickItem*>(QString::fromLatin1(fieldName));
-        auto* action = window.findChild<QQuickItem*>(QString::fromLatin1(actionName));
-        if (!field || !action || !field->isVisible() || !field->isEnabled()) {
-            return false;
-        }
-        clickItem(window, *field);
-        QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
-        QInputMethodEvent input;
-        input.setCommitString(text);
-        QCoreApplication::sendEvent(field, &input);
-        if (!field->hasActiveFocus() || !action->isEnabled()) {
-            return false;
-        }
-        clickItem(window, *action);
-        return true;
-    };
     const auto originalRotation = document.selectedRotation();
     const auto originalScale = document.selectedScale();
     const bool rotated = chooseTransformTool(window, *viewport, "rotateToolControl", Viewport::TransformTool::Rotate) &&
-        edit("rotationZ", "applyRotationControl", QLocale{}.toString(45)) &&
+        editInspectorField(window, "rotationZ", "applyRotationControl", QLocale{}.toString(45)) &&
         std::abs(document.selectedRotationDegrees().z() - 45.0f) < 0.01f && document.selectedScale() == originalScale;
     const auto rotation = document.selectedRotation();
     const bool rotationHistory = rotated && document.undo() && document.selectedRotation() == originalRotation &&
                                  document.redo() && document.selectedRotation() == rotation;
     const bool scaled = chooseTransformTool(window, *viewport, "scaleToolControl", Viewport::TransformTool::Scale) &&
-        edit("scaleY", "applyScaleControl", QLocale{}.toString(-2.5, 'f', 1)) &&
+        editInspectorField(window, "scaleY", "applyScaleControl", QLocale{}.toString(-2.5, 'f', 1)) &&
         document.selectedScale() == QVector3D{originalScale.x(), -2.5f, originalScale.z()} &&
         document.selectedRotation() == rotation;
     const auto scale = document.selectedScale();
@@ -551,6 +601,10 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
     }
 
     clickItem(window, *tab);
+    if (!waitForPreview(window)) {
+        qCritical("Studio did not present the Assets tab");
+        return false;
+    }
     const bool hasRoot = !assets.root().isEmpty();
     if (!importSource.isEmpty()) {
         if (!hasRoot || assets.rowCount() != 0 || !importButton->isEnabled()) {
@@ -899,6 +953,7 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser
         !exerciseScale(window, document) || !waitForFrames("gizmo scale") ||
         !exerciseInspector(window, document) || !waitForFrames("inspector numeric edit") ||
         !exercisePrefab(window, document, directory) || !waitForFrames("prefab placement") ||
+        !exerciseBodyInspector(window, document) || !waitForFrames("body inspector") ||
         !exerciseAssetPanel(window, document, assets, directory, mapOutput, importSource, deadline)) {
         qCritical("Studio input exercise failed");
         return false;
