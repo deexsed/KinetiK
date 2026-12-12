@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -46,6 +47,7 @@ struct EntityRecord {
     std::optional<core::Uuid> meshAsset;
     std::optional<world::BoxHalfExtents> boxCollider;
     std::optional<world::RigidBody> rigidBody;
+    std::optional<world::DestructibleSegment> segment;
     std::optional<std::string> name;
 };
 
@@ -146,6 +148,18 @@ world::RigidBody readRigidBody(const Json& component)
             readFloat(component.at("friction")), readFloat(component.at("restitution")), continuous.get<bool>()};
 }
 
+world::DestructibleSegment readSegment(const Json& component)
+{
+    requireFields(component, {"type", "version", "health", "debrisCount"}, "the destructible segment component");
+    const auto count = [](const Json& value) {
+        if (!value.is_number_unsigned() || value.get<std::uint64_t>() > std::numeric_limits<std::uint32_t>::max()) {
+            throw std::runtime_error{"Segment health and debris count must be unsigned 32-bit integers"};
+        }
+        return value.get<std::uint32_t>();
+    };
+    return {count(component.at("health")), count(component.at("debrisCount"))};
+}
+
 TransformRecord readTransform(const Json& component)
 {
     requireFields(component, {"type", "version", "position", "rotation", "scale", "parent"}, "the scene component");
@@ -210,6 +224,12 @@ std::vector<EntityRecord> readEntities(const Json& entities)
                 }
                 record.rigidBody = readRigidBody(component);
                 break;
+            case world::ComponentKind::destructibleSegment:
+                if (record.segment) {
+                    throw std::runtime_error{"Invalid or duplicate scene component"};
+                }
+                record.segment = readSegment(component);
+                break;
             case world::ComponentKind::name:
                 if (record.name) {
                     throw std::runtime_error{"Invalid or duplicate scene component"};
@@ -263,6 +283,14 @@ std::unique_ptr<world::World> makeWorld(const std::vector<EntityRecord>& records
                                              : "Invalid rigid body mass, friction or restitution"};
             }
         }
+        if (const auto& segment = records[i].segment; segment) {
+            if (const auto set = result->setDestructibleSegment(handles[i], segment); !set) {
+                if (set.error() == world::WorldError::invalidDestructibleSegment) {
+                    throw std::runtime_error{"Segment health or debris count exceeds the supported range"};
+                }
+                throw std::runtime_error{"Destructible segment requires a static box collider"};
+            }
+        }
         if (const auto& name = records[i].name; name && !result->setEntityName(handles[i], name)) {
             throw std::runtime_error{"Invalid entity name: expected nonempty, bounded, single-line UTF-8 text"};
         }
@@ -311,11 +339,15 @@ std::vector<EntityRecord> readWorldEntities(const world::World& source)
         if (!body) {
             throw std::runtime_error{"Cannot read scene rigid body"};
         }
+        const auto segment = source.destructibleSegment(entity);
+        if (!segment) {
+            throw std::runtime_error{"Cannot read scene destructible segment"};
+        }
         auto name = source.entityName(entity);
         if (!name) {
             throw std::runtime_error{"Cannot read scene entity name"};
         }
-        EntityRecord record{id, std::nullopt, *meshAsset, *collider, *body, std::move(*name)};
+        EntityRecord record{id, std::nullopt, *meshAsset, *collider, *body, *segment, std::move(*name)};
         if (*transform) {
             record.transform = TransformRecord{**transform, std::nullopt};
             const auto parent = source.parent(entity);
@@ -360,6 +392,11 @@ Json writeEntities(const std::vector<EntityRecord>& records)
                                   {"motion", motionNames.at(static_cast<std::size_t>(body->motion))},
                                   {"massKg", body->massKg}, {"friction", body->friction},
                                   {"restitution", body->restitution}, {"continuous", body->continuous}});
+        }
+        if (const auto& segment = record.segment) {
+            components.push_back({{"type", world::destructibleSegmentSchema.id},
+                                  {"version", world::destructibleSegmentSchema.version},
+                                  {"health", segment->health}, {"debrisCount", segment->debrisCount}});
         }
         if (const auto& name = record.name) {
             components.push_back({{"type", world::nameSchema.id}, {"version", world::nameSchema.version}, {"name", *name}});

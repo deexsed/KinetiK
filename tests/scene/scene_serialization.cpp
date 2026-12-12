@@ -247,6 +247,59 @@ void rigidBodyInput(const std::filesystem::path& path)
     expectRejected(path, child, "requires a root Transform");
 }
 
+void segmentInput(const std::filesystem::path& path)
+{
+    using kinetik::world::DestructibleSegment;
+    constexpr std::string_view segment = R"({"type":"kinetik.destructible_segment","version":1,"health":72,"debrisCount":6})";
+    const auto components = std::string{segment} + "," + std::string{validBox};
+    const auto scene = replace(validJson, "}]", "}," + components + "]");
+    write(path, scene);
+    const auto loaded = loadScene(path);
+    const auto root = loaded.world->find(parseUuid(parentId)).value();
+    const auto sibling = loaded.world->create(parseUuid(emptyId)).value();
+    loaded.world->setLocalTransform(sibling, {.position = {2, 0, 0}}).value();
+    loaded.world->setParent(sibling, root).value();
+    loaded.world->setBoxCollider(sibling, halfExtents).value();
+    loaded.world->setRigidBody(sibling, RigidBody{}).value();
+    loaded.world->setDestructibleSegment(sibling, DestructibleSegment{45, 0}).value();
+    const auto verify = [&](const World& world) {
+        const auto first = world.find(parseUuid(childId)).value();
+        const auto second = world.find(parseUuid(emptyId)).value();
+        require(world.destructibleSegment(first).value() == DestructibleSegment{72, 6} &&
+                    world.destructibleSegment(second).value() == DestructibleSegment{45, 0} &&
+                    world.parent(first).value() == world.find(parseUuid(parentId)) &&
+                    world.parent(second).value() == world.parent(first).value() &&
+                    !world.rigidBody(first).value() && world.rigidBody(second).value() == RigidBody{},
+                "Segment identity, settings, hierarchy or static motion changed");
+    };
+    verify(*loaded.world);
+    std::ostringstream saved;
+    saveScene(saved, loaded.id, *loaded.world);
+    write(path, saved.view());
+    const auto restored = loadScene(path);
+    verify(*restored.world);
+    std::ostringstream prefab;
+    kinetik::serialization::savePrefab(prefab, loaded.id, *restored.world);
+    write(path, prefab.view());
+    const auto placed = kinetik::serialization::loadPrefab(path);
+    verify(*placed.world);
+    std::ostringstream repeated;
+    kinetik::serialization::savePrefab(repeated, placed.id, *placed.world);
+    require(prefab.view() == repeated.view(), "Segment prefab output is not canonical");
+    expectRejected(path, replace(scene, components, segment), "requires a static box collider");
+    const auto moving = replace(validJson, R"("parent":null}])", R"("parent":null},)" + components + "," +
+                                std::string{validBody} + "]");
+    expectRejected(path, moving, "requires a static box collider");
+    expectRejected(path, replace(scene, validBox, components), "duplicate scene component");
+    expectRejected(path, replace(scene, "health", "unknown"), "Invalid fields");
+    expectRejected(path, replace(scene, "72", "0"), "supported range");
+    expectRejected(path, replace(scene, "72", "1000001"), "supported range");
+    expectRejected(path, replace(scene, R"("debrisCount":6)", R"("debrisCount":33)"), "supported range");
+    for (const auto invalid : {"-1", "true", "null", "1.5", "4294967297", R"("100")"}) {
+        expectRejected(path, replace(scene, "72", invalid), "unsigned 32-bit integers");
+    }
+}
+
 void nameComponent()
 {
     using kinetik::world::WorldError;
@@ -357,6 +410,7 @@ int main(int argc, char** argv) try
     prefabRoundtrip(directory / std::filesystem::path{u8"Шаблон с мешем и коллизией.prefab.json"});
     nameComponent();
     rigidBodyInput(directory / "body.json");
+    segmentInput(directory / std::filesystem::path{u8"Секции стены.json"});
     rejectsInvalidInput(directory / "invalid.json");
     std::cout << "Scene roundtrip, Unicode paths and input validation passed\n";
     return EXIT_SUCCESS;

@@ -96,6 +96,61 @@ void localTransform()
     require(world.localTransform(entity).value() == local, "Invalid TRS changed the stored transform");
 }
 
+void segmentOwnership()
+{
+    using namespace kinetik::world;
+    World editor;
+    const auto wall = createWithTransform(editor, 1);
+    const auto part = createWithTransform(editor, 2);
+    editor.setParent(part, wall).value();
+    constexpr BoxHalfExtents box{1, 0.5f, 0.1f};
+    constexpr DestructibleSegment strong{maxSegmentHealth, maxSegmentDebris};
+    constexpr DestructibleSegment fragile{1, 0};
+    expectError(editor.setDestructibleSegment(part, strong), WorldError::missingCollider, "Segment without a box");
+    editor.setBoxCollider(part, box).value();
+    editor.setDestructibleSegment(part, strong).value();
+    expectError(editor.setBoxCollider(part, std::nullopt), WorldError::missingCollider, "Cleared segment collider");
+    for (const auto invalid : {DestructibleSegment{0, 0}, DestructibleSegment{maxSegmentHealth + 1, 0},
+                               DestructibleSegment{1, maxSegmentDebris + 1}}) {
+        expectError(editor.setDestructibleSegment(part, invalid), WorldError::invalidDestructibleSegment,
+                    "Invalid segment settings accepted");
+    }
+    editor.forEach([&](const auto&, const auto&) {
+        expectError(editor.setDestructibleSegment(part, std::nullopt), WorldError::readInProgress,
+                    "Segment changed during traversal");
+    });
+    require(editor.destructibleSegment(part).value() == strong && editor.boxCollider(part).value() == box,
+            "Failed edits affected the segment or its collider");
+    const auto runtime = editor.clone();
+    const auto fragment = runtime->find(uuid(2)).value();
+    require(runtime->destructibleSegment(fragment).value() == strong && runtime->parent(fragment).value() ==
+                runtime->find(uuid(1)), "Cloning lost segment settings or hierarchy");
+    runtime->setDestructibleSegment(fragment, fragile).value();
+    require(runtime->destructibleSegment(fragment).value() == fragile &&
+                editor.destructibleSegment(part).value() == strong, "Worlds shared a segment");
+    editor.setParent(part, std::nullopt).value();
+    editor.setRigidBody(part, RigidBody{}).value();
+    editor.setRigidBody(part, std::nullopt).value();
+    require(editor.destructibleSegment(part).value() == strong, "Implicit static body lost segment settings");
+    for (const auto motion : {MotionType::dynamic, MotionType::kinematic}) {
+        const RigidBody moving{motion};
+        expectError(editor.setRigidBody(part, moving), WorldError::segmentRequiresStatic, "Moved a segment");
+        editor.setDestructibleSegment(part, std::nullopt).value();
+        editor.setRigidBody(part, moving).value();
+        expectError(editor.setDestructibleSegment(part, strong), WorldError::segmentRequiresStatic,
+                    "Segment accepted on a moving body");
+        require(!editor.destructibleSegment(part).value() && editor.rigidBody(part).value() == moving,
+                "Failed assignment modified a moving body");
+        editor.setRigidBody(part, RigidBody{}).value();
+        editor.setDestructibleSegment(part, strong).value();
+    }
+    editor.requestDestroy(part).value();
+    require(editor.flush().value() == 1, "Segment was not removed");
+    expectError(editor.destructibleSegment(part), WorldError::invalidEntity, "Stale handle read a segment");
+    expectError(editor.setDestructibleSegment(part, strong), WorldError::invalidEntity, "Stale handle wrote a segment");
+    require(!editor.destructibleSegment(createWithTransform(editor, 2)).value(), "Stale segment reused");
+}
+
 void rigidBodyOwnership()
 {
     using namespace kinetik::world;
@@ -249,6 +304,7 @@ int main()
     try {
         localTransform();
         rigidBodyOwnership();
+        segmentOwnership();
         hierarchyAndDeferredDestruction();
         invalidHandlesAndOverflow();
         return EXIT_SUCCESS;

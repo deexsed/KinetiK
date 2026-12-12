@@ -47,6 +47,8 @@ enum class WorldError {
     missingCollider,
     invalidRigidBody,
     movingBodyRequiresRoot,
+    invalidDestructibleSegment,
+    segmentRequiresStatic,
     invalidName,
 };
 
@@ -88,6 +90,23 @@ struct RigidBody {
            body.massKg >= minBodyMassKg && body.massKg <= maxBodyMassKg &&
            body.friction >= 0.0f && body.friction <= maxBodyFriction &&
            body.restitution >= 0.0f && body.restitution <= 1.0f;
+}
+
+inline constexpr std::uint32_t maxSegmentHealth = 1'000'000;
+inline constexpr std::uint32_t maxSegmentDebris = 32;
+
+// Initial damage capacity and requested cosmetic pieces. The owning entity's
+// UUID is the fragment ID. Runtime damage belongs to a simulation, not this data.
+struct DestructibleSegment {
+    std::uint32_t health = 100;
+    std::uint32_t debrisCount = 6;
+
+    bool operator==(const DestructibleSegment&) const = default;
+};
+
+[[nodiscard]] constexpr bool validDestructibleSegment(const DestructibleSegment& segment) noexcept
+{
+    return segment.health > 0 && segment.health <= maxSegmentHealth && segment.debrisCount <= maxSegmentDebris;
 }
 
 inline constexpr std::size_t maxEntityNameBytes = 256;
@@ -133,7 +152,7 @@ public:
     [[nodiscard]] std::expected<void, WorldError> setMeshAsset(const EntityHandle& handle, std::optional<core::Uuid> asset);
     [[nodiscard]] std::expected<std::optional<core::Uuid>, WorldError> meshAsset(const EntityHandle& handle) const;
     // Assigns a box with finite, positive half extents, or clears it with nullopt.
-    // Assigning requires a Transform. Remove any explicit rigid body before clearing its box.
+    // Assigning requires a Transform. Remove any segment and rigid body before clearing its box.
     [[nodiscard]] std::expected<void, WorldError> setBoxCollider(const EntityHandle& handle,
                                                                 std::optional<BoxHalfExtents> halfExtents);
     [[nodiscard]] std::expected<std::optional<BoxHalfExtents>, WorldError> boxCollider(const EntityHandle& handle) const;
@@ -143,6 +162,12 @@ public:
     [[nodiscard]] std::expected<void, WorldError> setRigidBody(const EntityHandle& handle,
                                                               std::optional<RigidBody> body);
     [[nodiscard]] std::expected<std::optional<RigidBody>, WorldError> rigidBody(const EntityHandle& handle) const;
+    // Segments require a box with implicit or explicit static motion. Passing nullopt
+    // removes only the segment. Invalid settings or motion leave all components intact.
+    [[nodiscard]] std::expected<void, WorldError> setDestructibleSegment(
+        const EntityHandle& handle, std::optional<DestructibleSegment> segment);
+    [[nodiscard]] std::expected<std::optional<DestructibleSegment>, WorldError> destructibleSegment(
+        const EntityHandle& handle) const;
     // Both entities need transforms. Clearing or changing the parent preserves local TRS.
     [[nodiscard]] std::expected<void, WorldError> setParent(const EntityHandle& child, std::optional<EntityHandle> parent);
     [[nodiscard]] std::expected<std::optional<EntityHandle>, WorldError> parent(const EntityHandle& child) const;

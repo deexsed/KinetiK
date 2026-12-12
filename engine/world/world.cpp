@@ -244,6 +244,7 @@ std::unique_ptr<World> World::clone() const
         copyValue(source.try_get<MeshComponent>(entity));
         copyValue(source.try_get<BoxColliderComponent>(entity));
         copyValue(source.try_get<RigidBody>(entity));
+        copyValue(source.try_get<DestructibleSegment>(entity));
     }
     return result;
 }
@@ -394,7 +395,7 @@ std::expected<void, WorldError> World::setBoxCollider(const EntityHandle& handle
         }
         registry.emplace_or_replace<BoxColliderComponent>(entity, BoxColliderComponent{*halfExtents});
     } else if (registry.all_of<BoxColliderComponent>(entity)) {
-        if (registry.all_of<RigidBody>(entity)) {
+        if (registry.any_of<RigidBody, DestructibleSegment>(entity)) {
             return std::unexpected{WorldError::missingCollider};
         }
         registry.remove<BoxColliderComponent>(entity);
@@ -434,6 +435,9 @@ std::expected<void, WorldError> World::setRigidBody(const EntityHandle& handle, 
     if (!validRigidBody(*body)) {
         return std::unexpected{WorldError::invalidRigidBody};
     }
+    if (body->motion != MotionType::staticBody && registry.all_of<DestructibleSegment>(entity)) {
+        return std::unexpected{WorldError::segmentRequiresStatic};
+    }
     if (body->motion != MotionType::staticBody && registry.get<TransformComponent>(entity).parent != entt::null) {
         return std::unexpected{WorldError::movingBodyRequiresRoot};
     }
@@ -449,6 +453,47 @@ std::expected<std::optional<RigidBody>, WorldError> World::rigidBody(const Entit
     const auto& registry = std::as_const(impl_->registry);
     if (const auto* body = registry.try_get<RigidBody>(static_cast<entt::entity>(handle.key_))) {
         return *body;
+    }
+    return std::nullopt;
+}
+
+std::expected<void, WorldError> World::setDestructibleSegment(
+    const EntityHandle& handle, std::optional<DestructibleSegment> segment)
+{
+    if (impl_->readers != 0) {
+        return std::unexpected{WorldError::readInProgress};
+    }
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    const auto entity = static_cast<entt::entity>(handle.key_);
+    auto& registry = impl_->registry;
+    if (!segment) {
+        registry.remove<DestructibleSegment>(entity);
+        return {};
+    }
+    if (!registry.all_of<BoxColliderComponent>(entity)) {
+        return std::unexpected{WorldError::missingCollider};
+    }
+    if (const auto* body = registry.try_get<RigidBody>(entity); body && body->motion != MotionType::staticBody) {
+        return std::unexpected{WorldError::segmentRequiresStatic};
+    }
+    if (!validDestructibleSegment(*segment)) {
+        return std::unexpected{WorldError::invalidDestructibleSegment};
+    }
+    registry.emplace_or_replace<DestructibleSegment>(entity, *segment);
+    return {};
+}
+
+std::expected<std::optional<DestructibleSegment>, WorldError> World::destructibleSegment(
+    const EntityHandle& handle) const
+{
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    const auto& registry = std::as_const(impl_->registry);
+    if (const auto* segment = registry.try_get<DestructibleSegment>(static_cast<entt::entity>(handle.key_))) {
+        return *segment;
     }
     return std::nullopt;
 }
