@@ -22,6 +22,7 @@ using kinetik::world::BoxHalfExtents;
 using kinetik::world::LocalTransform;
 using kinetik::world::MotionType;
 using kinetik::world::RigidBody;
+using kinetik::world::SurfaceFinish;
 using kinetik::world::World;
 
 constexpr std::string_view sceneId = "01234567-89ab-cdef-1234-567890abcdef";
@@ -153,6 +154,30 @@ void roundtrip(const std::filesystem::path& path)
     require(savedAgain.str() == text, "Scene serialization was not canonical after roundtrip");
 }
 
+void finishRoundtrip(const std::filesystem::path& path)
+{
+    World source;
+    const auto id = parseUuid(parentId);
+    const auto root = source.create(id).value();
+    source.setLocalTransform(root, {}).value();
+    source.setMeshAsset(root, parseUuid(assetId)).value();
+    const auto check = [&](std::optional<SurfaceFinish> finish, std::string_view wireName) {
+        source.setSurfaceFinish(root, finish).value();
+        std::ostringstream output;
+        saveScene(output, parseUuid(sceneId), source);
+        require(finish ? output.view().contains(wireName) : !output.view().contains("\"finish\""),
+                "Mesh override did not use its stable wire name or was not omitted");
+        write(path, output.view());
+        const auto loaded = loadScene(path);
+        require(loaded.world->surfaceFinish(loaded.world->find(id).value()).value() == finish,
+                "Scene changed the mesh finish");
+    };
+    check(SurfaceFinish::chalk, "\"chalk\"");
+    check(SurfaceFinish::clay, "\"clay\"");
+    check(SurfaceFinish::graphite, "\"graphite\"");
+    check(std::nullopt, {});
+}
+
 void prefabRoundtrip(const std::filesystem::path& path)
 {
     using kinetik::core::Uuid;
@@ -176,6 +201,7 @@ void prefabRoundtrip(const std::filesystem::path& path)
     source.setMeshAsset(root, std::nullopt).value();
     require(!source.meshAsset(root).value(), "World did not clear the mesh");
     source.setMeshAsset(root, asset).value();
+    source.setSurfaceFinish(root, SurfaceFinish::graphite).value();
     source.setBoxCollider(root, halfExtents).value();
     constexpr RigidBody driven{MotionType::kinematic, 13, 1.25f, 0.9f};
     source.setEntityName(root, std::string{entityName}).value();
@@ -207,6 +233,8 @@ void prefabRoundtrip(const std::filesystem::path& path)
     const auto loadedRoot = loaded.world->find(parseUuid(parentId)).value();
     require(loaded.id == id && loaded.world->meshAsset(loadedRoot).value() == asset,
             "Prefab load changed its UUID or mesh reference");
+    require(loaded.world->surfaceFinish(loadedRoot).value() == SurfaceFinish::graphite,
+            "Prefab load changed the mesh finish");
     require(loaded.world->boxCollider(loadedRoot).value() == halfExtents,
             "Prefab load changed its box collider");
     require(loaded.world->rigidBody(loadedRoot).value() == driven,
@@ -348,6 +376,11 @@ void rejectsInvalidInput(const std::filesystem::path& path)
     expectRejected(path, replace(validJson, "\"version\":1", "\"version\":2"), "component version");
     expectRejected(path, replace(validJson, "\"parent\":null}]", "\"parent\":null},{}]"), "duplicate scene component");
     const auto withMesh = replace(validJson, "\"parent\":null}]", "\"parent\":null}," + std::string{validMesh} + "]");
+    const auto withFinish = replace(withMesh, validMesh, replace(validMesh, "}", R"(,"finish":"clay"})"));
+    for (const auto* invalid : {"null", "1", "false", "{}", "\"Clay\"", "\"unknown\""}) {
+        expectRejected(path, replace(withFinish, "\"clay\"", invalid), "Invalid mesh surface finish");
+    }
+    expectRejected(path, replace(withFinish, "\"clay\"", R"("clay","extra":1)"), "Invalid fields");
     expectRejected(path, replace(withMesh, assetId, "00000000-0000-0000-0000-000000000000"), "UUID must be nonzero");
     expectRejected(path, replace(withMesh, validMesh, replace(validMesh, "\"version\":1", "\"version\":2")),
                    "component version");
@@ -407,6 +440,7 @@ int main(int argc, char** argv) try
     const auto directory = std::filesystem::path{argv[1]} / std::filesystem::path{u8"Сцена 地図 🧪"};
     std::filesystem::create_directories(directory);
     roundtrip(directory / std::filesystem::path{u8"Проверка мира.json"});
+    finishRoundtrip(directory / std::filesystem::path{u8"Материал меша.json"});
     prefabRoundtrip(directory / std::filesystem::path{u8"Шаблон с мешем и коллизией.prefab.json"});
     nameComponent();
     rigidBodyInput(directory / "body.json");

@@ -28,6 +28,7 @@ struct TransformComponent {
 
 struct MeshComponent {
     core::Uuid asset;
+    std::optional<SurfaceFinish> finish;
 };
 
 struct BoxColliderComponent {
@@ -356,7 +357,7 @@ std::expected<void, WorldError> World::setMeshAsset(const EntityHandle& handle, 
         if (!registry.all_of<TransformComponent>(entity)) {
             return std::unexpected{WorldError::missingTransform};
         }
-        registry.emplace_or_replace<MeshComponent>(entity, MeshComponent{*asset});
+        registry.get_or_emplace<MeshComponent>(entity).asset = *asset;
     } else if (registry.all_of<MeshComponent>(entity)) {
         registry.remove<MeshComponent>(entity);
     }
@@ -371,6 +372,38 @@ std::expected<std::optional<core::Uuid>, WorldError> World::meshAsset(const Enti
     const auto& registry = std::as_const(impl_->registry);
     if (const auto* mesh = registry.try_get<MeshComponent>(static_cast<entt::entity>(handle.key_))) {
         return mesh->asset;
+    }
+    return std::nullopt;
+}
+
+std::expected<void, WorldError> World::setSurfaceFinish(const EntityHandle& handle,
+                                                      std::optional<SurfaceFinish> finish)
+{
+    if (impl_->readers != 0) {
+        return std::unexpected{WorldError::readInProgress};
+    }
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    if (finish && !validSurfaceFinish(*finish)) {
+        return std::unexpected{WorldError::invalidSurfaceFinish};
+    }
+    if (auto* mesh = impl_->registry.try_get<MeshComponent>(static_cast<entt::entity>(handle.key_))) {
+        mesh->finish = finish;
+    } else if (finish) {
+        return std::unexpected{WorldError::missingMesh};
+    }
+    return {};
+}
+
+std::expected<std::optional<SurfaceFinish>, WorldError> World::surfaceFinish(const EntityHandle& handle) const
+{
+    if (!impl_->resolve(handle)) {
+        return std::unexpected{WorldError::invalidEntity};
+    }
+    const auto& registry = std::as_const(impl_->registry);
+    if (const auto* mesh = registry.try_get<MeshComponent>(static_cast<entt::entity>(handle.key_))) {
+        return mesh->finish;
     }
     return std::nullopt;
 }

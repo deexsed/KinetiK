@@ -45,6 +45,7 @@ struct EntityRecord {
     core::Uuid id;
     std::optional<TransformRecord> transform;
     std::optional<core::Uuid> meshAsset;
+    std::optional<world::SurfaceFinish> finish;
     std::optional<world::BoxHalfExtents> boxCollider;
     std::optional<world::RigidBody> rigidBody;
     std::optional<world::DestructibleSegment> segment;
@@ -129,6 +130,26 @@ std::array<float, Count> readVector(const Json& input)
     return result;
 }
 
+constexpr std::array<std::string_view, 3> finishNames{"chalk", "clay", "graphite"};
+static_assert(finishNames.size() == world::surfaceFinishes.size());
+
+std::optional<world::SurfaceFinish> readFinish(const Json& component)
+{
+    if (!component.contains("finish")) {
+        requireFields(component, {"type", "version", "asset"}, "the mesh component");
+        return std::nullopt;
+    }
+    requireFields(component, {"type", "version", "asset", "finish"}, "the mesh component");
+    const auto& finish = component.at("finish");
+    if (finish.is_string()) {
+        const auto found = std::ranges::find(finishNames, finish.get_ref<const std::string&>());
+        if (found != finishNames.end()) {
+            return world::surfaceFinishes[static_cast<std::size_t>(found - finishNames.begin())];
+        }
+    }
+    throw std::runtime_error{"Invalid mesh surface finish"};
+}
+
 constexpr std::array<std::string_view, 3> motionNames{"static", "dynamic", "kinematic"};
 
 world::RigidBody readRigidBody(const Json& component)
@@ -208,7 +229,7 @@ std::vector<EntityRecord> readEntities(const Json& entities)
                 if (record.meshAsset) {
                     throw std::runtime_error{"Invalid or duplicate scene component"};
                 }
-                requireFields(component, {"type", "version", "asset"}, "the mesh component");
+                record.finish = readFinish(component);
                 record.meshAsset = readUuid(component.at("asset"));
                 break;
             case world::ComponentKind::boxCollider:
@@ -268,6 +289,9 @@ std::unique_ptr<world::World> makeWorld(const std::vector<EntityRecord>& records
         }
         if (const auto& asset = records[i].meshAsset; asset && !result->setMeshAsset(handles[i], asset)) {
             throw std::runtime_error{"Mesh component requires a Transform and a valid asset UUID"};
+        }
+        if (const auto finish = records[i].finish; finish && !result->setSurfaceFinish(handles[i], finish)) {
+            throw std::runtime_error{"Invalid mesh surface finish"};
         }
         if (const auto& box = records[i].boxCollider; box) {
             if (const auto set = result->setBoxCollider(handles[i], box); !set) {
@@ -331,6 +355,10 @@ std::vector<EntityRecord> readWorldEntities(const world::World& source)
         if (!meshAsset) {
             throw std::runtime_error{"Cannot read scene mesh asset UUID"};
         }
+        const auto finish = source.surfaceFinish(entity);
+        if (!finish) {
+            throw std::runtime_error{"Cannot read scene mesh surface finish"};
+        }
         const auto collider = source.boxCollider(entity);
         if (!collider) {
             throw std::runtime_error{"Cannot read scene box collider"};
@@ -347,7 +375,7 @@ std::vector<EntityRecord> readWorldEntities(const world::World& source)
         if (!name) {
             throw std::runtime_error{"Cannot read scene entity name"};
         }
-        EntityRecord record{id, std::nullopt, *meshAsset, *collider, *body, *segment, std::move(*name)};
+        EntityRecord record{id, std::nullopt, *meshAsset, *finish, *collider, *body, *segment, std::move(*name)};
         if (*transform) {
             record.transform = TransformRecord{**transform, std::nullopt};
             const auto parent = source.parent(entity);
@@ -382,6 +410,9 @@ Json writeEntities(const std::vector<EntityRecord>& records)
         if (const auto& asset = record.meshAsset) {
             components.push_back({{"type", world::meshSchema.id}, {"version", world::meshSchema.version},
                                   {"asset", core::uuidString(*asset)}});
+            if (record.finish) {
+                components.back()["finish"] = finishNames.at(static_cast<std::size_t>(*record.finish));
+            }
         }
         if (const auto& box = record.boxCollider) {
             components.push_back({{"type", world::boxColliderSchema.id}, {"version", world::boxColliderSchema.version},

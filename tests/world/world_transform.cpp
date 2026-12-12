@@ -96,6 +96,42 @@ void localTransform()
     require(world.localTransform(entity).value() == local, "Invalid TRS changed the stored transform");
 }
 
+void surfaceFinishOwnership()
+{
+    using kinetik::world::SurfaceFinish;
+    World source;
+    const auto first = createWithTransform(source, 1);
+    const auto second = createWithTransform(source, 2);
+    expectError(source.setSurfaceFinish(first, SurfaceFinish::chalk), WorldError::missingMesh,
+                "Assigned a finish without a mesh");
+    source.setSurfaceFinish(first, std::nullopt).value();
+    source.setMeshAsset(first, uuid(3)).value();
+    source.setMeshAsset(second, uuid(3)).value();
+    source.setSurfaceFinish(first, SurfaceFinish::chalk).value();
+    expectError(source.setSurfaceFinish(first, static_cast<SurfaceFinish>(42)), WorldError::invalidSurfaceFinish,
+                "Assigned an unknown finish");
+    require(source.surfaceFinish(first).value() == SurfaceFinish::chalk && !source.surfaceFinish(second).value(),
+            "An invalid assignment or a shared mesh changed instance materials");
+    source.forEach([&](const auto& entity, const auto&) {
+        expectError(source.setSurfaceFinish(entity, std::nullopt), WorldError::readInProgress,
+                    "Mutated a mesh finish during traversal");
+    });
+    source.setMeshAsset(first, uuid(4)).value();
+    const auto clone = source.clone();
+    const auto copy = clone->find(uuid(1)).value();
+    require(clone->surfaceFinish(copy).value() == SurfaceFinish::chalk, "Asset replacement or cloning lost a finish");
+    expectError(clone->surfaceFinish(first), WorldError::invalidEntity, "Read a foreign mesh finish");
+    expectError(clone->setSurfaceFinish(first, std::nullopt), WorldError::invalidEntity, "Changed a foreign finish");
+    clone->setSurfaceFinish(copy, std::nullopt).value();
+    require(!clone->surfaceFinish(copy).value() && clone->meshAsset(copy).value() == uuid(4) &&
+                source.surfaceFinish(first).value() == SurfaceFinish::chalk,
+            "Clearing an override changed the mesh or its source world");
+    source.setMeshAsset(first, std::nullopt).value();
+    require(!source.surfaceFinish(first).value(), "Orphaned finish after mesh removal");
+    source.setMeshAsset(first, uuid(4)).value();
+    require(!source.surfaceFinish(first).value(), "Reattaching a mesh resurrected a discarded override");
+}
+
 void segmentOwnership()
 {
     using namespace kinetik::world;
@@ -303,6 +339,7 @@ int main()
 {
     try {
         localTransform();
+        surfaceFinishOwnership();
         rigidBodyOwnership();
         segmentOwnership();
         hierarchyAndDeferredDestruction();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kinetik/core/uuid.hpp>
+#include <kinetik/world/surface_finish.hpp>
 
 #include <array>
 #include <cstddef>
@@ -43,6 +44,8 @@ enum class WorldError {
     invalidTransform,
     parentCycle,
     transformOverflow,
+    missingMesh,
+    invalidSurfaceFinish,
     invalidCollider,
     missingCollider,
     invalidRigidBody,
@@ -151,6 +154,11 @@ public:
     // caller. Access uses the same entity lifetime and read-scope rules as TRS.
     [[nodiscard]] std::expected<void, WorldError> setMeshAsset(const EntityHandle& handle, std::optional<core::Uuid> asset);
     [[nodiscard]] std::expected<std::optional<core::Uuid>, WorldError> meshAsset(const EntityHandle& handle) const;
+    // A finish overrides embedded materials for this instance only. It requires a mesh,
+    // survives asset replacement and is cleared with the mesh or explicitly with nullopt.
+    [[nodiscard]] std::expected<void, WorldError> setSurfaceFinish(const EntityHandle& handle,
+                                                                  std::optional<SurfaceFinish> finish);
+    [[nodiscard]] std::expected<std::optional<SurfaceFinish>, WorldError> surfaceFinish(const EntityHandle& handle) const;
     // Assigns a box with finite, positive half extents, or clears it with nullopt.
     // Assigning requires a Transform. Remove any segment and rigid body before clearing its box.
     [[nodiscard]] std::expected<void, WorldError> setBoxCollider(const EntityHandle& handle,

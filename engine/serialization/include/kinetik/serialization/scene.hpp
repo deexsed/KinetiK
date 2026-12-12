@@ -19,6 +19,7 @@ inline constexpr std::size_t maxSceneBytes = 4 * 1024 * 1024;
 inline constexpr std::size_t maxSceneEntities = 4096;
 
 // Reads UTF-8 Source JSON and returns a new, fully initialized World.
+// Mesh instances without a finish retain their embedded visual materials.
 // Invalid input and I/O failures throw std::runtime_error. Runs on the World owner thread.
 [[nodiscard]] LoadedScene loadScene(const std::filesystem::path& path);
 
