@@ -14,7 +14,7 @@ namespace {
 using Clock = core::MonotonicClock;
 using namespace std::chrono_literals;
 constexpr auto inputInterval = std::chrono::duration_cast<Clock::duration>(core::simulationStep);
-constexpr double interpolationTicks = 6;
+using FrameTicks = std::chrono::duration<double, core::SimulationTicks::period>;
 
 } // namespace
 
@@ -29,8 +29,11 @@ struct Client::Impl {
     std::optional<serialization::DestructionState> state;
     std::uint64_t generation{};
     Snapshot latest;
+    PlaybackClock playback;
     double playbackTick{};
     Clock::time_point receivedAt = Clock::now();
+    Clock::time_point frameAt = receivedAt;
+    Clock::time_point predictionAt = receivedAt;
     Clock::time_point nextInput{};
     Input history;
     bool pressed{};
@@ -118,11 +121,9 @@ struct Client::Impl {
         if (!latest.sequence) {
             return;
         }
-        // A delayed packet must never rewind the remote actors. Freeze at the
-        // last known pose if the interpolation buffer runs dry.
-        const auto since = std::chrono::duration<double, core::SimulationTicks::period>{now - receivedAt};
-        const auto tick = static_cast<double>(latest.tick);
-        playbackTick = std::clamp(tick + since.count() - interpolationTicks, playbackTick, tick);
+        playbackTick = playback.advance(latest.tick, FrameTicks{now - frameAt}.count(),
+                                        FrameTicks{now - receivedAt}.count());
+        frameAt = now;
         if (!controlled) {
             return;
         }
@@ -145,6 +146,8 @@ struct Client::Impl {
             if (!presentation.predict(command)) {
                 throw std::runtime_error{"Input sequence exhausted"};
             }
+            // Resending a full input window must not replay the last visual step.
+            predictionAt = nextInput - inputInterval;
             pressed = false;
             if (recent.size() == recentInputs) {
                 recent.erase(recent.begin());
@@ -182,7 +185,8 @@ float Client::correctionP95() const { return impl_->presentation.correctionP95()
 
 std::vector<Actor> Client::sample() const
 {
-    return impl_->presentation.sample(impl_->playbackTick);
+    const double elapsed = FrameTicks{impl_->frameAt - impl_->predictionAt}.count();
+    return impl_->presentation.sample(impl_->playbackTick, static_cast<float>(std::clamp(elapsed, 0.0, 1.0)));
 }
 
 std::string Client::diagnostics() const

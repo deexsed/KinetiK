@@ -11,6 +11,7 @@ namespace kinetik::network {
 namespace {
 
 constexpr std::size_t historyLimit = 16;
+constexpr double interpolationTicks = 6;
 
 const Actor* findActor(const Snapshot& snapshot, NetworkId id)
 {
@@ -32,19 +33,28 @@ void predictVehicle(Actor& actor, const physics::VehicleControl& control)
     const float forwardZ = 2 * (q[0] * q[0] + q[1] * q[1]) - 1;
     const float speed = actor.velocity[0] * forwardX + actor.velocity[2] * forwardZ;
     const bool tracked = pose.kind == physics::VehicleKind::tracked;
-    const float turn = tracked ? tuning.maxYawRate * (1 - control.brake) * control.steering
+    const float turn = tracked ? physics::trackedYawRate(tuning, control, speed)
                                : speed * std::tan(tuning.maxSteerAngle * control.steering) / tuning.wheelbase;
     const float yaw = turn * dt;
     const float c = std::cos(yaw * 0.5f), s = -std::sin(yaw * 0.5f);
     q = {c * q[0] + s * q[2], c * q[1] + s * q[3], c * q[2] - s * q[0], c * q[3] - s * q[1]};
-    const float acceleration = (tracked ? 4.0f : 6.0f) * control.throttle *
-                               (tracked ? 1 - std::abs(control.steering) : 1);
+    const float norm = std::sqrt(std::inner_product(q.begin(), q.end(), q.begin(), 0.0f));
+    for (auto& component : q) {
+        component /= norm;
+    }
+    const bool slowing = tracked && physics::trackedStopping(control, speed);
+    const float acceleration = slowing ? 0 : (tracked ? 8.0f : 6.0f) * control.throttle * (1 - control.brake);
     const float driven = std::clamp(speed + acceleration * dt, -tuning.maxSpeed, tuning.maxSpeed);
-    const float braking = 10.0f * control.brake * dt;
+    const float braking = (tracked ? physics::trackedDeceleration * (slowing ? 1.0f : control.brake)
+                                   : 10.0f * control.brake) * dt;
     const float next = driven - std::clamp(driven, -braking, braking);
     const float delta = next - speed;
-    actor.velocity[0] += forwardX * delta;
-    actor.velocity[2] += forwardZ * delta;
+    // Rotate the horizontal travel with the chassis. Otherwise pending turns
+    // slide along the old tangent until the next authoritative snapshot.
+    const float vx = actor.velocity[0] + forwardX * delta;
+    const float vz = actor.velocity[2] + forwardZ * delta;
+    actor.velocity[0] = vx * std::cos(yaw) - vz * std::sin(yaw);
+    actor.velocity[2] = vx * std::sin(yaw) + vz * std::cos(yaw);
     for (std::size_t i = 0; i < 3; ++i) {
         const auto position = actor.position[i] + dt * actor.velocity[i];
         if (validCoordinate(position)) {
@@ -117,6 +127,20 @@ void interpolate(Actor& actor, const Actor& next, float fraction)
 
 } // namespace
 
+double PlaybackClock::advance(std::uint64_t latest, double elapsedTicks, double sinceReceipt)
+{
+    const double end = static_cast<double>(latest);
+    const double target = std::clamp(end + sinceReceipt - interpolationTicks, 0.0, end);
+    if (!tick_ || target - *tick_ > 2 * interpolationTicks) {
+        tick_ = target;
+    } else {
+        const double expected = *tick_ + elapsedTicks;
+        const double rate = std::clamp((target - expected) / interpolationTicks, -0.05, 0.05);
+        tick_ = std::min(end, expected + rate * elapsedTicks);
+    }
+    return *tick_;
+}
+
 bool Presentation::accept(const Snapshot& snapshot)
 {
     if (!validSnapshot(snapshot)) {
@@ -172,6 +196,10 @@ bool Presentation::accept(const Snapshot& snapshot)
             }
         }
         predicted_ = corrected;
+        if (changed) {
+            displayFrom_.reset();
+            displayTo_.reset();
+        }
     }
     return true;
 }
@@ -186,13 +214,31 @@ bool Presentation::predict(Command command)
         return false;
     }
     pending_.push_back(command);
+    if (predicted_->vehicle) {
+        displayFrom_ = displayTo_.value_or(*predicted_);
+        displayTo_ = displayFrom_;
+        displayTo_->velocity = predicted_->velocity;
+        advance(*displayTo_, command);
+    }
     advance(*predicted_, command);
+    if (displayTo_) {
+        // Keep physics and diagnostics exact. Absorb small reconciliation
+        // errors over several fixed steps without filtering steering input.
+        const auto& p = predicted_->position;
+        const auto& d = displayTo_->position;
+        if (std::hypot(p[0] - d[0], p[1] - d[1], p[2] - d[2]) > 0.5F) {
+            displayFrom_ = displayTo_ = predicted_;
+        } else {
+            interpolate(*displayTo_, *predicted_, 1.0F / 3.0F);
+        }
+    }
     return true;
 }
 
-std::vector<Actor> Presentation::sample(double tick) const
+std::vector<Actor> Presentation::sample(double tick, std::optional<float> localFraction) const
 {
-    if (history_.empty() || !std::isfinite(tick)) {
+    if (history_.empty() || !std::isfinite(tick) ||
+        (localFraction && !(*localFraction >= 0 && *localFraction <= 1))) {
         return {};
     }
     const auto after = std::ranges::upper_bound(history_, tick, {}, [](const Snapshot& snapshot) {
@@ -206,6 +252,10 @@ std::vector<Actor> Presentation::sample(double tick) const
     for (auto& actor : actors) {
         if (actor.id == controlled_) {
             actor = *predicted_;
+            if (localFraction && displayFrom_ && displayTo_) {
+                actor = *displayFrom_;
+                interpolate(actor, *displayTo_, *localFraction);
+            }
         } else if (fraction > 0.0F) {
             if (const auto* next = findActor(*after, actor.id)) {
                 interpolate(actor, *next, fraction);

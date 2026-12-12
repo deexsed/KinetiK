@@ -78,6 +78,114 @@ void vehiclePlayback()
     }
 }
 
+void trackedTransitions()
+{
+    using namespace kinetik::physics;
+    Actor car{1};
+    car.vehicle = VehiclePose{VehicleKind::tracked};
+    Presentation drive{1};
+    require(drive.accept({1, 1, 0, 0, {car}}), "Missing tracked baseline");
+    std::uint32_t sequence = 0;
+    const auto step = [&](VehicleControl input) {
+        require(drive.predict({++sequence, input}), "Rejected tracked input");
+        return drive.sample(1).front();
+    };
+    const auto launch = step({1, 1});
+    require(launch.velocity[2] < 0 && near(launch.rotation[1], 0), "Forward turn pivoted instead of launching");
+    Actor turn;
+    for (int i = 0; i < 14; ++i) {
+        turn = step({1, 1});
+    }
+    require(turn.position[0] > 0 && turn.position[2] < 0 && turn.velocity[0] > 0 && turn.rotation[1] < 0 &&
+                turn.vehicle->wheelAngle > turn.vehicle->rightWheelAngle && turn.vehicle->rightWheelAngle > 0,
+            "Moving turn slid along its old tangent or reversed an inner track");
+    const auto coast = step({});
+    const auto speed = [](const Actor& a) { return std::hypot(a.velocity[0], a.velocity[2]); };
+    require(near(speed(turn) - speed(coast), trackedDeceleration * kinetik::core::simulationStepSeconds),
+            "Released throttle did not slow the predicted chassis");
+    const auto waiting = step({0, 1});
+    require(near(waiting.rotation[1], coast.rotation[1]) && speed(waiting) < speed(coast),
+            "Steering alone pivoted before the moving chassis slowed");
+    Actor pivot;
+    for (int i = 0; i < 9; ++i) {
+        pivot = step({0, 1});
+    }
+    require(near(speed(pivot), 0) && pivot.rotation[1] < waiting.rotation[1], "Delayed pivot failed to start");
+
+    car.velocity[2] = -12;
+    Presentation reverse{1};
+    require(reverse.accept({1, 1, 0, 0, {car}}) && reverse.predict({1, {-1, 1}}), "Reverse input rejected");
+    const auto stopping = reverse.sample(1).front();
+    require(stopping.velocity[2] > -12 && stopping.velocity[2] < 0 && near(stopping.rotation[1], 0),
+            "Reverse turned before braking");
+    for (std::uint32_t i = 2; i <= 56; ++i) {
+        require(reverse.predict({i, {-1, 1}}), "Reverse replay failed");
+    }
+    const auto backing = reverse.sample(1).front();
+    require(backing.velocity[2] > 0 && backing.rotation[1] > 0, "Reverse used forward yaw");
+}
+
+void stationaryWheels()
+{
+    for (unsigned axles : {2u, 3u, 4u}) {
+        Actor actor{1};
+        actor.vehicle = VehiclePose{kinetik::physics::VehicleKind::wheeled, axles};
+        Presentation local{1};
+        require(local.accept({1, 0, 0, 0, {actor}}), "Missing wheeled baseline");
+        for (std::uint32_t tick = 1; tick <= 30; ++tick) {
+            const float steering = tick <= 10 ? -1.0F : tick <= 20 ? 1.0F : 0.0F;
+            require(local.predict({tick, {.steering = steering}}), "Wheeled steering rejected");
+            const auto pose = local.sample(tick, 1.0F).front();
+            require(pose.rotation == actor.rotation && pose.position == actor.position &&
+                    near(pose.vehicle->steering, steering), "Stationary wheeled prediction pivoted or ignored steering");
+        }
+    }
+}
+
+void framePacing()
+{
+    PlaybackClock clock;
+    double previous = clock.advance(30, 0, 0);
+    // 120 Hz rendering, snapshots alternately arrive a tick late and on time.
+    for (int frame = 1; frame <= 36; ++frame) {
+        const auto packet = (frame / 12) * 2 + (frame % 12 >= 8 ? 1 : 0);
+        const auto arrival = packet * 6 + (packet % 2) * 2;
+        const auto tick = clock.advance(30U + static_cast<unsigned>(packet * 3), 0.5, (frame - arrival) * 0.5);
+        require(tick - previous >= 0.474 && tick - previous <= 0.526, "Packet jitter changed frame pacing");
+        previous = tick;
+    }
+    require(clock.advance(48, 12, 12) == 48 && clock.advance(48, 1, 13) == 48,
+            "Playback extrapolated through an empty buffer");
+
+    Actor actor{1};
+    actor.vehicle = VehiclePose{kinetik::physics::VehicleKind::tracked};
+    Presentation local{1};
+    require(local.accept({1, 0, 0, 0, {actor}}), "Missing local baseline");
+    float yaw = 0;
+    for (std::uint32_t tick = 1; tick <= 24; ++tick) {
+        require(local.predict({tick, {.steering = 1}}), "Cannot predict a continuous turn");
+        for (const float fraction : {0.5F, 1.0F}) {
+            const auto pose = local.sample(tick, fraction).front();
+            const float next = -2 * std::atan2(pose.rotation[1], pose.rotation[3]);
+            require(validActor(pose) && next - yaw > 0.007F && next - yaw < 0.014F,
+                    "Reconciliation reversed, froze or skipped a turn frame");
+            yaw = next;
+        }
+        if (tick % 3 == 0) {
+            // The surface limits actual yaw to 1.2 rad/s instead of 1.6.
+            const float half = 0.6F * static_cast<float>(tick) * kinetik::core::simulationStepSeconds;
+            actor.rotation = {0, -std::sin(half), 0, std::cos(half)};
+            actor.vehicle->steering = 1;
+            require(local.accept({tick / 3 + 1, tick, tick, 0, {actor}}) && local.sample(tick).front() == actor,
+                    "Display smoothing contaminated the authoritative pose");
+        }
+    }
+    require(local.sample(24, 1.1F).empty() && local.sample(24, -1.0F).empty(), "Invalid frame phase accepted");
+    actor.position[0] = 4;
+    require(local.accept({10, 27, 24, 1, {actor}}) && local.sample(27, 0.5F).front() == actor,
+            "Local rendering interpolated through a changed collision generation");
+}
+
 void reconciliation()
 {
     for (const float sign : {-1.0F, 1.0F}) {
@@ -138,6 +246,9 @@ int main() try
 {
     remoteHistory();
     vehiclePlayback();
+    trackedTransitions();
+    stationaryWheels();
+    framePacing();
     reconciliation();
     boundsAndMetrics();
     return EXIT_SUCCESS;

@@ -14,6 +14,16 @@ namespace kinetik::network {
 inline constexpr float driveSpeedMps = 3.0F;
 inline constexpr std::uint32_t inputWindow = 64;
 
+// Monotonic remote playback in server ticks. Packet jitter alters the rate
+// gradually. Clamp at the newest pose when the interpolation buffer runs dry.
+class PlaybackClock {
+public:
+    [[nodiscard]] double advance(std::uint64_t latest, double elapsedTicks, double sinceReceipt);
+
+private:
+    std::optional<double> tick_;
+};
+
 // Single-threaded, one instance per connection. ID zero is a spectator.
 // The caller supplies snapshots only after applying their reliable world state.
 class Presentation {
@@ -24,9 +34,9 @@ public:
     [[nodiscard]] bool accept(const Snapshot& snapshot);
     // Predict one fixed step after the first snapshot. Interactions remain server-only.
     [[nodiscard]] bool predict(Command command);
-    // Fractional server tick. Remote poses clamp to the available history, while
-    // the local actor always reflects the latest reconciled prediction.
-    [[nodiscard]] std::vector<Actor> sample(double tick) const;
+    // Remote poses clamp to the available history. Omit localFraction for the
+    // exact prediction or pass [0, 1] through the current input step for display.
+    [[nodiscard]] std::vector<Actor> sample(double tick, std::optional<float> localFraction = {}) const;
     [[nodiscard]] std::size_t pendingCount() const noexcept { return pending_.size(); }
 
     // Count corrections above 1 mm since connection. The nearest-rank p95 in
@@ -38,6 +48,8 @@ private:
     NetworkId controlled_;
     std::deque<Snapshot> history_;
     std::optional<Actor> predicted_;
+    std::optional<Actor> displayFrom_;
+    std::optional<Actor> displayTo_;
     std::vector<Command> pending_;
     std::array<float, 1024> corrections_{};
     std::uint64_t correctionCount_{};
