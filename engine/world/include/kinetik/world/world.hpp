@@ -97,6 +97,11 @@ public:
     World(World&&) = delete;
     World& operator=(World&&) = delete;
 
+    // Copies every live entity, including those awaiting flush, on the owner thread.
+    // UUIDs and hierarchy are preserved. Handles, read scopes and destruction requests
+    // stay with their original World. Allocation failure leaves the source untouched.
+    [[nodiscard]] std::unique_ptr<World> clone() const;
+
     [[nodiscard]] std::expected<EntityHandle, WorldError> create(const core::Uuid& uuid);
     [[nodiscard]] std::optional<EntityHandle> find(const core::Uuid& uuid) const;
     [[nodiscard]] bool isAlive(const EntityHandle& handle) const noexcept;

@@ -216,6 +216,38 @@ bool operator==(const EntityHandle& lhs, const EntityHandle& rhs) noexcept
 World::World() : impl_{std::make_unique<Impl>()} {}
 World::~World() = default;
 
+std::unique_ptr<World> World::clone() const
+{
+    auto result = std::make_unique<World>();
+    const auto& source = std::as_const(impl_->registry);
+    auto& target = *result->impl_;
+
+    // Recreate identities before resolving parent links, regardless of creation order.
+    for (const auto& entry : impl_->byUuid) {
+        static_cast<void>(result->create(entry.first).value());
+    }
+    for (const auto& [uuid, entity] : impl_->byUuid) {
+        const auto copy = target.byUuid.at(uuid);
+        if (const auto* transform = source.try_get<TransformComponent>(entity)) {
+            auto local = *transform;
+            if (local.parent != entt::null) {
+                local.parent = target.byUuid.at(source.get<EntityIdentity>(local.parent).uuid);
+            }
+            target.registry.emplace<TransformComponent>(copy, local);
+        }
+        const auto copyValue = [&]<class T>(const T* component) {
+            if (component) {
+                target.registry.emplace<T>(copy, *component);
+            }
+        };
+        copyValue(source.try_get<NameComponent>(entity));
+        copyValue(source.try_get<MeshComponent>(entity));
+        copyValue(source.try_get<BoxColliderComponent>(entity));
+        copyValue(source.try_get<RigidBody>(entity));
+    }
+    return result;
+}
+
 std::expected<EntityHandle, WorldError> World::create(const core::Uuid& uuid)
 {
     if (impl_->readers != 0) {

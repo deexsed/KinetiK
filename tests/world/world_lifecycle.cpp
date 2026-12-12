@@ -54,6 +54,60 @@ void independentWorlds(const Uuid& uuid)
     require(first.flush().value() == 0 && second.isAlive(secondEntity), "Invalid handle changed a world");
 }
 
+void cloneLiveEntities(const Uuid& childId, const Uuid& rootId)
+{
+    using namespace kinetik::world;
+    const auto plainId = parseUuid("1ae12139-1e18-4d66-abcf-d5b5b1ee2951");
+    const auto meshId = parseUuid("caf2ead9-8e40-4861-968b-24f06c7a4fe2");
+    const LocalTransform rootPose{.position = {3, 2, 1}, .scale = {2, 3, 4}};
+    const LocalTransform childPose{.position = {1, 2, 3}, .rotation = {0, 1, 0, 0}};
+    constexpr BoxHalfExtents box{1, 2, 3};
+    constexpr RigidBody body{MotionType::dynamic, 25, 0.75f, 0.25f, true};
+    World editor;
+    require(!editor.clone()->find(rootId), "Cloning an empty World created an entity");
+    const auto root = editor.create(rootId).value();
+    const auto child = editor.create(childId).value();
+    const auto plain = editor.create(plainId).value();
+    editor.setLocalTransform(root, rootPose).value();
+    editor.setBoxCollider(root, box).value();
+    editor.setRigidBody(root, body).value();
+    editor.setLocalTransform(child, childPose).value();
+    editor.setParent(child, root).value();
+    editor.setMeshAsset(child, meshId).value();
+    editor.setEntityName(plain, "Метка без Transform").value();
+    editor.requestDestroy(root).value();
+
+    std::unique_ptr<World> simulation;
+    editor.forEach([&](const EntityHandle& handle, const Uuid&) {
+        if (handle == child) {
+            simulation = editor.clone();
+            require(simulation->flush().value() == 0, "Clone inherited pending destruction or a read scope");
+        }
+    });
+    require(simulation != nullptr, "Clone was not created during traversal");
+    const auto moving = simulation->find(rootId).value();
+    const auto visual = simulation->find(childId).value();
+    const auto label = simulation->find(plainId).value();
+    require(!editor.isAlive(moving) && !simulation->isAlive(root), "Clone shared handles with its source");
+    require(simulation->parent(visual).value() == moving && simulation->localTransform(moving).value() == rootPose &&
+                simulation->localTransform(visual).value() == childPose &&
+                simulation->worldMatrix(visual).value() == editor.worldMatrix(child).value(),
+            "Clone lost or misdirected a parent link");
+    require(simulation->meshAsset(visual).value() == meshId && simulation->rigidBody(moving).value() == body &&
+                simulation->boxCollider(moving).value() == box && !simulation->rigidBody(visual).value() &&
+                !simulation->localTransform(label).value() && simulation->entityName(label).value() == "Метка без Transform",
+            "Clone lost or introduced components");
+    simulation->setLocalTransform(moving, {}).value();
+    simulation->setEntityName(label, "Изменено").value();
+    require(editor.localTransform(root).value() == rootPose && editor.entityName(plain).value() == "Метка без Transform",
+            "Simulation modified its source");
+    require(editor.flush().value() == 1 && !editor.parent(child).value() && simulation->parent(visual).value() == moving,
+            "Clone consumed or shared the editor destruction queue");
+    simulation->requestDestroy(moving).value();
+    require(simulation->flush().value() == 1 && !simulation->parent(visual).value(),
+            "Pending destruction flag leaked into clone");
+}
+
 void deferredDestruction(const Uuid& firstId, const Uuid& secondId)
 {
     World world;
@@ -130,6 +184,7 @@ int main() try
     const auto firstId = parseUuid("097ca355-dd20-4ad8-9ce2-860e566f3180");
     const auto secondId = parseUuid("c9fdaa9d-afa1-424c-82eb-3ffb8724f2cb");
     independentWorlds(firstId);
+    cloneLiveEntities(firstId, secondId);
     deferredDestruction(firstId, secondId);
     unwindingAndReuse(firstId);
     handlesOutliveWorld(firstId);
