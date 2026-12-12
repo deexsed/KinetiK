@@ -6,6 +6,9 @@ if(KINETIK_TRACY)
 endif()
 
 add_executable(kinetik-vehicle-range vehicle_range.cpp)
+add_executable(kinetik-vehicle-contract-tests vehicle_contract_tests.cpp)
+target_link_libraries(kinetik-vehicle-contract-tests PRIVATE kinetik-vehicle-control)
+add_test(NAME vehicle.contract COMMAND kinetik-vehicle-contract-tests)
 target_link_libraries(kinetik-vehicle-range PRIVATE kinetik-vehicle-prototype kinetik-core kinetik-physics Jolt)
 
 if(WIN32)

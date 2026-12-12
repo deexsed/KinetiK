@@ -1,5 +1,9 @@
 include(FetchContent)
 
+add_library(kinetik-vehicle-control INTERFACE)
+target_include_directories(kinetik-vehicle-control INTERFACE include)
+target_link_libraries(kinetik-vehicle-control INTERFACE kinetik-core)
+
 set(CROSS_PLATFORM_DETERMINISTIC ON)
 set(OVERRIDE_CXX_FLAGS OFF)
 set(INTERPROCEDURAL_OPTIMIZATION OFF)
