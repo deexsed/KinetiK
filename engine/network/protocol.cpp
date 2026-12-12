@@ -14,7 +14,9 @@ namespace kinetik::network {
 namespace {
 
 constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{1}};
-enum class Kind : std::uint8_t { hello = 1, welcome = 2, ready = 3, input = 4, snapshot = 5, destruction = 6 };
+enum class Kind : std::uint8_t {
+    hello = 1, welcome = 2, ready = 3, input = 4, snapshot = 5, destruction = 6, leave = 7
+};
 constexpr auto headerBytes = prefix.size() + 1;
 constexpr std::size_t commandBytes = 4 + 4 + 1;
 constexpr std::size_t actorBytes = 4 + 10 * 4;
@@ -187,6 +189,8 @@ std::vector<std::byte> encode(const Message& message)
             writer.state(value.generation, value.destruction);
         } else if constexpr (std::same_as<T, Ready>) {
             writer.begin(Kind::ready, 0);
+        } else if constexpr (std::same_as<T, Leave>) {
+            writer.begin(Kind::leave, 0);
         } else if constexpr (std::same_as<T, Input>) {
             if (!validInput(value)) {
                 throw std::invalid_argument{"Invalid command batch"};
@@ -266,6 +270,11 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
     case Kind::ready:
         if (reader.bytes.empty()) {
             return Ready{};
+        }
+        break;
+    case Kind::leave:
+        if (reader.bytes.empty()) {
+            return Leave{};
         }
         break;
     case Kind::input: {

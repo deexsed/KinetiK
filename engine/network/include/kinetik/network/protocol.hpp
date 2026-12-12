@@ -51,6 +51,10 @@ struct Ready {
     bool operator==(const Ready&) const = default;
 };
 
+struct Leave {
+    bool operator==(const Leave&) const = default;
+};
+
 struct Input {
     std::vector<Command> commands; // nonempty consecutive sequence, oldest first
     bool operator==(const Input&) const = default;
@@ -71,7 +75,7 @@ struct Destruction {
     bool operator==(const Destruction&) const = default;
 };
 
-using Message = std::variant<Hello, Welcome, Ready, Input, Snapshot, Destruction>;
+using Message = std::variant<Hello, Welcome, Ready, Input, Snapshot, Destruction, Leave>;
 
 [[nodiscard]] bool validCommand(const Command& command) noexcept;
 [[nodiscard]] bool validActor(const Actor& actor) noexcept;

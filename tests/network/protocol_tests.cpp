@@ -91,6 +91,7 @@ void handshake()
     invalid(Hello{{}, hello.revision, true});
     invalid(Hello{hello.map, {}, false});
     check(Ready{}, true);
+    check(Leave{}, true);
     require(!decode(Bytes(maxMessageBytes + 1)), "Accepted an oversized message");
 }
 

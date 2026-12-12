@@ -144,6 +144,11 @@ private:
             return;
         }
         auto& peer = it->second;
+        if (peer.ready && std::holds_alternative<Leave>(*message)) {
+            peers_.erase(it);
+            transport_.close(id, "session left");
+            return;
+        }
         if (!peer.ready && std::holds_alternative<Ready>(*message)) {
             peer.ready = true;
             transport_.authorize(id);
