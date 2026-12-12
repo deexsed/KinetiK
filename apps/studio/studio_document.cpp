@@ -944,6 +944,43 @@ bool StudioDocument::removeSelectedRigidBody(const QString& expectedId)
     return attempt([&] { applySelectedBody(expectedId, std::nullopt); });
 }
 
+std::optional<kinetik::world::DestructibleSegment> StudioDocument::selectedSegment() const
+{
+    const auto& world = displayWorld();
+    const auto entity = selected_ ? world.find(*selected_) : std::nullopt;
+    return entity ? world.destructibleSegment(*entity).value_or(std::nullopt) : std::nullopt;
+}
+
+void StudioDocument::applySelectedSegment(const QString& expectedId,
+                                          std::optional<kinetik::world::DestructibleSegment> segment)
+{
+    if (!selected_ || expectedId != selectedId()) {
+        throw std::runtime_error{"Segment selection changed"};
+    }
+    const bool changesLabel = segment.has_value() != hasSelectedDestructibleSegment();
+    if (document_->setDestructibleSegment(*selected_, segment)) {
+        publishEdit(changesLabel);
+    }
+}
+
+bool StudioDocument::setSelectedDestructibleSegment(const QString& expectedId, double health, double debrisCount)
+{
+    return attempt([&] {
+        const auto count = [](double value) {
+            if (!(value >= 0 && value <= std::numeric_limits<std::uint32_t>::max()) || std::trunc(value) != value) {
+                throw std::runtime_error{"Health and debris count must be whole nonnegative numbers"};
+            }
+            return static_cast<std::uint32_t>(value);
+        };
+        applySelectedSegment(expectedId, kinetik::world::DestructibleSegment{count(health), count(debrisCount)});
+    });
+}
+
+bool StudioDocument::removeSelectedDestructibleSegment(const QString& expectedId)
+{
+    return attempt([&] { applySelectedSegment(expectedId, std::nullopt); });
+}
+
 bool StudioDocument::createEntity(bool asChild)
 {
     return attempt([&] {
@@ -1063,6 +1100,8 @@ void StudioDocument::rebuildHierarchy()
         QString name;
         if (customName) {
             name = QString::fromUtf8(customName->data(), static_cast<qsizetype>(customName->size()));
+        } else if (world.destructibleSegment(entity).value()) {
+            name = tr("Segment %1").arg(number);
         } else if (world.meshAsset(entity).value()) {
             name = tr("Mesh %1").arg(number);
         } else if (world.boxCollider(entity).value()) {

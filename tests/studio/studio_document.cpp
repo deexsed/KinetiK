@@ -314,6 +314,61 @@ QByteArray readSavedFile(const QUrl& file)
     return bytes;
 }
 
+void checkSegmentEdits(const QTemporaryDir& folder)
+{
+    StudioDocument document;
+    const QAbstractItemModelTester modelTest{&document, QAbstractItemModelTester::FailureReportingMode::Fatal};
+    const auto prefab = QUrl::fromLocalFile(folder.filePath(QStringLiteral("Стена из секций.prefab.json")));
+    const auto scene = QUrl::fromLocalFile(folder.filePath(QStringLiteral("Секции стены.json")));
+    require(document.createEntity(false), "Could not create a segment group");
+    const auto group = document.selectedId();
+    require(!document.setSelectedDestructibleSegment(group, 50, 0) && !document.hasSelectedDestructibleSegment(),
+            "Segment was accepted without a collider");
+    require(document.createEntity(true) && document.setSelectedBoxCollider(1, 1, 0.25),
+            "Could not create the first segment collider");
+    const auto first = document.selectedId();
+    require(!document.setSelectedDestructibleSegment(group, 50, 0) &&
+                !document.setSelectedDestructibleSegment(first, 0, 1) &&
+                !document.setSelectedDestructibleSegment(first, 1, 1.5) &&
+                !document.setSelectedDestructibleSegment(first, std::numeric_limits<double>::infinity(), 1) &&
+                !document.setSelectedDestructibleSegment(first, document.maxSegmentHealth() + 1, 1) &&
+                !document.setSelectedDestructibleSegment(first, 1, document.maxSegmentDebris() + 1) &&
+                !document.hasSelectedDestructibleSegment(), "Stale or invalid edit added a segment");
+    require(document.setSelectedDestructibleSegment(first, 1, 0) && document.hasSelectedDestructibleSegment() &&
+                document.selectedSegmentHealth() == 1 && document.selectedSegmentDebrisCount() == 0 &&
+                document.selectedDisplayName().startsWith(QStringLiteral("Segment ")) &&
+                !document.removeSelectedDestructibleSegment(group) && document.removeSelectedDestructibleSegment(first) &&
+                !document.hasSelectedDestructibleSegment() && document.hasSelectedBoxCollider() &&
+                document.undo() && document.selectedSegmentHealth() == 1, "Segment removal damaged the collider or history");
+    document.setSelectedId(group);
+    require(document.createEntity(true) && document.setSelectedPosition(2, 0, 0) &&
+                document.setSelectedBoxCollider(1, 1, 0.25), "Could not create the second segment collider");
+    const auto second = document.selectedId();
+    require(document.setSelectedRigidBody(second, StudioDocument::StaticBody, 1, 0.25, 0, false) &&
+                document.setSelectedDestructibleSegment(second, document.maxSegmentHealth(), document.maxSegmentDebris()),
+            "Explicit static body rejected a valid segment");
+    document.setSelectedId(group);
+    require(document.savePrefab(prefab) && document.newScene() && document.placePrefab(prefab) &&
+                document.rowCount() == 3, "Could not place the two-segment prefab");
+    const auto placed = document.selectedId();
+    document.selectRow(1);
+    const auto childA = document.selectedId();
+    document.selectRow(2);
+    const auto childB = document.selectedId();
+    require(placed != group && childA != childB && childA != first && childA != second && childB != first &&
+                childB != second && document.undo() && document.rowCount() == 0 && document.redo() &&
+                document.saveScene(scene) && document.openScene(scene), "Placed segment IDs or placement history failed");
+    for (const auto& child : {childA, childB}) {
+        document.setSelectedId(child);
+        const auto left = document.selectedPosition().x() == 0.0f;
+        require(document.selectedId() == child && document.selectedParentId() == placed &&
+                    document.hasSelectedDestructibleSegment() && document.hasSelectedBoxCollider() &&
+                    document.selectedSegmentHealth() == (left ? 1u : document.maxSegmentHealth()) &&
+                    document.selectedSegmentDebrisCount() == (left ? 0u : document.maxSegmentDebris()),
+                "Scene reload lost the fragment UUID, parent, health or debris setting");
+    }
+}
+
 void checkPlayInEditor(const QTemporaryDir& folder)
 {
     StudioDocument document;
@@ -543,6 +598,7 @@ int main(int argc, char** argv) try
     checkAnchoredScale();
     checkInspectorTransforms(document, folder);
     checkBodyEdits();
+    checkSegmentEdits(folder);
     checkPlayInEditor(folder);
     checkPrefabFiles(folder);
     return EXIT_SUCCESS;

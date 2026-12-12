@@ -27,7 +27,9 @@ std::string_view describe(world::WorldError error) noexcept
     case missingTransform: return "entity requires a Transform";
     case invalidTransform: return "transform must be finite with a unit quaternion";
     case invalidCollider: return "box half-extents must be finite and positive";
-    case missingCollider: return "a rigid body requires a collider";
+    case missingCollider: return "a rigid body or destructible segment requires a collider";
+    case invalidDestructibleSegment: return "invalid segment health or debris count";
+    case segmentRequiresStatic: return "a destructible segment requires a static collider";
     case invalidRigidBody: return "invalid motion, mass, friction or restitution";
     case movingBodyRequiresRoot: return "dynamic and kinematic bodies must be scene roots";
     case invalidName: return "use a single-line UTF-8 name of up to 256 bytes";
@@ -99,7 +101,7 @@ std::optional<core::Uuid> SceneDocument::parentOf(const world::EntityHandle& chi
 
 bool SceneDocument::create(const core::Uuid& id, std::optional<core::Uuid> parent)
 {
-    return record(Create{{id, world::LocalTransform{}, parent, {}, {}, {}, {}}});
+    return record(Create{{id, world::LocalTransform{}, parent, {}, {}, {}, {}, {}}});
 }
 
 SceneDocument::EntityState SceneDocument::captureEntity(const world::World& source, const world::EntityHandle& handle,
@@ -110,6 +112,7 @@ SceneDocument::EntityState SceneDocument::captureEntity(const world::World& sour
             checked(source.meshAsset(handle), "Read scene mesh asset"),
             checked(source.boxCollider(handle), "Read scene box collider"),
             checked(source.rigidBody(handle), "Read scene rigid body"),
+            checked(source.destructibleSegment(handle), "Read scene destructible segment"),
             checked(source.entityName(handle), "Read scene entity name")};
 }
 
@@ -174,6 +177,15 @@ bool SceneDocument::setRigidBody(const core::Uuid& id, std::optional<world::Rigi
         return false;
     }
     return record(SetRigidBody{id, previous, body});
+}
+
+bool SceneDocument::setDestructibleSegment(const core::Uuid& id, std::optional<world::DestructibleSegment> segment)
+{
+    const auto previous = checked(world_->destructibleSegment(entity(id)), "Read scene destructible segment");
+    if (previous == segment) {
+        return false;
+    }
+    return record(SetSegment{id, previous, segment});
 }
 
 bool SceneDocument::setName(const core::Uuid& id, std::optional<std::string> name)
@@ -305,6 +317,9 @@ void SceneDocument::createEntity(world::World& target, const EntityState& state)
         if (state.body) {
             checked(target.setRigidBody(created, state.body), "Set scene rigid body");
         }
+        if (state.segment) {
+            checked(target.setDestructibleSegment(created, state.segment), "Set scene destructible segment");
+        }
         if (state.name) {
             checked(target.setEntityName(created, state.name), "Set scene entity name");
         }
@@ -396,6 +411,9 @@ void SceneDocument::apply(const Command& command, bool forward)
         } else if constexpr (std::is_same_v<Edit, SetRigidBody>) {
             checked(world_->setRigidBody(entity(edit.id), forward ? edit.next : edit.previous),
                     "Set scene rigid body");
+        } else if constexpr (std::is_same_v<Edit, SetSegment>) {
+            checked(world_->setDestructibleSegment(entity(edit.id), forward ? edit.next : edit.previous),
+                    "Set scene destructible segment");
         } else if constexpr (std::is_same_v<Edit, SetName>) {
             checked(world_->setEntityName(entity(edit.id), forward ? edit.next : edit.previous),
                     "Set scene entity name");

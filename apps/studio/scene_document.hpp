@@ -37,6 +37,8 @@ public:
     [[nodiscard]] bool setBoxCollider(const core::Uuid& id, std::optional<world::BoxHalfExtents> box);
     // A body requires a collider. Removal restores the implicit static collider.
     [[nodiscard]] bool setRigidBody(const core::Uuid& id, std::optional<world::RigidBody> body);
+    // Each segment uses its owner UUID and requires a static collider.
+    [[nodiscard]] bool setDestructibleSegment(const core::Uuid& id, std::optional<world::DestructibleSegment> segment);
     [[nodiscard]] bool setName(const core::Uuid& id, std::optional<std::string> name);
 
     // Returns an independent snapshot with template IDs and components preserved.
@@ -64,6 +66,7 @@ private:
         std::optional<core::Uuid> meshAsset;
         std::optional<world::BoxHalfExtents> boxCollider;
         std::optional<world::RigidBody> body;
+        std::optional<world::DestructibleSegment> segment;
         std::optional<std::string> name;
     };
     struct Create { EntityState entity; };
@@ -82,28 +85,19 @@ private:
         std::optional<core::Uuid> previous;
         std::optional<core::Uuid> next;
     };
-    struct SetMeshAsset {
+    template <class T>
+    struct SetComponent {
         core::Uuid id;
-        std::optional<core::Uuid> previous;
-        std::optional<core::Uuid> next;
+        std::optional<T> previous;
+        std::optional<T> next;
     };
-    struct SetBoxCollider {
-        core::Uuid id;
-        std::optional<world::BoxHalfExtents> previous;
-        std::optional<world::BoxHalfExtents> next;
-    };
-    struct SetName {
-        core::Uuid id;
-        std::optional<std::string> previous;
-        std::optional<std::string> next;
-    };
-    struct SetRigidBody {
-        core::Uuid id;
-        std::optional<world::RigidBody> previous;
-        std::optional<world::RigidBody> next;
-    };
+    using SetMeshAsset = SetComponent<core::Uuid>;
+    using SetBoxCollider = SetComponent<world::BoxHalfExtents>;
+    using SetName = SetComponent<std::string>;
+    using SetRigidBody = SetComponent<world::RigidBody>;
+    using SetSegment = SetComponent<world::DestructibleSegment>;
     using Command = std::variant<Create, Erase, SetTransform, Reparent, PlacePrefab, SetMeshAsset, SetBoxCollider,
-                                 SetName, SetRigidBody>;
+                                 SetName, SetRigidBody, SetSegment>;
 
     [[nodiscard]] world::EntityHandle entity(const core::Uuid& id) const;
     [[nodiscard]] std::optional<core::Uuid> parentOf(const world::EntityHandle& child) const;

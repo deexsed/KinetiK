@@ -50,6 +50,11 @@ class StudioDocument final : public QAbstractListModel {
     Q_PROPERTY(float minBodyMassKg READ minBodyMassKg CONSTANT)
     Q_PROPERTY(float maxBodyMassKg READ maxBodyMassKg CONSTANT)
     Q_PROPERTY(float maxBodyFriction READ maxBodyFriction CONSTANT)
+    Q_PROPERTY(bool hasSelectedDestructibleSegment READ hasSelectedDestructibleSegment NOTIFY selectionChanged)
+    Q_PROPERTY(uint selectedSegmentHealth READ selectedSegmentHealth NOTIFY selectionChanged)
+    Q_PROPERTY(uint selectedSegmentDebrisCount READ selectedSegmentDebrisCount NOTIFY selectionChanged)
+    Q_PROPERTY(uint maxSegmentHealth READ maxSegmentHealth CONSTANT)
+    Q_PROPERTY(uint maxSegmentDebris READ maxSegmentDebris CONSTANT)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
 
 public:
@@ -109,6 +114,11 @@ public:
     [[nodiscard]] static constexpr float minBodyMassKg() noexcept { return kinetik::world::minBodyMassKg; }
     [[nodiscard]] static constexpr float maxBodyMassKg() noexcept { return kinetik::world::maxBodyMassKg; }
     [[nodiscard]] static constexpr float maxBodyFriction() noexcept { return kinetik::world::maxBodyFriction; }
+    [[nodiscard]] bool hasSelectedDestructibleSegment() const { return selectedSegment().has_value(); }
+    [[nodiscard]] uint selectedSegmentHealth() const { return segmentSettings().health; }
+    [[nodiscard]] uint selectedSegmentDebrisCount() const { return segmentSettings().debrisCount; }
+    [[nodiscard]] static constexpr uint maxSegmentHealth() noexcept { return kinetik::world::maxSegmentHealth; }
+    [[nodiscard]] static constexpr uint maxSegmentDebris() noexcept { return kinetik::world::maxSegmentDebris; }
     struct MeshInstance {
         kinetik::core::Uuid asset;
         kinetik::world::AffineMatrix worldFromModel;
@@ -150,6 +160,8 @@ public:
     Q_INVOKABLE bool setSelectedRigidBody(const QString& expectedId, int motion, double massKg, double friction,
                                           double restitution, bool continuous);
     Q_INVOKABLE bool removeSelectedRigidBody(const QString& expectedId);
+    Q_INVOKABLE bool setSelectedDestructibleSegment(const QString& expectedId, double health, double debrisCount);
+    Q_INVOKABLE bool removeSelectedDestructibleSegment(const QString& expectedId);
     Q_INVOKABLE bool createEntity(bool asChild);
     Q_INVOKABLE bool deleteSelected();
     Q_INVOKABLE bool setSelectedPosition(double x, double y, double z);
@@ -192,6 +204,12 @@ private:
         return selectedBody().value_or(kinetik::world::RigidBody{});
     }
     void applySelectedBody(const QString& expectedId, std::optional<kinetik::world::RigidBody> body);
+    [[nodiscard]] std::optional<kinetik::world::DestructibleSegment> selectedSegment() const;
+    [[nodiscard]] kinetik::world::DestructibleSegment segmentSettings() const
+    {
+        return selectedSegment().value_or(kinetik::world::DestructibleSegment{});
+    }
+    void applySelectedSegment(const QString& expectedId, std::optional<kinetik::world::DestructibleSegment> segment);
     [[nodiscard]] LocalTransform transformForEdit(const QString& expectedId) const;
     [[nodiscard]] LocalTransform scaledTransform(const QString& expectedId, std::size_t axis,
                                                   double factor, double anchor) const;

@@ -131,6 +131,30 @@ void bodyHistory()
     require(!document.dirty() && !document.world().find(third), "Invalid moving child left a partial placement");
 }
 
+void segmentHistory()
+{
+    using namespace kinetik::world;
+    SceneDocument document{sceneId};
+    const DestructibleSegment original{50, 4};
+    const DestructibleSegment changed{75, 0};
+    require(document.create(first) && document.setBoxCollider(first, BoxHalfExtents{1, 2, 3}) &&
+                document.setDestructibleSegment(first, original), "Failed to configure a static segment");
+    const auto current = [&] {
+        return document.world().destructibleSegment(document.world().find(first).value()).value();
+    };
+    document.markSaved();
+    require(!document.setDestructibleSegment(first, original) && !document.dirty(),
+            "Identical segment edit added history");
+    require(document.setDestructibleSegment(first, changed) && document.undo() && current() == original &&
+                !document.dirty(), "Undo did not restore the saved segment");
+    rejects([&] { static_cast<void>(document.setBoxCollider(first, std::nullopt)); }, "requires a collider");
+    rejects([&] { static_cast<void>(document.setRigidBody(first, RigidBody{MotionType::dynamic})); }, "static");
+    require(!document.dirty() && document.redo() && current() == changed,
+            "Rejected segment edits discarded redo or changed the save point");
+    require(document.erase(first) && document.undo() && current() == changed,
+            "Undo deletion did not restore the segment on its original UUID");
+}
+
 void loadedWithoutTransformAndReadScope()
 {
     auto world = std::make_unique<kinetik::world::World>();
@@ -229,6 +253,7 @@ int main() try
 {
     editingAndHistory();
     bodyHistory();
+    segmentHistory();
     loadedWithoutTransformAndReadScope();
     boundedHistory();
     prefabSubtreeAndPlacement();
