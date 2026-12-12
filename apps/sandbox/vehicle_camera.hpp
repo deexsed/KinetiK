@@ -1,0 +1,122 @@
+#pragma once
+
+#include "network_scene.hpp"
+
+#include <kinetik/rendering/editor_camera.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <optional>
+
+namespace kinetik::sandbox {
+
+class VehicleCamera {
+    using Position = std::array<float, 3>;
+
+public:
+    // A spectator frames the active group. A driver follows the horizontal
+    // heading, so suspension travel and chassis roll do not tilt the horizon.
+    [[nodiscard]] bool update(std::span<const network::Actor> actors, network::NetworkId seat,
+                              const NetworkScene& scene, float aspect, double seconds)
+    {
+        const network::Actor* target = nullptr;
+        Position low{}, high{};
+        unsigned count = 0;
+        for (const auto& actor : actors) {
+            if (!actor.vehicle || (seat && actor.id != seat)) {
+                continue;
+            }
+            if (count++ == 0) {
+                low = high = actor.position;
+                target = &actor;
+            } else {
+                for (std::size_t i = 0; i < low.size(); ++i) {
+                    low[i] = std::min(low[i], actor.position[i]);
+                    high[i] = std::max(high[i], actor.position[i]);
+                }
+            }
+        }
+        if (!target) {
+            return false;
+        }
+        Position pivot{};
+        for (std::size_t i = 0; i < pivot.size(); ++i) {
+            pivot[i] = (low[i] + high[i]) / 2;
+        }
+        pivot[1] += 0.72F;
+        if (count > 1) {
+            const double spread = std::hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]);
+            (void)camera_.setOrbit(0.52, 0.50, 6);
+            (void)camera_.frameSphere(pivot, 2.0 + spread * 0.5, aspect);
+            return true;
+        }
+
+        const auto back = rendering::rotateOffset(target->rotation, Position{0, 0, 1});
+        const auto heading = std::atan2(back[0], back[2]);
+        const double blend = 1.0 - std::exp(-8.0 * seconds);
+        const double previous = yaw_.value_or(heading);
+        yaw_ = previous + blend * std::remainder(heading - previous, 2 * std::numbers::pi);
+        const double azimuth = *yaw_ + 0.37;
+        const double range = 6.2 / std::min(1.0, static_cast<double>(aspect));
+        // Lift the sight line over nearby obstacles, relaxing gradually once
+        // they move away or the authoritative segment has disappeared.
+        const auto ownBox = scene.boxIndex(target->id);
+        double elevation = 0.39;
+        while (elevation < 1.4 && obstructed(scene, ownBox, pivot, azimuth, elevation, range)) {
+            elevation += 0.10;
+        }
+        pitch_ = std::max(elevation, std::lerp(pitch_, elevation, blend));
+        (void)camera_.frame(pivot);
+        (void)camera_.setOrbit(azimuth, pitch_, range);
+        return true;
+    }
+
+    [[nodiscard]] std::array<float, 16> viewProjection(float aspect) const
+    {
+        return camera_.viewProjection(aspect);
+    }
+
+private:
+    static bool obstructed(const NetworkScene& scene, std::optional<std::size_t> ownBox, const Position& pivot,
+                           double yaw, double pitch, double range)
+    {
+        const std::array ray{std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
+        for (const auto index : scene.visibleBoxes) {
+            if (index == ownBox) {
+                continue;
+            }
+            const auto& box = scene.boxes[index];
+            const auto& [x, y, z, w] = box.rotation;
+            const std::array inverse{-x, -y, -z, w};
+            const Position offset{pivot[0] - box.center[0], pivot[1] - box.center[1], pivot[2] - box.center[2]};
+            const auto origin = rendering::rotateOffset(inverse, offset);
+            const auto direction = rendering::rotateOffset(inverse, ray);
+            double enter = 0, exit = range;
+            for (std::size_t axis = 0; axis < 3 && enter <= exit; ++axis) {
+                const double half = box.halfExtents[axis] + 0.12;
+                if (std::abs(direction[axis]) < 1e-9) {
+                    if (std::abs(origin[axis]) > half) {
+                        exit = -1;
+                    }
+                    continue;
+                }
+                const double a = (-half - origin[axis]) / direction[axis];
+                const double b = (half - origin[axis]) / direction[axis];
+                enter = std::max(enter, std::min(a, b));
+                exit = std::min(exit, std::max(a, b));
+            }
+            if (enter <= exit) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    rendering::EditorCamera camera_;
+    std::optional<double> yaw_;
+    double pitch_{0.39};
+};
+
+} // namespace kinetik::sandbox

@@ -17,19 +17,28 @@ class EditorCamera final {
 public:
     [[nodiscard]] bool operator==(const EditorCamera&) const = default;
 
-    [[nodiscard]] bool orbit(double dxPixels, double dyPixels) noexcept
+    // Absolute yaw around +Y and elevation in radians, distance in metres.
+    // Clamp elevation and distance to the same limits as interactive orbit.
+    [[nodiscard]] bool setOrbit(double yaw, double pitch, double distance) noexcept
     {
-        if (!std::isfinite(dxPixels) || !std::isfinite(dyPixels)) {
+        if (!std::isfinite(yaw) || !std::isfinite(pitch) || !std::isfinite(distance) || distance <= 0.0) {
             return false;
         }
-        constexpr double radiansPerPixel = 0.006;
         constexpr double pitchLimit = std::numbers::pi_v<double> / 2.0 - 0.05;
-        const double nextYaw = std::remainder(yaw_ - dxPixels * radiansPerPixel, 2.0 * std::numbers::pi_v<double>);
-        const double nextPitch = std::clamp(pitch_ + dyPixels * radiansPerPixel, -pitchLimit, pitchLimit);
-        const bool changed = nextYaw != yaw_ || nextPitch != pitch_;
-        yaw_ = nextYaw;
-        pitch_ = nextPitch;
+        yaw = std::remainder(yaw, 2.0 * std::numbers::pi_v<double>);
+        pitch = std::clamp(pitch, -pitchLimit, pitchLimit);
+        distance = std::clamp(distance, minDistance, maxDistance);
+        const bool changed = yaw != yaw_ || pitch != pitch_ || distance != distance_;
+        yaw_ = yaw;
+        pitch_ = pitch;
+        distance_ = distance;
         return changed;
+    }
+
+    [[nodiscard]] bool orbit(double dxPixels, double dyPixels) noexcept
+    {
+        constexpr double radiansPerPixel = 0.006;
+        return setOrbit(yaw_ - dxPixels * radiansPerPixel, pitch_ + dyPixels * radiansPerPixel, distance_);
     }
 
     // Pointer displacement and viewport height use the same pixel units. A
@@ -61,10 +70,7 @@ public:
         }
         constexpr double dollyPerStep = 0.18;
         const double factor = std::exp(std::clamp(-steps * dollyPerStep, -32.0, 32.0));
-        const double nextDistance = std::clamp(distance_ * factor, 0.25, 400.0);
-        const bool changed = nextDistance != distance_;
-        distance_ = nextDistance;
-        return changed;
+        return setOrbit(yaw_, pitch_, distance_ * factor);
     }
 
     // Moves the orbit centre, preserving angle and dolly distance. Coordinates
@@ -90,7 +96,7 @@ public:
         if (halfFov <= 0.0) {
             return false;
         }
-        next.distance_ = std::clamp(radius / std::sin(halfFov) * 1.12 + 0.1, 0.25, 400.0);
+        next.distance_ = std::clamp(radius / std::sin(halfFov) * 1.12 + 0.1, minDistance, maxDistance);
         const bool changed = next != *this;
         *this = next;
         return changed;
@@ -161,6 +167,8 @@ private:
     }
 
     static constexpr float fovRadians = std::numbers::pi_v<float> / 3.0f;
+    static constexpr double minDistance = 0.25;
+    static constexpr double maxDistance = 400.0;
     Vector pivot_{};
     double yaw_{};
     double pitch_ = 0.28;

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace {
@@ -76,6 +77,22 @@ void checkPan()
     }
 }
 
+void checkAbsoluteOrbit()
+{
+    EditorCamera camera;
+    const auto initial = camera;
+    constexpr auto nan = std::numeric_limits<double>::quiet_NaN();
+    require(!camera.setOrbit(nan, 0, 5) && !camera.setOrbit(1, nan, 5) && !camera.setOrbit(1, 0, -1) &&
+                camera == initial, "Invalid absolute orbit partially moved the camera");
+    constexpr Position pivot{4, 1, -8};
+    require(camera.frame(pivot) && camera.setOrbit(std::numbers::pi / 2, 0, 8) &&
+                !camera.setOrbit(std::numbers::pi / 2, 0, 8), "Absolute camera pose was not stable");
+    const auto view = camera.viewProjection(1.0f);
+    requireCentred(view, pivot, 8);
+    require(clipCoordinate(view, {5, 1, -8}, 3) < 8 && clipCoordinate(view, {4, 1, -7}, 0) < 0,
+            "Positive yaw failed to place the camera on the +X axis");
+}
+
 void checkBoundsAndInvalidInput()
 {
     EditorCamera camera;
@@ -134,6 +151,7 @@ void checkSphereFraming()
 int main() try
 {
     checkOrbitAndFocus();
+    checkAbsoluteOrbit();
     checkPan();
     checkBoundsAndInvalidInput();
     checkAspectValidation();
