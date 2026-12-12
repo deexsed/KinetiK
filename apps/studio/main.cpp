@@ -582,7 +582,7 @@ bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
            document.saveScene(QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка инспектора.json"))));
 }
 
-bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets,
+bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets, QString& boxAsset,
                         const QTemporaryDir& directory, const QUrl& mapOutput, const QUrl& importSource,
                         QDeadlineTimer deadline)
 {
@@ -874,6 +874,7 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
                 if (!exerciseScale(window, document, true)) {
                     return false;
                 }
+                boxAsset = asset;
             }
             qInfo("asset_scene_assign_place_reload=1 instances=2");
         }
@@ -918,14 +919,18 @@ bool exercisePrefab(QQuickWindow& window, StudioDocument& document, const QTempo
     return passed;
 }
 
-bool exercisePlay(QQuickWindow& window, StudioDocument& document)
+bool exercisePlay(QQuickWindow& window, StudioDocument& document, const QString& boxAsset)
 {
+    const double extent = boxAsset.isEmpty() ? 0.35 : 0.5;
     auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
     if (!viewport || !document.newScene() || !document.createEntity(false) ||
         !document.setSelectedPosition(0, -0.25, 0) || !document.setSelectedBoxCollider(2, 0.25, 2) ||
         !document.createEntity(false) || !document.setSelectedPosition(0, 1.5, 0) ||
-        !document.setSelectedBoxCollider(0.35, 0.35, 0.35) ||
+        !document.setSelectedBoxCollider(extent, extent, extent) ||
         !document.setSelectedRigidBody(document.selectedId(), StudioDocument::DynamicBody, 1, 0.5, 0, false)) {
+        return false;
+    }
+    if (!boxAsset.isEmpty() && (!document.setSelectedMeshAsset(boxAsset) || !document.setSelectedScale(0.7, 0.7, 0.7))) {
         return false;
     }
     viewport->resetCamera();
@@ -941,6 +946,10 @@ bool exercisePlay(QQuickWindow& window, StudioDocument& document)
     const auto bodyY = [&]() -> double {
         if (!waitForPreview(window)) {
             return -1;
+        }
+        if (!boxAsset.isEmpty()) {
+            const auto rows = renderedRedRows(*viewport, viewport->width() / 2);
+            return rows ? ((*rows)[0] + (*rows)[1]) * 0.5 : -1;
         }
         const auto frame = viewport->grabToImage();
         if (!frame || !QTest::qWaitFor([&] { return !frame->image().isNull(); }, 2500)) {
@@ -1017,6 +1026,7 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser
         return QTest::qWaitFor([&] { return invalidations > previous && !window.isExposed(); }, deadline);
     };
 
+    QString boxAsset;
     if (!waitForFrames("startup") || !exerciseInput(window) || !exerciseDocument(window, document) ||
         !waitForFrames("document edits") || !exerciseCamera(window) || !waitForFrames("camera navigation") ||
         !exerciseTranslation(window, document) || !waitForFrames("gizmo translation") ||
@@ -1025,8 +1035,8 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser
         !exerciseInspector(window, document) || !waitForFrames("inspector numeric edit") ||
         !exercisePrefab(window, document, directory) || !waitForFrames("prefab placement") ||
         !exerciseBodyInspector(window, document) || !waitForFrames("body inspector") ||
-        !exerciseAssetPanel(window, document, assets, directory, mapOutput, importSource, deadline) ||
-        !exercisePlay(window, document)) {
+        !exerciseAssetPanel(window, document, assets, boxAsset, directory, mapOutput, importSource, deadline) ||
+        !exercisePlay(window, document, boxAsset)) {
         qCritical("Studio input exercise failed");
         return false;
     }
