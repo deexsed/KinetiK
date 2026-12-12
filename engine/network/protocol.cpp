@@ -132,7 +132,7 @@ bool validCommand(const Command& command) noexcept
 bool validActor(const Actor& actor) noexcept
 {
     if (actor.id == 0 || actor.id > serialization::maxCollisionBoxes ||
-        !std::ranges::all_of(actor.position, [](float v) { return std::abs(v) <= 100'000.0f; })) {
+        !std::ranges::all_of(actor.position, validCoordinate)) {
         return false;
     }
     const auto squaredLength = [](const auto& values) {

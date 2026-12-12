@@ -21,7 +21,12 @@ const Actor* findActor(const Snapshot& snapshot, NetworkId id)
 void advance(Actor& actor, const Command& command)
 {
     actor.velocity = {command.axis * driveSpeedMps, 0, 0};
-    actor.position[0] += actor.velocity[0] * core::simulationStepSeconds;
+    const auto displacement = actor.velocity[0] * core::simulationStepSeconds;
+    if (validCoordinate(double{actor.position[0]} + displacement)) {
+        actor.position[0] += displacement;
+    } else {
+        actor.velocity[0] = 0;
+    }
 }
 
 void interpolate(Actor& actor, const Actor& next, float fraction)

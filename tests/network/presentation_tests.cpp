@@ -48,6 +48,14 @@ void remoteHistory()
 
 void reconciliation()
 {
+    for (const float sign : {-1.0F, 1.0F}) {
+        Presentation edge{1};
+        const Actor initial{1, {sign * 100'000.0F, 0, 0}};
+        require(edge.accept({1, 1, 0, 0, {initial}}) && edge.predict({1, sign, true}) &&
+                    edge.sample(1).at(0) == initial && edge.predict({2, -sign}) &&
+                    std::abs(edge.sample(1).at(0).position[0]) < 100'000.0F,
+                "Prediction crossed a world boundary or blocked the return trip");
+    }
     Presentation view{2};
     require(!view.predict({1, 1, true}) && view.sample(0).empty() && !view.pendingCount() &&
                 !view.accept({1, 1, 1, 0, {{2}}}) &&

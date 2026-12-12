@@ -224,14 +224,16 @@ private:
         const float distance = speed * core::simulationStepSeconds;
         const float direction = speed < 0 ? -1.0f : 1.0f;
         // The client supplies an action edge, never a target UUID or damage.
-        if (command.interact && world_.elapsed() >= nextInteraction_) {
-            const auto nearby = world_.castBox(box, {direction * 0.25f, 0, 0}, obstacles);
+        const auto reach = direction * 0.25f;
+        if (command.interact && world_.elapsed() >= nextInteraction_ &&
+            validCoordinate(double{pose.position[0]} + reach)) {
+            const auto nearby = world_.castBox(box, {reach, 0, 0}, obstacles);
             if (nearby && world_.queueDamage(nearby->entity, world::maxSegmentHealth)) {
                 nextInteraction_ = world_.elapsed() + core::SimulationTicks{15};
             }
         }
         if (std::abs(distance) < 0.000001f ||
-            std::abs(pose.position[0] + distance) > 99999.0f ||
+            !validCoordinate(double{pose.position[0]} + distance) ||
             world_.castBox(box, {distance, 0, 0}, obstacles)) {
             speed = 0;
         }

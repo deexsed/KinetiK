@@ -16,6 +16,11 @@ namespace kinetik::network {
 using NetworkId = std::uint32_t;
 inline constexpr std::size_t recentInputs = 8;
 inline constexpr std::size_t maxActors = 16;
+// Check before narrowing a cast endpoint to float, just as SimulationWorld does.
+[[nodiscard]] constexpr bool validCoordinate(double metres) noexcept
+{
+    return metres >= -100'000 && metres <= 100'000;
+}
 inline constexpr std::size_t maxMessageBytes = 6 + 4 + 8 + 4 + serialization::maxDestructionStateBytes;
 
 struct Command {
