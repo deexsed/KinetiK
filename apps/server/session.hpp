@@ -1,9 +1,11 @@
 #pragma once
 
+#include <kinetik/game/team_deathmatch.hpp>
 #include <kinetik/physics/simulation_world.hpp>
 #include <kinetik/serialization/map_package.hpp>
 
 #include <map>
+#include <optional>
 
 using VehicleAssignments = std::map<kinetik::core::Uuid, kinetik::physics::VehicleTuning>;
 
@@ -11,4 +13,4 @@ using VehicleAssignments = std::map<kinetik::core::Uuid, kinetik::physics::Vehic
 // ownership of the validated package, collision table and authoritative world.
 void serve(const char* endpoint, const kinetik::serialization::MapPackage& map,
            const kinetik::serialization::CollisionAsset& collision, kinetik::physics::SimulationWorld& simulation,
-           const VehicleAssignments& vehicles);
+           const VehicleAssignments& vehicles, std::optional<kinetik::game::MatchConfig> mode);

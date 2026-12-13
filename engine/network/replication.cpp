@@ -53,7 +53,7 @@ Command InputQueue::consume()
     const auto command = queue_[next % inputWindow];
     if (command.sequence == next) {
         processed_ = next;
-        return command;
+        return next <= neutralThrough_ ? Command{next, {}} : command;
     }
     if (latest_ - next >= recentInputs) {
         processed_ = next;

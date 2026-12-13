@@ -19,6 +19,9 @@ struct Roster {
 class InputQueue {
 public:
     void receive(const Input& input);
+    // Keep acknowledgements paced at one command per tick, but prevent controls
+    // observed before a phase/life boundary from applying afterwards, even across gaps.
+    void neutralizePending() noexcept { neutralThrough_ = latest_; }
     [[nodiscard]] Command consume();
     [[nodiscard]] std::uint32_t processed() const noexcept { return processed_; }
     [[nodiscard]] std::uint64_t duplicates() const noexcept { return duplicates_; }
@@ -29,6 +32,7 @@ private:
     std::array<Command, inputWindow> queue_{};
     std::uint32_t processed_{};
     std::uint32_t latest_{};
+    std::uint32_t neutralThrough_{};
     std::uint64_t duplicates_{}, rejected_{}, gaps_{};
 };
 

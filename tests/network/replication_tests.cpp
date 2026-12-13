@@ -27,6 +27,14 @@ int main()
         queue.receive({{{sequence, {.throttle = 1, .interact = false}}}});
         require(queue.consume().sequence == sequence);
     }
+    InputQueue suppressed;
+    suppressed.receive({{{2, {.throttle = 1, .interact = true}}}});
+    suppressed.neutralizePending();
+    suppressed.receive({{{1, {.throttle = 1}}, {2, {.interact = true}}, {3, {.interact = true}}}});
+    require(suppressed.consume() == Command{1, {}} && suppressed.processed() == 1);
+    require(suppressed.consume() == Command{2, {}} && suppressed.processed() == 2);
+    require(suppressed.consume() == Command{3, {.interact = true}} && suppressed.processed() == 3);
+
     kinetik::serialization::MapPackage map{};
     for (unsigned i = 1; i <= maxActors + 1; ++i) {
         map.entityIds.push_back({std::byte(i)});

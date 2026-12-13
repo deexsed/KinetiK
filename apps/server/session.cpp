@@ -40,7 +40,7 @@ struct Seat {
 class Session {
 public:
     Session(const serialization::MapPackage& map, const serialization::CollisionAsset& collision,
-            physics::SimulationWorld& simulation, const VehicleAssignments& vehicles)
+            physics::SimulationWorld& simulation, const VehicleAssignments& vehicles, std::optional<kinetik::game::MatchConfig> mode)
         : map_{map}, roster_{map}, world_{simulation}
     {
         const auto addSeat = [&](NetworkId id, std::optional<physics::VehicleTuning> tuning) {
@@ -51,7 +51,7 @@ public:
             }
             seats_.emplace(id, Seat{*box, tuning});
         };
-        if (roster_.seat) {
+        if (!mode && roster_.seat) {
             addSeat(roster_.seat, std::nullopt);
         }
         for (const auto& [uuid, tuning] : vehicles) {
@@ -65,12 +65,17 @@ public:
                       << " layout=" << (tuning.kind == physics::VehicleKind::tracked ? "tracked" : "wheeled")
                       << " axles=" << tuning.axles << '\n';
         }
+        if (mode) {
+            std::vector<NetworkId> ids;
+            for (const auto& [seat, _] : seats_) ids.push_back(seat);
+            match_.emplace(*mode, ids);
+        }
     }
 
     void run(const char* endpoint)
     {
         std::cout << "listening_udp=" << transport_.listen(parseEndpoint(endpoint))
-                  << " test_session=1 seat=" << roster_.seat << std::endl;
+                  << " test_session=1 seat=" << (match_ ? 0 : roster_.seat) << std::endl;
         constexpr auto interval = std::chrono::duration_cast<Clock::duration>(core::simulationStep);
         auto next = Clock::now() + interval;
         auto report = Clock::now() + 1s;
@@ -101,6 +106,7 @@ private:
     Roster roster_;
     physics::SimulationWorld& world_;
     std::map<NetworkId, Seat> seats_;
+    std::optional<game::TeamDeathmatch> match_;
     Transport transport_;
     std::map<Connection, Peer> peers_;
     std::uint64_t generation_{}, sequence_{}, rejected_{}, overruns_{};
@@ -231,9 +237,22 @@ private:
             return reject(id, "input limit");
         }
         peer.input.receive(*input);
+        if (match_ && !match_->active(peer.seat)) peer.input.neutralizePending();
     }
 
-    void drive(Seat& seat, physics::VehicleControl control)
+    bool contact(NetworkId source, const core::Uuid& target)
+    {
+        if (match_) {
+            const auto it = std::ranges::lower_bound(map_.entityIds, target);
+            if (it != map_.entityIds.end() && *it == target) {
+                const auto id = static_cast<NetworkId>(it - map_.entityIds.begin() + 1);
+                if (seats_.contains(id)) return match_->damage(source, id, 50);
+            }
+        }
+        return world_.queueDamage(target, world::maxSegmentHealth);
+    }
+
+    void drive(NetworkId id, Seat& seat, physics::VehicleControl control)
     {
         const auto& shape = seat.shape;
         const auto& scene = world_.world();
@@ -258,7 +277,7 @@ private:
             }
             if (inside) {
                 const auto nearby = world_.castBox(box, travel, obstacles);
-                if (nearby && world_.queueDamage(nearby->entity, world::maxSegmentHealth)) {
+                if (nearby && contact(id, nearby->entity)) {
                     seat.nextInteraction = world_.elapsed() + core::SimulationTicks{15};
                 }
             }
@@ -283,19 +302,46 @@ private:
 
     void step()
     {
+        if (match_ && match_->phase() == game::Phase::waiting) {
+            const auto ready = std::ranges::count_if(peers_, [](const auto& pair) {
+                return pair.second.ready && pair.second.seat != 0;
+            });
+            if (static_cast<std::size_t>(ready) == seats_.size()) {
+                match_->start();
+                std::cout << "match_started_tick=" << world_.elapsed().count() << std::endl;
+            }
+        }
+        const bool playing = match_ && match_->phase() == game::Phase::playing;
         for (auto& [id, seat] : seats_) {
             const auto owner = std::ranges::find_if(peers_, [id](const auto& pair) {
                 return pair.second.ready && pair.second.seat == id;
             });
             physics::VehicleControl control{};
             if (owner != peers_.end()) {
+                if (match_ && !match_->active(id)) owner->second.input.neutralizePending();
                 control = owner->second.input.consume().control;
-            } else if (seat.tuning) {
+            }
+            // Acknowledge inputs during downtime without replaying them after respawn.
+            if (seat.tuning && (owner == peers_.end() || (match_ && !match_->active(id)))) {
+                control = {};
                 control.brake = 1;
             }
-            drive(seat, control);
+            drive(id, seat, control);
         }
         world_.step();
+        if (playing) {
+            match_->advance([&](NetworkId id) {
+                auto& seat = seats_.at(id);
+                if (!world_.respawnVehicle(seat.shape.id)) return false;
+                seat.nextInteraction = world_.elapsed();
+                return true;
+            });
+            if (match_->phase() == game::Phase::finished) {
+                const auto [first, second] = match_->scores();
+                std::cout << "match_finished_tick=" << world_.elapsed().count()
+                          << " scores=" << first << ',' << second << std::endl;
+            }
+        }
         if (!world_.segmentChanges().empty()) {
             const auto payload = encode(Destruction{++generation_, destructionState()});
             for (const auto& [id, peer] : peers_) {
@@ -309,6 +355,12 @@ private:
             return;
         }
         Snapshot snapshot{++sequence_, world_.elapsed().count(), 0, generation_, {}};
+        if (match_) {
+            const auto phase = match_->phase() == game::Phase::waiting ? MatchPhase::waiting :
+                match_->phase() == game::Phase::playing ? MatchPhase::playing : MatchPhase::finished;
+            snapshot.match = Match{phase, static_cast<std::uint32_t>(match_->remaining().count()),
+                                   match_->scoreLimit(), match_->scores()};
+        }
         const auto& scene = world_.world();
         const auto bodies = world_.bodies();
         for (const auto id : roster_.actors) {
@@ -320,6 +372,11 @@ private:
             }
             Actor actor{id, pose.position, pose.rotation, body->velocityMps};
             if (const auto seat = seats_.find(id); seat != seats_.end() && seat->second.tuning) {
+                if (match_) {
+                    const auto& player = match_->players().at(id);
+                    actor.participant = Participant{player.team, player.health,
+                        static_cast<std::uint32_t>(player.respawnIn.count())};
+                }
                 const auto& tuning = *seat->second.tuning;
                 const auto state = world_.vehicleState(uuid).value();
                 actor.vehicle = VehiclePose{tuning.kind, tuning.kind == physics::VehicleKind::tracked ? 0U : tuning.axles,
@@ -347,9 +404,9 @@ private:
 
 void serve(const char* endpoint, const serialization::MapPackage& map,
            const serialization::CollisionAsset& collision, physics::SimulationWorld& simulation,
-           const VehicleAssignments& vehicles)
+           const VehicleAssignments& vehicles, std::optional<kinetik::game::MatchConfig> mode)
 {
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
-    Session{map, collision, simulation, vehicles}.run(endpoint);
+    Session{map, collision, simulation, vehicles, mode}.run(endpoint);
 }

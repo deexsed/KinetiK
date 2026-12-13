@@ -38,6 +38,7 @@ int main(int argc, char** argv) try
 #ifdef KINETIK_NETWORK_RUNTIME
         std::string endpoint;
         VehicleAssignments vehicles;
+        std::optional<kinetik::game::MatchConfig> mode;
 #endif
         if (argc < 3 || argc % 2 == 0 || (argc > 3 && option != "--map")) {
             throw std::invalid_argument{"Expected --map <server directory> or --collision <map.kcol>"};
@@ -52,6 +53,8 @@ int main(int argc, char** argv) try
 #ifdef KINETIK_NETWORK_RUNTIME
             } else if (flag == "--listen-test" && endpoint.empty()) {
                 endpoint = kinetik::network::asciiArgument(argv[i + 1]);
+            } else if (flag == "--tdm" && !mode) {
+                mode = kinetik::game::MatchConfig::parse(kinetik::network::asciiArgument(argv[i + 1]));
             } else if (flag == "--tracked" || flag == "--wheeled" ||
                        flag == "--wheeled-6x6" || flag == "--wheeled-8x8") {
                 using namespace kinetik::physics;
@@ -71,6 +74,9 @@ int main(int argc, char** argv) try
             }
         }
 #ifdef KINETIK_NETWORK_RUNTIME
+        if (mode && vehicles.size() < 2) {
+            throw std::invalid_argument{"--tdm requires at least two vehicle assignments"};
+        }
         if (!vehicles.empty() && endpoint.empty()) {
             throw std::invalid_argument{"Vehicle assignments require --listen-test"};
         }
@@ -108,7 +114,7 @@ int main(int argc, char** argv) try
             }
 #ifdef KINETIK_NETWORK_RUNTIME
             if (!endpoint.empty()) {
-                serve(endpoint.c_str(), map, collision, simulation, vehicles);
+                serve(endpoint.c_str(), map, collision, simulation, vehicles, mode);
             }
 #endif
         } else if (option == "--collision") {

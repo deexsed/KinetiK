@@ -3,7 +3,7 @@ target_link_libraries(kinetik-game-server PRIVATE kinetik-core kinetik-kpak kine
 if(KINETIK_NETWORK_RUNTIME)
     target_sources(kinetik-game-server PRIVATE session.cpp)
     target_compile_definitions(kinetik-game-server PRIVATE KINETIK_NETWORK_RUNTIME)
-    target_link_libraries(kinetik-game-server PRIVATE kinetik-transport kinetik-replication)
+    target_link_libraries(kinetik-game-server PRIVATE kinetik-transport kinetik-replication kinetik-game-modes)
 endif()
 
 include(GNUInstallDirs)
