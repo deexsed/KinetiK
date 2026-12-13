@@ -30,7 +30,7 @@ using kinetik::forge::CachedVisual;
 using kinetik::core::uuidString;
 
 constexpr kinetik::forge::CompileRecipe meshRecipe{
-    "static-gltf-2", "map-visual-1+ktx-4.4.2", "kmsh-7+kmap-7", "opaque-basis-mips", "windows-x64"};
+    "static-gltf-3+uv-lod", "map-visual-1+ktx-4.4.2", "kmsh-7+kmap-7", "opaque-basis-mips", "windows-x64"};
 
 struct CompiledMesh {
     CachedVisual visual;

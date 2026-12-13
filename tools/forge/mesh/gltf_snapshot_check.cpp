@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace {
@@ -165,16 +166,22 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
                    "emissive or normal scale factor");
 }
 
-void checkLods(const fs::path& root, const fs::path& source, const fs::path& buffer)
+enum class Grid { flat, raised, foldedUv };
+
+void checkLods(const fs::path& root, const fs::path& source, const fs::path& buffer, Grid grid)
 {
     // Two independent material slots reference the same 16x16 grid.
+    const float height = grid == Grid::flat ? 0.f : grid == Grid::raised ? 0.05f : 0.03f;
     std::ofstream data{root / buffer, std::ios::binary};
     const auto put = [&](const auto& values) {
         data.write(reinterpret_cast<const char*>(values.data()), sizeof(values));
     };
     for (unsigned y = 0; y <= 16; ++y) {
         for (unsigned x = 0; x <= 16; ++x) {
-            put(std::array{x / 16.f, y / 16.f, 0.f, 0.f, 0.f, 1.f});
+            // A flat strip next to raised tiles permits very few medium
+            // collapses, but a much larger reduction at the far error bound.
+            const auto z = x <= 1 ? 0.f : height * ((x * x + y * y) % 6) / 5.f;
+            put(std::array{x / 16.f, y / 16.f, z, 0.f, 0.f, 1.f, x / 16.f, y / 16.f});
         }
     }
     for (std::uint32_t y = 0; y < 16; ++y) {
@@ -189,18 +196,19 @@ void checkLods(const fs::path& root, const fs::path& source, const fs::path& buf
     document << R"({
         "asset":{"version":"2.0"}, "scenes":[{"nodes":[0]}], "nodes":[{"mesh":0}],
         "meshes":[{"primitives":[
-            {"attributes":{"POSITION":0,"NORMAL":1},"indices":2,"material":0},
-            {"attributes":{"POSITION":0,"NORMAL":1},"indices":2,"material":1}
+            {"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":3},"indices":2,"material":0},
+            {"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":3},"indices":2,"material":1}
         ]}],
         "materials":[{},{"pbrMetallicRoughness":{"metallicFactor":0.25}}],
         "accessors":[
-            {"bufferView":0,"componentType":5126,"count":289,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":0,"componentType":5126,"count":289,"type":"VEC3","min":[0,0,0],"max":[1,1,)" << height << R"(]},
             {"bufferView":0,"byteOffset":12,"componentType":5126,"count":289,"type":"VEC3"},
-            {"bufferView":1,"componentType":5125,"count":1536,"type":"SCALAR"}
+            {"bufferView":1,"componentType":5125,"count":1536,"type":"SCALAR"},
+            {"bufferView":0,"byteOffset":24,"componentType":5126,"count":289,"type":"VEC2"}
         ],
-        "bufferViews":[{"buffer":0,"byteLength":6936,"byteStride":24},
-                       {"buffer":0,"byteOffset":6936,"byteLength":6144}],
-        "buffers":[{"byteLength":13080,"uri":"scene.bin"}]
+        "bufferViews":[{"buffer":0,"byteLength":9248,"byteStride":32},
+                       {"buffer":0,"byteOffset":9248,"byteLength":6144}],
+        "buffers":[{"byteLength":15392,"uri":"scene.bin"}]
     })";
     document.close();
     check(document.good(), "Cannot write LOD document");
@@ -211,14 +219,31 @@ void checkLods(const fs::path& root, const fs::path& source, const fs::path& buf
     std::stringstream bytes;
     writeMesh(bytes, mesh);
     check(kinetik::serialization::readMesh(bytes) == mesh, "Generated LODs did not round trip");
-    check(mesh.primitives.size() == 2 && mesh.triangleCount() == 1024 && mesh.triangleCount(1) <= 512 &&
-          mesh.triangleCount(2) <= 256, "Grid LODs did not reduce rendered triangles");
+    check(mesh.primitives.size() == 2 && mesh.triangleCount() == 1024, "Base grid or materials changed");
+    if (grid == Grid::flat) {
+        check(mesh.triangleCount(1) <= 512 && mesh.triangleCount(2) <= 256,
+              "Grid LODs did not reduce rendered triangles");
+    } else if (grid == Grid::raised) {
+        check(mesh.triangleCount(1) > 960 && mesh.triangleCount(1) < 1024 && mesh.triangleCount(2) <= 600,
+              "A small intermediate reduction blocked the far LOD or used its error at medium distance");
+    } else {
+        // The far candidate collapses UV triangles even after a bounded retry.
+        // Its tiny intermediate level alone is not worth storing.
+        check(mesh.indices.size() == 3072 && mesh.triangleCount(2) == 1024,
+              "Unsafe far LOD or redundant intermediate indices were retained");
+    }
     for (std::size_t slot = 0; slot < mesh.primitives.size(); ++slot) {
         const auto& primitive = mesh.primitives[slot];
-        check(primitive.materialSlot == slot && primitive.lodIndexCounts[1], "Lost a material or detail level");
+        check(primitive.materialSlot == slot && (grid == Grid::foldedUv || primitive.lodIndexCounts[1]),
+              "Lost a material or detail level");
         for (unsigned level = 0; level <= 2; ++level) {
             const auto range = primitive.range(level);
             const auto indices = std::span{mesh.indices}.subspan(range.firstIndex, range.indexCount);
+            for (auto index : indices) {
+                const auto& vertex = mesh.vertices[index];
+                check(vertex.texcoord[0] == vertex.position[0] && vertex.texcoord[1] == vertex.position[1],
+                      "Grid UV mapping changed across levels");
+            }
             float area = 0.f;
             for (std::size_t i = 0; i < indices.size(); i += 3) {
                 const auto& a = mesh.vertices[indices[i]].position;
@@ -281,7 +306,9 @@ int wmain(int argc, wchar_t** argv) try
     writeDocument(root / source, encodedImage);
     check(prepareGltfModel(root, source).compileMesh() == expected, "Valid snapshot no longer compiles");
     checkVisualMaterials(root, source, buffer, encodedImage);
-    checkLods(root, source, buffer);
+    checkLods(root, source, buffer, Grid::flat);
+    checkLods(root, source, buffer, Grid::raised);
+    checkLods(root, source, buffer, Grid::foldedUv);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -620,6 +620,66 @@ std::vector<unsigned char> protectSeams(std::span<const MeshVertex> vertices)
     return locks;
 }
 
+// A collapse can preserve 3D winding but flip a UV chart or flatten it
+// into a line. Keep each corner's original set of allowed UV orientations,
+// including mirrored and deliberately degenerate texture coordinates.
+unsigned char uvOrientation(std::span<const MeshVertex> vertices, std::span<const std::uint32_t, 3> triangle)
+{
+    const auto& a = vertices[triangle[0]].texcoord;
+    const auto& b = vertices[triangle[1]].texcoord;
+    const auto& c = vertices[triangle[2]].texcoord;
+    const auto area = (double{b[0]} - a[0]) * (double{c[1]} - a[1]) -
+                      (double{b[1]} - a[1]) * (double{c[0]} - a[0]);
+    return area > 0 ? 1 : area < 0 ? 2 : 4;
+}
+
+std::vector<unsigned char> uvOrientations(std::span<const MeshVertex> vertices,
+                                          std::span<const std::uint32_t> base)
+{
+    std::vector<unsigned char> orientations(vertices.size());
+    for (std::size_t i = 0; i < base.size(); i += 3) {
+        const auto triangle = base.subspan(i).first<3>();
+        const auto sign = uvOrientation(vertices, triangle);
+        for (const auto index : triangle) {
+            orientations[index] |= sign;
+        }
+    }
+    return orientations;
+}
+
+bool checkAndLockUvFolds(std::span<const MeshVertex> vertices, std::span<const std::uint32_t> candidate,
+                         std::span<const unsigned char> orientations, std::span<unsigned char> locks)
+{
+    bool valid = true;
+    for (std::size_t i = 0; i < candidate.size(); i += 3) {
+        const auto triangle = candidate.subspan(i).first<3>();
+        const auto sign = uvOrientation(vertices, triangle);
+        if (std::ranges::any_of(triangle, [&](auto index) { return !(orientations[index] & sign); })) {
+            valid = false;
+            for (const auto corner : triangle) {
+                locks[corner] |= meshopt_SimplifyVertex_Lock;
+            }
+        }
+    }
+    return valid;
+}
+
+// Lock one ring in the original mesh, independent of triangle order. Locking
+// only the surviving corners still lets their neighbours collapse onto them.
+void lockNeighbours(std::span<const std::uint32_t> base, std::vector<unsigned char>& locks)
+{
+    const auto affected = locks;
+    const auto locked = [&](auto index) { return (affected[index] & meshopt_SimplifyVertex_Lock) != 0; };
+    for (std::size_t i = 0; i < base.size(); i += 3) {
+        const auto triangle = base.subspan(i).first<3>();
+        if (std::ranges::any_of(triangle, locked)) {
+            for (const auto index : triangle) {
+                locks[index] |= meshopt_SimplifyVertex_Lock;
+            }
+        }
+    }
+}
+
 // appendPrimitive emits disjoint vertex blocks. Rebase each primitive locally
 // so cache optimisation and simplification scale with its own vertex count.
 void optimizeMesh(Mesh& mesh)
@@ -657,25 +717,49 @@ void optimizeMesh(Mesh& mesh)
         // Lock open edges at material boundaries. Weight UVs, normal and tangent
         // components in MeshVertex order to retain surface detail.
         static_assert(sizeof(MeshVertex) == 12 * sizeof(float));
-        constexpr std::array weights{1.f, 1.f, .5f, .5f, .5f, .25f, .25f, .25f, 1.f};
+        // Weight one texture repeat like the full [-1, 1] change of a normal
+        // component. Position error dominates, with UV seams protected separately.
+        constexpr std::array weights{.125f, .125f, .0625f, .0625f, .0625f, .03125f, .03125f, .03125f, 1.f};
         constexpr std::array errors{.005f, .02f};
+        constexpr auto worthwhile = [](std::size_t count, std::size_t previous) {
+            return count <= previous * 15 / 16;
+        };
         constexpr auto options = meshopt_SimplifyLockBorder | meshopt_SimplifyPermissive;
-        const auto locks = protectSeams(vertices);
+        auto locks = protectSeams(vertices);
+        const auto orientations = uvOrientations(vertices, base);
         simplified.resize(base.size());
         auto previous = base.size();
         for (std::size_t i = 0; i < errors.size() && budget >= 3; ++i) {
             const auto target = base.size() / (6u << i) * 3;
-            const auto count = meshopt_simplifyWithAttributes(simplified.data(), base.data(), base.size(),
-                vertices.front().position.data(), vertices.size(), sizeof(MeshVertex),
-                vertices.front().texcoord.data(), sizeof(MeshVertex), weights.data(), weights.size(), locks.data(),
-                target, errors[i], options, nullptr);
-            if (!count || count > budget || count > previous * 7 / 8) {
+            const auto simplify = [&] {
+                return meshopt_simplifyWithAttributes(simplified.data(), base.data(), base.size(),
+                    vertices.front().position.data(), vertices.size(), sizeof(MeshVertex),
+                    vertices.front().texcoord.data(), sizeof(MeshVertex), weights.data(), weights.size(), locks.data(),
+                    target, errors[i], options, nullptr);
+            };
+            auto count = simplify();
+            if (!checkAndLockUvFolds(vertices, std::span{simplified}.first(count), orientations, locks)) {
+                lockNeighbours(base, locks);
+                count = simplify();
+                if (!checkAndLockUvFolds(vertices, std::span{simplified}.first(count), orientations, locks)) {
+                    break;
+                }
+            }
+            // A small intermediate reduction can unlock a useful far level.
+            // Never use the larger far error for a medium-distance draw.
+            if (!count || count > budget || count >= previous || (i != 0 && !worthwhile(count, previous))) {
                 break;
             }
             append(std::span{simplified}.first(count));
             primitive.lodIndexCounts[i] = static_cast<std::uint32_t>(count);
             budget -= count;
             previous = count;
+        }
+        const auto medium = primitive.lodIndexCounts[0];
+        if (!primitive.lodIndexCounts[1] && !worthwhile(medium, base.size())) {
+            compiled.resize(compiled.size() - medium);
+            budget += medium;
+            primitive.lodIndexCounts[0] = 0;
         }
     }
     mesh.indices = std::move(compiled);
