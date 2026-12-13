@@ -17,6 +17,7 @@
 #include <list>
 #include <stdexcept>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 
 namespace {
@@ -140,7 +141,8 @@ void AssetThumbnailImages::clear()
     images_.clear();
 }
 
-AssetBrowser::AssetBrowser(QObject* parent) : QAbstractListModel{parent}, cache_{std::make_unique<ModelCache>()}
+AssetBrowser::AssetBrowser(QObject* parent, std::size_t sceneModelBudgetBytes)
+    : QAbstractListModel{parent}, sceneModelBudgetBytes_{sceneModelBudgetBytes}, cache_{std::make_unique<ModelCache>()}
 {
     worker_.setMaxThreadCount(1);
     connect(&watcher_, &QFutureWatcher<Result>::finished, this, &AssetBrowser::finish);
@@ -351,19 +353,34 @@ void AssetBrowser::resolveSceneMeshes(std::vector<kinetik::core::Uuid> assets)
 }
 
 AssetBrowser::ResolvedScene AssetBrowser::loadSceneMeshes(
-    ModelCache& cache, const QUrl& root, std::span<const kinetik::core::Uuid> ids)
+    ModelCache& cache, const QUrl& root, std::span<const kinetik::core::Uuid> ids, std::size_t modelBudgetBytes)
 {
     ResolvedScene result;
     try {
         const auto nativeRoot = localPath(root);
         const auto registry = kinetik::forge::AssetRegistry::scan(nativeRoot);
+        std::unordered_set<const kinetik::forge::CompiledGltfModel*> uniqueModels;
+        auto remaining = modelBudgetBytes;
         for (const auto& id : ids) {
             try {
                 const auto* asset = registry.find(kinetik::forge::AssetUuid{id});
                 if (!asset) {
                     throw std::runtime_error{"The asset is missing from the catalog"};
                 }
-                result.meshes.emplace(id, cache.resolve(nativeRoot, asset->source).model);
+                auto model = cache.resolve(nativeRoot, asset->source).model;
+                if (uniqueModels.insert(model.get()).second) {
+                    const auto bytes = modelBytes(*model);
+                    if (bytes > remaining) {
+                        return {{}, tr("Scene model memory budget exceeded while loading %1. "
+                                       "The model needs %L2 bytes and %L3 bytes remain out of %L4.")
+                                        .arg(QString::fromStdWString(asset->source.generic_wstring()))
+                                        .arg(static_cast<qulonglong>(bytes))
+                                        .arg(static_cast<qulonglong>(remaining))
+                                        .arg(static_cast<qulonglong>(modelBudgetBytes)), true};
+                    }
+                    remaining -= bytes;
+                }
+                result.meshes.emplace(id, std::move(model));
             } catch (const std::exception& error) {
                 if (result.error.isEmpty()) {
                     result.error = tr("Mesh %1: %2").arg(
@@ -392,9 +409,10 @@ void AssetBrowser::startSceneMeshes()
     sceneJobRunning_ = true;
     QPromise<ResolvedScene> promise;
     sceneWatcher_.setFuture(promise.future());
-    worker_.start([promise = std::move(promise), cache = cache_.get(), root = root_, ids = sceneAssetIds_]() mutable {
+    worker_.start([promise = std::move(promise), cache = cache_.get(), root = root_, ids = sceneAssetIds_,
+                   budget = sceneModelBudgetBytes_]() mutable {
         promise.start();
-        promise.addResult(loadSceneMeshes(*cache, root, ids));
+        promise.addResult(loadSceneMeshes(*cache, root, ids, budget));
         promise.finish();
     });
 }
@@ -405,7 +423,9 @@ void AssetBrowser::finishSceneMeshes()
     if (startedSceneRequest_ == sceneRequest_) {
         auto future = sceneWatcher_.future();
         auto result = future.takeResult();
-        sceneMeshes_ = std::move(result.meshes);
+        if (!result.overBudget) {
+            sceneMeshes_ = std::move(result.meshes);
+        }
         sceneAssetError_ = std::move(result.error);
         emit sceneMeshesChanged();
     }

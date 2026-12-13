@@ -55,7 +55,7 @@ class AssetBrowser final : public QAbstractListModel {
     Q_PROPERTY(QString sceneAssetError READ sceneAssetError NOTIFY sceneMeshesChanged)
 
 public:
-    explicit AssetBrowser(QObject* parent = nullptr);
+    explicit AssetBrowser(QObject* parent = nullptr, std::size_t sceneModelBudgetBytes = std::size_t{1} << 30);
     ~AssetBrowser() override;
 
     [[nodiscard]] int rowCount(const QModelIndex& parent = {}) const override;
@@ -144,6 +144,7 @@ private:
     struct ResolvedScene {
         SceneMeshes meshes;
         QString error;
+        bool overBudget{};
     };
     struct ThumbnailSource {
         int row;
@@ -167,7 +168,8 @@ private:
     class ModelCache;
     static Result load(ModelCache& cache, const QUrl& root, const QUrl& source, const QString& previewId,
                        bool rescan);
-    static ResolvedScene loadSceneMeshes(ModelCache& cache, const QUrl& root, std::span<const kinetik::core::Uuid> ids);
+    static ResolvedScene loadSceneMeshes(ModelCache& cache, const QUrl& root, std::span<const kinetik::core::Uuid> ids,
+                                         std::size_t modelBudgetBytes);
     static LoadedThumbnail loadThumbnail(ModelCache& cache, const QUrl& root, const QString& path, LoadedThumbnail thumbnail);
     void startSceneMeshes();
     void finishSceneMeshes();
@@ -194,6 +196,7 @@ private:
     std::vector<kinetik::core::Uuid> sceneAssetIds_;
     SceneMeshes sceneMeshes_;
     QString sceneAssetError_;
+    const std::size_t sceneModelBudgetBytes_;
     std::size_t sceneRequest_{};
     std::size_t startedSceneRequest_{};
     bool sceneJobRunning_{};

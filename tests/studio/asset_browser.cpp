@@ -157,6 +157,51 @@ void checkBinaryModel(const QString& source, const QString& directory)
             "Malformed GLB changed the registry or preview");
 }
 
+void checkSceneModelBudget(const QString& source, const QString& directory)
+{
+    AssetBrowser browser{nullptr, 1024};
+    QFile fixture{source};
+    require(fixture.open(QIODevice::ReadOnly), "Cannot read the scene budget model fixture");
+    const auto triangle = fixture.readAll();
+    const auto addModel = [&](const QString& name, const QByteArray& bytes) {
+        const auto path = QDir{directory}.filePath(name + QStringLiteral(".gltf"));
+        const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto meta = QJsonDocument{QJsonObject{{QStringLiteral("schemaVersion"), 1}, {QStringLiteral("id"), id}}};
+        writeFixture(path, bytes);
+        writeFixture(path + QStringLiteral(".asset.meta"), meta.toJson(QJsonDocument::Compact));
+        return kinetik::core::parseUuid(id.toStdString());
+    };
+
+    std::vector<kinetik::core::Uuid> aliases;
+    std::vector<kinetik::core::Uuid> distinct;
+    for (int i = 0; i < 8; ++i) {
+        aliases.push_back(addModel(QStringLiteral("Общая модель %1").arg(i), triangle));
+        distinct.push_back(addModel(QStringLiteral("Отдельная модель %1").arg(i), triangle + QByteArray(i + 1, ' ')));
+    }
+    browser.openRoot(QUrl::fromLocalFile(directory));
+    waitForIdle(browser);
+    require(browser.rowCount() == 16, "Budget fixtures are missing from the catalogue");
+
+    browser.resolveSceneMeshes(aliases);
+    require(QTest::qWaitFor([&] { return browser.sceneMeshes().size() == aliases.size(); }, 10'000) &&
+                browser.sceneAssetError().isEmpty(), "The scene counted shared model storage more than once");
+    const auto previous = browser.sceneMeshes();
+    for (const auto& [id, model] : previous) {
+        require(model == previous.begin()->second, "Identical sources did not reuse the same compiled model");
+    }
+
+    browser.resolveSceneMeshes(distinct);
+    require(QTest::qWaitFor([&] { return !browser.sceneAssetError().isEmpty(); }, 10'000) &&
+                browser.sceneAssetError().contains(QStringLiteral("memory budget")) &&
+                browser.sceneAssetError().contains(QStringLiteral("Отдельная модель")) && browser.sceneMeshes() == previous,
+            "An over-budget scene published a partial result or omitted the responsible asset");
+
+    browser.resolveSceneMeshes({distinct.front()});
+    require(QTest::qWaitFor([&] { return browser.sceneAssetError().isEmpty(); }, 10'000) &&
+                browser.sceneMeshes().size() == 1 && browser.sceneMeshes().contains(distinct.front()),
+            "Reducing scene size did not publish a fresh snapshot and clear the budget failure");
+}
+
 void checkProjects(AssetBrowser& browser, const QString& source, const QString& parent)
 {
     QSignalSpy completed{&browser, &AssetBrowser::projectOperationFinished};
@@ -510,6 +555,9 @@ try {
     const auto binaryModels = temporary.filePath(QStringLiteral("Двоичные модели"));
     require(QDir{}.mkdir(binaryModels), "Cannot create a GLB fixture directory");
     checkBinaryModel(arguments.at(1), binaryModels);
+    const auto budgetModels = temporary.filePath(QStringLiteral("Лимит моделей сцены"));
+    require(QDir{}.mkdir(budgetModels), "Cannot create a scene budget fixture directory");
+    checkSceneModelBudget(arguments.at(1), budgetModels);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
