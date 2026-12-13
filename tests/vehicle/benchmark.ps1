@@ -1,0 +1,80 @@
+#Requires -Version 7.3
+# Phase 10 client smoke benchmark: 30 warm-up + 600 timed frames. The Phase 14
+# five-minute acceptance run and server tick percentiles are separate measurements.
+param(
+    [string] $BuildDirectory = 'builds/phase10-client',
+    [ValidatePattern('^[A-Za-z0-9_-]{1,64}$')] [string] $Name = 'fleet',
+    [ValidateRange(1024, 65535)] [int] $Port = 28982,
+    [switch] $Headless
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../network/child-process.ps1')
+
+$root = Join-Path $PSScriptRoot "../../temp/phase10/benchmark/$Name"
+$package = Join-Path $root 'package'
+$serverOptions = foreach ($seat in 1..16) {
+    if ($seat % 2) { '--tracked' } else { '--wheeled' }
+    '9d7417d0-9ce3-4793-83be-{0:d12}' -f $seat
+}
+
+Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile 'kinetik-benchmark-client.exe' -ServerOptions $serverOptions -Scenario {
+    $summary.Headless = [bool] $Headless
+    $summary.ServerSha256 = (Get-FileHash -LiteralPath $server).Hash
+    $summary.SourceRevision = git -C $PSScriptRoot rev-parse HEAD
+    $summary.SourceModified = [bool](git -C $PSScriptRoot status --porcelain)
+    $drivers = foreach ($seat in 1..16) {
+        Start-SessionChild "seat-$seat" $client @($clientPackage, $endpoint, [string] $seat, $logs)
+    }
+    Wait-SessionStage $drivers 30 ' ready=1 '
+    $summary.ReadyDrivers = $drivers.Count
+
+    if (!$Headless) {
+        $sandbox = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'apps/sandbox/kinetik-sandbox-vulkan.exe')).Path
+        $summary.SandboxSha256 = (Get-FileHash -LiteralPath $sandbox).Hash
+        $summary.Quality = 'low'
+        $summary.Resolution = '1920x1080'
+        $partsFile = Get-Item -LiteralPath (Join-Path $package 'vehicle-parts.txt')
+        if ($partsFile.LinkType -or $partsFile.PSIsContainer -or $partsFile.Length -gt 32KB) {
+            throw 'Expected a regular vehicle part manifest'
+        }
+        $arguments = @('630', '--quality', 'low', '--size', '1920x1080', '--map', $clientPackage, '--connect', $endpoint)
+        $parts = Get-Content -LiteralPath $partsFile.FullName
+        if ($parts.Count -ne 160) { throw 'Expected 160 vehicle part bindings' }
+        foreach ($line in $parts) {
+            if ($line -cnotmatch '^[0-9a-f-]{36}:[0-9a-f-]{36}:[a-z-]+$') { throw 'Invalid part binding' }
+            $arguments += @('--part', $line)
+        }
+        $view = Start-SessionChild 'sandbox' $sandbox $arguments
+        Wait-SessionStage $view 40 'warmup_complete=1'
+        if (!(Read-NetworkLog "$logs/sandbox.out").Contains('network_frame_ready=1')) {
+            throw 'Sandbox did not present the network scene'
+        }
+    }
+
+    $null = New-Item -ItemType File -Path "$logs/start"
+    Wait-SessionStage $drivers 12 'moved=1 destroyed=8 '
+    if (!$Headless) {
+        Wait-SessionStage $view 120
+        if (!$view.CopyOut.Wait(5000)) { throw 'Sandbox output did not drain' }
+        $report = Read-NetworkLog "$logs/sandbox.out"
+        foreach ($expected in 'swapchain=1920x1080 ', 'frames=630 ', 'hidden_segments=8', 'validation_errors=0') {
+            if (!$report.Contains($expected)) { throw "Missing $expected in Sandbox output" }
+        }
+        foreach ($metric in 'frame', 'cpu_record_submit', 'gpu') {
+            if ($report -notmatch "(?m)^${metric}_ms n=600 p50=([0-9.]+) p95=([0-9.]+) p99=([0-9.]+)") {
+                throw "Missing 600 samples for $metric"
+            }
+            $summary[$metric] = @{p50 = [double]$Matches[1]; p95 = [double]$Matches[2]; p99 = [double]$Matches[3]}
+        }
+        $summary.FrameBudgetMet = $summary.frame.p95 -le 16.67
+    }
+    $null = New-Item -ItemType File -Path "$logs/stop"
+    Wait-SessionStage $drivers 15
+    foreach ($driver in $drivers) { $null = Read-SessionOutput $driver }
+    $events = [regex]::Matches((Read-NetworkLog "$logs/server.out"), '(?m)^destruction_tick=(\d+) generation=\d+')
+    if (!$events.Count) { throw 'Server did not report destruction' }
+    $summary.FirstBreakTick = [long]$events[0].Groups[1].Value
+    $summary.LastBreakTick = [long]$events[$events.Count - 1].Groups[1].Value
+    if ($summary.LastBreakTick - $summary.FirstBreakTick -gt 60) { throw 'Gate destruction exceeded one second' }
+    $summary.Destroyed = 8
+}

@@ -837,7 +837,11 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         }
         const auto end = Clock::now();
         ++rendered;
-        if (rendered > 30 && !rebuild) {
+        constexpr unsigned warmupFrames = 30;
+        if (rendered == warmupFrames && map) {
+            std::cout << "warmup_complete=1" << std::endl;
+        }
+        if (rendered > warmupFrames && !rebuild) {
             using Milliseconds = std::chrono::duration<double, std::milli>;
             const auto elapsed = (timestamps.value[1] - timestamps.value[0]) & tickMask;
             cpuMs.add(Milliseconds{submit - begin}.count());
