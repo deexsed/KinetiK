@@ -213,6 +213,14 @@ private:
                 }))) {
                 return reject(id, "seat unavailable");
             }
+            if (!hello->seat) {
+                const auto observers = std::ranges::count_if(peers_, [this](const auto& pair) {
+                    return !pair.second.seat && transport_.owns(pair.first);
+                });
+                if (static_cast<std::size_t>(observers) >= observerCapacity(seats_.size())) {
+                    return reject(id, "observer capacity reached");
+                }
+            }
             const Welcome welcome{hello->seat, generation_, destructionState()};
             if (!transport_.send(id, encode(welcome), true)) {
                 return reject(id, "cannot send initial state");

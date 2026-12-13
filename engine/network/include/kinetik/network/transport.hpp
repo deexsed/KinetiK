@@ -20,6 +20,12 @@ inline constexpr std::size_t maxTransportPeers = 32;
 inline constexpr std::size_t maxTransportMessageBytes = 96 * 1024;
 inline constexpr auto authorizationTimeout = std::chrono::seconds{5};
 
+// Reserve a connection for every configured seat, including unoccupied seats.
+[[nodiscard]] constexpr std::size_t observerCapacity(std::size_t seats) noexcept
+{
+    return seats < maxTransportPeers ? maxTransportPeers - seats : 0;
+}
+
 struct Received {
     Connection connection;
     std::span<const std::byte> bytes; // Borrowed only until the pump handler returns.

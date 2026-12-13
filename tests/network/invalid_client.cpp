@@ -1,3 +1,4 @@
+#include <kinetik/network/client.hpp>
 #include <kinetik/network/endpoint_argument.hpp>
 #include <kinetik/network/replication.hpp>
 #include <kinetik/network/transport.hpp>
@@ -18,6 +19,51 @@ using namespace kinetik;
 using namespace kinetik::network;
 using namespace std::chrono_literals;
 
+static_assert(observerCapacity(0) == maxTransportPeers);
+static_assert(observerCapacity(1) == maxTransportPeers - 1);
+static_assert(observerCapacity(2) == maxTransportPeers - 2);
+static_assert(observerCapacity(maxActors) == maxTransportPeers - maxActors);
+static_assert(observerCapacity(maxTransportPeers) == 0);
+static_assert(observerCapacity(maxTransportPeers + 1) == 0);
+
+void verifyReservedSeats(const char* endpoint, const serialization::MapPackage& map, bool observer)
+{
+    Client client{map, endpoint, observer ? 0u : 1u};
+    const auto deadline = core::MonotonicClock::now() + (observer ? 120s : 10s);
+    bool admitted = false;
+    while (core::MonotonicClock::now() < deadline) {
+        client.update({});
+        if (client.ready()) {
+            const auto& snapshot = client.latest();
+            if (!snapshot.match) {
+                throw std::runtime_error{"Expected an authoritative TDM snapshot"};
+            }
+            if (observer) {
+                if (snapshot.processed != 0 || (!admitted && snapshot.match->phase != MatchPhase::waiting)) {
+                    throw std::runtime_error{"Observer occupied a player seat or started the match"};
+                }
+                if (!admitted) {
+                    admitted = true;
+                    std::cout << "observer=ready" << std::endl;
+                }
+            } else {
+                const auto& match = *snapshot.match;
+                if (snapshot.processed != 0 || match.phase != MatchPhase::finished || match.remainingTicks != 0 ||
+                    match.scores[0] != 0 || match.scores[1] != 0) {
+                    throw std::runtime_error{"Reconnected player did not receive the final draw with a fresh input queue"};
+                }
+                if (!client.leave()) {
+                    throw std::runtime_error{"Server did not release the reconnected player"};
+                }
+                std::cout << "reconnect=ready score=0:0 result=passed\n";
+                return;
+            }
+        }
+        std::this_thread::sleep_for(10ms);
+    }
+    throw std::runtime_error{"TDM capacity probe timed out: " + client.diagnostics()};
+}
+
 void verifyRejection(const char* endpoint, const serialization::MapPackage& map, std::string_view mode)
 {
     const bool overload = mode == "overload";
@@ -26,8 +72,11 @@ void verifyRejection(const char* endpoint, const serialization::MapPackage& map,
     const bool occupied = mode == "occupied";
     const bool occupiedVehicle = mode == "occupied-vehicle";
     const bool staticVehicle = mode == "static-vehicle";
-    if (!occupiedVehicle && !staticVehicle && !testInput && !silent && !occupied && mode != "malformed" && mode != "protocol" && mode != "content") {
-        throw std::invalid_argument{"Expected malformed, protocol, content, unauthorized, overload, silent, occupied, occupied-vehicle or static-vehicle"};
+    const bool observerFull = mode == "observer-full";
+    if (!occupiedVehicle && !staticVehicle && !testInput && !silent && !occupied && !observerFull &&
+        mode != "malformed" && mode != "protocol" && mode != "content") {
+        throw std::invalid_argument{"Expected malformed, protocol, content, unauthorized, overload, silent, occupied, "
+                                    "occupied-vehicle, static-vehicle or observer-full"};
     }
     if (map.target != serialization::MapTarget::client) {
         throw std::invalid_argument{"Expected a client package"};
@@ -100,7 +149,11 @@ void verifyRejection(const char* endpoint, const serialization::MapPackage& map,
         throw std::runtime_error{"Rejection was not distinguishable from an admission timeout"};
     }
     std::cout << "mode=" << mode << " inputs_queued=" << inputs << " closed_by_peer=1 elapsed_ms="
-              << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << '\n';
+              << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+    if (observerFull) {
+        std::cout << " result=passed";
+    }
+    std::cout << '\n';
 }
 
 } // namespace
@@ -116,7 +169,12 @@ int main(int argc, char** argv) try
     }
     const auto map = kinetik::serialization::readMapPackage(std::filesystem::path{argv[2]} / "manifest.kmap");
     const auto endpoint = kinetik::network::asciiArgument(argv[1]);
-    verifyRejection(endpoint.c_str(), map, kinetik::network::asciiArgument(argv[3]));
+    const auto mode = kinetik::network::asciiArgument(argv[3]);
+    if (mode == "hold-observer" || mode == "reconnect-finished") {
+        verifyReservedSeats(endpoint.c_str(), map, mode == "hold-observer");
+    } else {
+        verifyRejection(endpoint.c_str(), map, mode);
+    }
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
