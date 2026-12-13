@@ -1,5 +1,6 @@
 #include <kinetik/rendering/collider_color.hpp>
 #include <kinetik/serialization/kpak.hpp>
+#include <kinetik/audio/mixer.hpp>
 #include <kinetik/rendering/debug_draw.hpp>
 #include <kinetik/rendering/editor_camera.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
@@ -62,6 +63,7 @@ struct SandboxOptions {
     std::filesystem::path resourceDirectory;
     std::filesystem::path mapDirectory;
     std::filesystem::path destructionFile;
+    std::filesystem::path music;
 #ifdef KINETIK_NETWORK_RUNTIME
     std::string endpoint;
     bool driver = false;
@@ -73,7 +75,7 @@ struct SandboxOptions {
 
 SandboxOptions parseOptions(int argc, char** argv)
 {
-    constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] "
+    constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] [--music <wav>] "
                            "[--resources <directory>] [--map <windows-client directory or .kpak> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
                            " [--connect <ip:port> [--driver | --vehicle <network-id>]"
@@ -100,6 +102,8 @@ SandboxOptions parseOptions(int argc, char** argv)
         };
         if (argument == "--resources") {
             readPath(options.resourceDirectory);
+        } else if (argument == "--music") {
+            readPath(options.music);
         } else if (argument == "--map") {
             readPath(options.mapDirectory);
         } else if (argument == "--destruction") {
@@ -578,6 +582,11 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         }
     }
 #endif
+    std::optional<kinetik::audio::Mixer> audio;
+    if (!options.music.empty()) {
+        audio.emplace();
+        audio->playMusic(options.music);
+    }
     while (!quit) {
 #ifdef KINETIK_NETWORK_RUNTIME
         bool interact = false;

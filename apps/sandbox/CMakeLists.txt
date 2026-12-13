@@ -32,7 +32,7 @@ if(KINETIK_VULKAN_SPIKE)
             add_test(NAME network.scene COMMAND kinetik-network-scene-tests)
         endif()
     endif()
-    target_link_libraries(kinetik-sandbox-vulkan PRIVATE kinetik-vulkan kinetik-rendering-camera kinetik-core
+    target_link_libraries(kinetik-sandbox-vulkan PRIVATE kinetik-vulkan kinetik-rendering-camera kinetik-core kinetik-audio
         kinetik-kpak kinetik-destruction-state kinetik-mesh-format SDL3::SDL3-static)
     if(KINETIK_TRACY)
         target_link_libraries(kinetik-sandbox-vulkan PRIVATE Tracy::TracyClient)
