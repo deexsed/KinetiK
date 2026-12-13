@@ -1,5 +1,5 @@
 #include <kinetik/rendering/collider_color.hpp>
-#include <kinetik/core/file.hpp>
+#include <kinetik/serialization/kpak.hpp>
 #include <kinetik/rendering/debug_draw.hpp>
 #include <kinetik/rendering/editor_camera.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
@@ -74,7 +74,7 @@ struct SandboxOptions {
 SandboxOptions parseOptions(int argc, char** argv)
 {
     constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] "
-                           "[--resources <directory>] [--map <windows-client directory> [--destruction <snapshot.kdst>]"
+                           "[--resources <directory>] [--map <windows-client directory or .kpak> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
                            " [--connect <ip:port> [--driver | --vehicle <network-id>]"
                            " [--vehicle-parts <asset-uuid> | --part <instance-uuid>:<chassis-uuid>:<role> ...]]"
@@ -238,13 +238,10 @@ struct ClientMap {
 
 ClientMap loadClientMap(const SandboxOptions& options)
 {
-    const auto& directory = options.mapDirectory;
+    const serialization::MapSource source{options.mapDirectory, serialization::MapTarget::client};
     const auto& destructionFile = options.destructionFile;
     ClientMap map{};
-    map.manifest = serialization::readMapPackage(directory / "manifest.kmap");
-    if (map.manifest.target != serialization::MapTarget::client) {
-        throw std::runtime_error{"Sandbox needs a client map package"};
-    }
+    map.manifest = source.manifest();
     std::optional<serialization::DestructionState> destruction;
     if (!destructionFile.empty()) {
         destruction = serialization::readDestructionState(destructionFile, map.manifest);
@@ -252,7 +249,7 @@ ClientMap loadClientMap(const SandboxOptions& options)
     }
     static_assert(serialization::maxCollisionBoxes * kinetik::rendering::debugBoxVertices <=
                   kinetik::rendering::maxDebugVertices);
-    map.boxes = serialization::readMapCollision(directory, map.manifest).boxes;
+    map.boxes = source.collision().boxes;
     for (std::size_t i = 0; i < map.boxes.size(); ++i) {
         const auto& box = map.boxes[i];
         if (destruction && destruction->destroyed(box.id)) {
@@ -266,18 +263,14 @@ ClientMap loadClientMap(const SandboxOptions& options)
     localBounds.reserve(map.manifest.meshes.size());
     map.meshes.reserve(map.manifest.meshes.size());
     auto remaining = serialization::maxMapClientResourceBytes;
-    for (const auto& resource : map.manifest.meshes) {
-        const auto assetId = uuidString(resource.assetId);
-        const auto file = directory / "meshes" / (assetId + ".kmesh");
-        auto bytes = kinetik::core::readBoundedFile(file, 1, std::min(remaining, serialization::maxMeshFileBytes));
-        if (!bytes) {
-            throw std::runtime_error{"Cannot read the map mesh " + assetId};
+    std::future<std::vector<std::byte>> next;
+    for (std::size_t i = 0; i < map.manifest.meshes.size(); ++i) {
+        auto bytes = next.valid() ? next.get() : source.mesh(i, remaining);
+        remaining -= bytes.size();
+        if (i + 1 < map.manifest.meshes.size()) {
+            next = source.meshAsync(i + 1, remaining);
         }
-        if (serialization::mapContentHash(*bytes) != resource.contentHash) {
-            throw std::runtime_error{"Map mesh content hash mismatch for " + assetId};
-        }
-        remaining -= bytes->size();
-        std::ispanstream stream{std::span{reinterpret_cast<char*>(bytes->data()), bytes->size()}};
+        std::ispanstream stream{std::span{reinterpret_cast<char*>(bytes.data()), bytes.size()}};
         auto& mesh = map.meshes.emplace_back(serialization::readMesh(stream));
         auto& bounds = localBounds.emplace_back();
         for (const auto index : mesh.indices) {
@@ -289,15 +282,10 @@ ClientMap loadClientMap(const SandboxOptions& options)
     map.parts = kinetik::sandbox::resolveParts(map.manifest, options.parts, map.boxes, map.meshes);
 #endif
     map.textures.reserve(map.manifest.textures.size());
-    for (const auto& texture : map.manifest.textures) {
-        const auto digest = serialization::revisionHex(texture.contentHash);
-        const auto file = directory / "textures" / (digest + ".ktx2");
-        auto bytes = kinetik::core::readBoundedFile(file, 1, std::min(remaining, serialization::maxMeshTextureFileBytes));
-        if (!bytes || serialization::mapContentHash(*bytes) != texture.contentHash) {
-            throw std::runtime_error{"Cannot read or verify map texture " + digest};
-        }
-        remaining -= bytes->size();
-        map.textures.push_back({texture.role, std::move(*bytes)});
+    for (std::size_t i = 0; i < map.manifest.textures.size(); ++i) {
+        auto bytes = source.texture(i, remaining);
+        remaining -= bytes.size();
+        map.textures.push_back({map.manifest.textures[i].role, std::move(bytes)});
     }
 
     Bounds worldBounds;

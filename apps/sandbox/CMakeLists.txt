@@ -33,7 +33,7 @@ if(KINETIK_VULKAN_SPIKE)
         endif()
     endif()
     target_link_libraries(kinetik-sandbox-vulkan PRIVATE kinetik-vulkan kinetik-rendering-camera kinetik-core
-        kinetik-map-package kinetik-destruction-state kinetik-mesh-format SDL3::SDL3-static)
+        kinetik-kpak kinetik-destruction-state kinetik-mesh-format SDL3::SDL3-static)
     if(KINETIK_TRACY)
         target_link_libraries(kinetik-sandbox-vulkan PRIVATE Tracy::TracyClient)
     endif()

@@ -146,11 +146,13 @@ kinetik-studio-spike --exercise --asset-root <directory> --exercise-import <abso
 
 ```text
 kinetik-forge-map <scene.json> <asset-root> <new-output-directory>
-kinetik-sandbox-vulkan --map <new-output-directory>/windows-client
-kinetik-game-server --map <new-output-directory>/linux-server
+kinetik-sandbox-vulkan --map <new-output-directory>/windows-client.kpak
+kinetik-game-server --map <new-output-directory>/linux-server.kpak
 ```
 
-Запустите Forge и Sandbox на Windows, а `kinetik-game-server` на Linux. Сверьте `map=`, `revision=` и строки `entity=` в выводе обоих рантаймов. Сервер также печатает количество статических, динамических и кинематических тел, разрушаемых сегментов и физических материалов. Оба пакета KMAP v6 содержат одинаковый `collision.kcol`. В Sandbox клавиша F3 переключает показ коллайдеров, параметр `--debug-draw` включает их при запуске. [Контракт пакетов](docs/adr/0022-map-packages.md)
+Для локальной проверки можно передать каталоги `windows-client` и `linux-server` из той же сборки. Для переноса достаточно соответствующего файла [KPAK](docs/adr/0034-kpak.md).
+
+Запустите Forge и Sandbox на Windows, а `kinetik-game-server` на Linux. Сверьте `map=`, `revision=` и строки `entity=` в выводе обоих рантаймов. Сервер также печатает количество статических, динамических и кинематических тел, разрушаемых сегментов и физических материалов. Оба пакета KMAP v7 содержат одинаковый `collision.kcol`. В Sandbox клавиша F3 переключает показ коллайдеров, параметр `--debug-draw` включает их при запуске. [Контракт пакетов](docs/adr/0022-map-packages.md)
 
 На контрольной карте Box команда `kinetik-package-destruction-check <package> <snapshot.kdst>` проверяет проходимость обоих сегментов и создаёт [снимок разрушений](docs/adr/0027-destruction-state.md). Если файл уже существует, проверка читает его и сравнивает с ожидаемым результатом. Передайте один и тот же файл в Sandbox и Server через `--destruction <snapshot.kdst>` вместе с соответствующим `--map`. Запуск без снимка загружает исходную карту. Снимок хранит только состояние сегментов, позы подвижных тел берутся из карты.
 
