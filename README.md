@@ -70,7 +70,7 @@ New-Item -ItemType Directory -Force temp/gltf-import
 
 На вкладке **Hierarchy** выберите сущность и нажмите **Prefab → Save selection as prefab…**, чтобы сохранить её вместе с потомками. Команда **Prefab → Place prefab…** помещает сохранённое дерево в корень текущей сцены одной операцией Undo. [Формат исходного prefab](docs/adr/0021-source-prefabs.md)
 
-Чтобы связать сущность с glTF, выберите её в **Hierarchy**, затем выберите модель в **Assets** и нажмите **Assign mesh**. Карта и prefab сохраняют UUID меша. Для отрисовки укажите в Assets каталог, где зарегистрирована модель. Studio поддерживает непрозрачные материалы с внешними PNG/JPEG в слотах base color, metallic-roughness, normal и emissive. Для normal map нужны UV и авторский `TANGENT`.
+Чтобы связать сущность с glTF, выберите её в **Hierarchy**, затем выберите модель в **Assets** и нажмите **Assign mesh**. Карта и prefab сохраняют UUID меша. Для отрисовки укажите в Assets каталог, где зарегистрирована модель. Studio поддерживает материалы glTF `OPAQUE`, `MASK` и `BLEND` с внешними PNG/JPEG в слотах base color, metallic-roughness, normal и emissive. Для normal map нужны UV и авторский `TANGENT`.
 
 ### Vulkan Sandbox и Studio
 
@@ -144,7 +144,7 @@ ctest --preset linux-server-release
 kinetik-studio-spike --exercise --asset-root <directory> --exercise-import <absolute-gltf-path> --exercise-map-output <new-scene.json>
 ```
 
-Сохраните сцену в Studio. Для серверной коллизии добавьте компонент **Box Collider** в инспекторе и укажите локальные полуразмеры. Forge использует UUID из реестра, компилирует непрозрачные материалы glTF и включает KTX2 в клиентский пакет.
+Сохраните сцену в Studio. Для серверной коллизии добавьте компонент **Box Collider** в инспекторе и укажите локальные полуразмеры. Forge использует UUID из реестра, компилирует материалы glTF с учётом `alphaMode` и `alphaCutoff` и включает KTX2 в клиентский пакет.
 
 ```text
 kinetik-forge-map <scene.json> <asset-root> <new-output-directory>
@@ -158,7 +158,7 @@ kinetik-game-server --map <new-output-directory>/linux-server.kpak
 
 В Sandbox параметр `--size 1920x1080` задаёт начальный размер окна. Фактический размер в пикселях указан в строке `swapchain=`. Параметр `--quality low|medium|high|ultra` выбирает профиль, по умолчанию действует High. Через `--music "Музыка карты.wav"` можно запустить зацикленную дорожку. Микшер принимает локальный RIFF/WAVE PCM16 с одним или двумя каналами, частотой от 8 до 96 кГц и без дополнительных секций. [Контракт аудио](docs/adr/0035-client-audio.md)
 
-Запустите Forge и Sandbox на Windows, а `kinetik-game-server` на Linux. Сверьте `map=`, `revision=` и строки `entity=` в выводе обоих рантаймов. Сервер также печатает количество статических, динамических и кинематических тел, разрушаемых сегментов и физических материалов. Оба пакета KMAP v7 содержат одинаковый `collision.kcol`. В Sandbox клавиша F3 переключает показ коллайдеров, параметр `--debug-draw` включает их при запуске. [Контракт пакетов](docs/adr/0022-map-packages.md)
+Запустите Forge и Sandbox на Windows, а `kinetik-game-server` на Linux. Сверьте `map=`, `revision=` и строки `entity=` в выводе обоих рантаймов. Сервер также печатает количество статических, динамических и кинематических тел, разрушаемых сегментов и физических материалов. После перехода на KMAP v8 пересоберите оба пакета из исходной сцены. Оба пакета содержат одинаковый `collision.kcol`. В Sandbox клавиша F3 переключает показ коллайдеров, параметр `--debug-draw` включает их при запуске. [Контракт пакетов](docs/adr/0022-map-packages.md)
 
 На контрольной карте Box команда `kinetik-package-destruction-check <package> <snapshot.kdst>` проверяет проходимость обоих сегментов и создаёт [снимок разрушений](docs/adr/0027-destruction-state.md). Если файл уже существует, проверка читает его и сравнивает с ожидаемым результатом. Передайте один и тот же файл в Sandbox и Server через `--destruction <snapshot.kdst>` вместе с соответствующим `--map`. Запуск без снимка загружает исходную карту. Снимок хранит только состояние сегментов, позы подвижных тел берутся из карты.
 
