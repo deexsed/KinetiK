@@ -19,6 +19,13 @@ RUN tar -xzf temp/gns/source.tar.gz -C temp/gns --strip-components=1 \
         -DENABLE_ICE=OFF -DBUILD_SHARED_LIB=OFF -DBUILD_STATIC_LIB=ON \
     && cmake --build builds/gns --parallel 4 \
     && cmake --install builds/gns
+# UBSan vptr checks require RTTI on both sides of the transport interface.
+RUN cmake -S temp/gns -B builds/gns-sanitize -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+        -DCMAKE_INSTALL_PREFIX=/opt/gns-sanitize -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+        -DENABLE_ICE=OFF -DBUILD_SHARED_LIB=OFF -DBUILD_STATIC_LIB=ON \
+        -DSANITIZE_UNDEFINED=ON -DSANITIZE_ADDRESS=ON \
+    && cmake --build builds/gns-sanitize --parallel 4 \
+    && cmake --install builds/gns-sanitize
 COPY CMakeLists.txt CMakePresets.json ./
 COPY engine/core engine/core
 COPY engine/serialization engine/serialization
@@ -27,11 +34,7 @@ COPY engine/physics engine/physics
 COPY engine/network engine/network
 COPY tests/network tests/network
 COPY engine/rendering/CMakeLists.txt engine/rendering/CMakeLists.txt
-COPY engine/rendering/include/kinetik/rendering/camera.hpp engine/rendering/include/kinetik/rendering/camera.hpp
-COPY engine/rendering/include/kinetik/rendering/editor_camera.hpp engine/rendering/include/kinetik/rendering/editor_camera.hpp
-COPY engine/rendering/include/kinetik/rendering/debug_draw.hpp engine/rendering/include/kinetik/rendering/debug_draw.hpp
-COPY engine/rendering/include/kinetik/rendering/cosmetic_debris.hpp engine/rendering/include/kinetik/rendering/cosmetic_debris.hpp
-COPY engine/rendering/include/kinetik/rendering/surface_material.hpp engine/rendering/include/kinetik/rendering/surface_material.hpp
+COPY engine/rendering/include engine/rendering/include
 COPY cmake cmake
 COPY tests/assets/mesh_format_check.cpp tests/assets/mesh_format_check.cpp
 COPY tests/physics tests/physics
@@ -45,7 +48,7 @@ RUN cmake --preset linux-server-release -DKINETIK_NETWORK_RUNTIME=ON -DCMAKE_PRE
     && cmake --build --preset linux-server-release \
     && ctest --preset linux-server-release \
     && cmake --install build/linux-server-release --prefix /out
-RUN cmake --preset linux-server-sanitize -DKINETIK_NETWORK_RUNTIME=ON -DCMAKE_PREFIX_PATH=/opt/gns \
+RUN cmake --preset linux-server-sanitize -DKINETIK_NETWORK_RUNTIME=ON -DCMAKE_PREFIX_PATH=/opt/gns-sanitize \
     && cmake --build --preset linux-server-sanitize \
     && ctest --preset linux-server-sanitize
 
