@@ -1,5 +1,7 @@
 #pragma once
 
+#include <kinetik/rendering/pipeline_cache.hpp>
+
 #include <kinetik/rendering/debug_draw.hpp>
 
 #include "vertex_stream.hpp"
@@ -18,7 +20,7 @@ namespace kinetik::rendering::detail {
 class ColorPass final {
 public:
     enum class Mode { guides, effects };
-    ColorPass(vk::PhysicalDevice adapter, vk::Device device, vk::RenderPass renderPass,
+    ColorPass(vk::PhysicalDevice adapter, PipelineCache& cache, vk::RenderPass renderPass,
               vk::SampleCountFlagBits samples, const std::filesystem::path& resourceDirectory, Mode mode);
     ColorPass(const ColorPass&) = delete;
     ColorPass& operator=(const ColorPass&) = delete;

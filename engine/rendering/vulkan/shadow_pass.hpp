@@ -1,5 +1,7 @@
 #pragma once
 
+#include <kinetik/rendering/pipeline_cache.hpp>
+
 #include <vulkan/vulkan.hpp>
 
 #include <cstdint>
@@ -17,7 +19,7 @@ public:
 
     // Resolution is in texels. Throws for invalid extents, unsupported D32
     // comparison sampling, shader errors or Vulkan resource creation failures.
-    ShadowPass(vk::PhysicalDevice adapter, vk::Device device, const std::filesystem::path& resourceDirectory,
+    ShadowPass(vk::PhysicalDevice adapter, PipelineCache& cache, const std::filesystem::path& resourceDirectory,
                std::uint32_t resolution);
     ShadowPass(const ShadowPass&) = delete;
     ShadowPass& operator=(const ShadowPass&) = delete;

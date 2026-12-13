@@ -1,5 +1,7 @@
 #pragma once
 
+#include <kinetik/rendering/pipeline_cache.hpp>
+
 #include <kinetik/rendering/debug_draw.hpp>
 #include <kinetik/rendering/quality.hpp>
 #include <kinetik/serialization/mesh_material.hpp>
@@ -106,13 +108,13 @@ struct SolidDrawStats {
     std::uint64_t shadowTriangles{};
 };
 
-// All methods are render-thread only. The caller owns the device, targets and
+// All methods are render-thread only. The caller owns the pipeline cache, device, targets and
 // submission and any supplied materials, and keeps them and the renderer alive until GPU completion.
 // Recordings are submitted in order on one graphics queue. The indexed demonstration
 // mesh is loaded when materials are supplied.
 class TriangleRenderer final {
 public:
-    TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue, std::uint32_t queueFamily,
+    TriangleRenderer(vk::PhysicalDevice adapter, PipelineCache& cache, vk::Queue queue, std::uint32_t queueFamily,
                      vk::Format colorFormat, vk::ImageLayout finalLayout,
                      const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials = nullptr,
                      Quality quality = Quality::high);
@@ -158,6 +160,7 @@ private:
     void ensureSolidPipeline();
 
     static constexpr auto samples_ = vk::SampleCountFlagBits::e4;
+    PipelineCache& cache_;
     vk::PhysicalDevice adapter_;
     vk::Device device_;
     vk::Queue queue_;

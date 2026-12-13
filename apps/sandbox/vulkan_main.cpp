@@ -54,6 +54,7 @@ using kinetik::rendering::EditorCamera;
 using kinetik::rendering::SolidMeshInstance;
 using kinetik::rendering::SolidMeshSource;
 using kinetik::rendering::TriangleRenderer;
+using kinetik::rendering::PipelineCache;
 using kinetik::rendering::Timings;
 using kinetik::rendering::VulkanValidation;
 using Clock = std::chrono::steady_clock;
@@ -450,11 +451,12 @@ struct Swapchain {
     std::vector<Image> images;
 };
 
-Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::Queue queue, vk::SurfaceKHR surface,
+Swapchain createSwapchain(const Adapter& adapter, PipelineCache& cache, vk::Queue queue, vk::SurfaceKHR surface,
                           vk::Extent2D requested, vk::SwapchainKHR previous,
                           const std::filesystem::path& resourceDirectory,
                           const kinetik::rendering::TriangleMaterials* materials, kinetik::rendering::Quality quality)
 {
+    const auto device = cache.device();
     const auto capabilities = adapter.device.getSurfaceCapabilitiesKHR(surface);
     const auto formats = adapter.device.getSurfaceFormatsKHR(surface);
     if (formats.empty() || !(capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eColorAttachment)) {
@@ -495,7 +497,7 @@ Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::Queue q
         {{}, surface, imageCount, format.format, format.colorSpace, extent, 1,
          vk::ImageUsageFlagBits::eColorAttachment, vk::SharingMode::eExclusive, {},
          capabilities.currentTransform, *alpha, vk::PresentModeKHR::eFifo, true, previous});
-    result.renderer = std::make_unique<TriangleRenderer>(adapter.device, device, queue, adapter.queueFamily, format.format,
+    result.renderer = std::make_unique<TriangleRenderer>(adapter.device, cache, queue, adapter.queueFamily, format.format,
                                                          vk::ImageLayout::ePresentSrcKHR, resourceDirectory, materials, quality);
     for (const auto image : device.getSwapchainImagesKHR(*result.handle)) {
         auto view = device.createImageViewUnique(
@@ -539,6 +541,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     const vk::DeviceQueueCreateInfo queueInfo{{}, adapter.queueFamily, 1, &priority};
     constexpr auto swapchainExtension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     auto device = adapter.device.createDeviceUnique({{}, queueInfo, {}, swapchainExtension});
+    PipelineCache pipelineCache{*device};
     const auto queue = device->getQueue(adapter.queueFamily, 0);
     std::optional<kinetik::rendering::TriangleMaterials> materials;
     if (!map) {
@@ -719,7 +722,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             device->waitIdle();
             std::cout << "display_scale=" << SDL_GetWindowDisplayScale(window)
                       << " pixel_density=" << SDL_GetWindowPixelDensity(window) << '\n';
-            auto next = createSwapchain(adapter, *device, queue, surface,
+            auto next = createSwapchain(adapter, pipelineCache, queue, surface,
                 {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
                 swapchain ? *swapchain->handle : vk::SwapchainKHR{}, resourceDirectory,
                 materials ? &*materials : nullptr, options.quality);
@@ -894,6 +897,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                      rendered, lastFrame.meshes, lastFrame.instances, lastFrame.draws, lastFrame.triangles);
         std::println("shadow_draws={} shadow_triangles={}", lastFrame.shadowDraws, lastFrame.shadowTriangles);
     }
+    std::println("pipelines_created={} pipeline_feedback={} pipeline_cache_hits={}",
+                 pipelineCache.created(), pipelineCache.reported(), pipelineCache.hits());
     frameMs.report("frame");
     cpuMs.report("cpu_record_submit");
     gpuMs.report("gpu");

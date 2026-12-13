@@ -245,9 +245,10 @@ vk::UniqueRenderPass createRenderPass(vk::Device device, vk::Format format,
     return device.createRenderPassUnique({{}, attachments, passes, dependencies});
 }
 
-vk::UniquePipeline createTonePipeline(vk::Device device, vk::RenderPass pass, vk::PipelineLayout layout,
+vk::UniquePipeline createTonePipeline(PipelineCache& cache, vk::RenderPass pass, vk::PipelineLayout layout,
                                       const std::filesystem::path& resources)
 {
+    const auto device = cache.device();
     const auto vertex = detail::loadShader(device, resources, "tonemap.vs.spv");
     const auto fragment = detail::loadShader(device, resources, "tonemap.ps.spv");
     const std::array stages{
@@ -265,14 +266,15 @@ vk::UniquePipeline createTonePipeline(vk::Device device, vk::RenderPass pass, vk
     const vk::PipelineColorBlendStateCreateInfo blend{{}, false, vk::LogicOp::eCopy, output};
     const std::array states{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
     const vk::PipelineDynamicStateCreateInfo dynamic{{}, states};
-    return device.createGraphicsPipelineUnique({}, {{}, stages, &input, &assembly, nullptr, &viewport, &raster,
-        &samples, nullptr, &blend, &dynamic, layout, pass, 1}).value;
+    return cache.create({{}, stages, &input, &assembly, nullptr, &viewport, &raster,
+        &samples, nullptr, &blend, &dynamic, layout, pass, 1});
 }
 
-vk::UniquePipeline createMeshPipeline(vk::Device device, vk::RenderPass renderPass, vk::PipelineLayout layout,
+vk::UniquePipeline createMeshPipeline(PipelineCache& cache, vk::RenderPass renderPass, vk::PipelineLayout layout,
                                       vk::SampleCountFlagBits sampleCount,
                                       const std::filesystem::path& resourceDirectory, bool textured)
 {
+    const auto device = cache.device();
     const auto vertex = detail::loadShader(device, resourceDirectory,
                                           textured ? "triangle-lit.vs.spv" : "triangle-solid.vs.spv");
     const auto fragment = detail::loadShader(device, resourceDirectory,
@@ -309,9 +311,8 @@ vk::UniquePipeline createMeshPipeline(vk::Device device, vk::RenderPass renderPa
     const std::array states{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
     const vk::PipelineDynamicStateCreateInfo dynamic{{}, states};
 
-    return device.createGraphicsPipelineUnique(
-        {}, {{}, stages, &vertexInput, &assembly, nullptr, &viewport, &rasterization,
-             &samples, &depth, &blend, &dynamic, layout, renderPass}).value;
+    return cache.create({{}, stages, &vertexInput, &assembly, nullptr, &viewport, &rasterization,
+             &samples, &depth, &blend, &dynamic, layout, renderPass});
 }
 
 } // namespace
@@ -436,24 +437,25 @@ TriangleFramebuffer& TriangleFramebuffer::operator=(TriangleFramebuffer&& other)
     return *this;
 }
 
-TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
+TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, PipelineCache& cache, vk::Queue queue,
                                    std::uint32_t queueFamily,
                                    vk::Format colorFormat, vk::ImageLayout finalLayout,
                                    const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials,
                                    Quality quality)
-    : adapter_{adapter}, device_{device}, queue_{queue}, queueFamily_{queueFamily}, materials_{materials},
+    : cache_{cache}, adapter_{adapter}, device_{cache.device()}, queue_{queue}, queueFamily_{queueFamily}, materials_{materials},
       quality_{qualitySettings(quality)}, resourceDirectory_{resourceDirectory}
 {
+    const auto device = cache.device();
     requireMultisampling(adapter, hdrFormat, colorUsage, samples_, "HDR color");
     requireMultisampling(adapter, depthFormat, depthUsage, samples_, "depth");
     renderPass_ = createRenderPass(device, colorFormat, samples_, finalLayout);
     const vk::DescriptorSetLayoutBinding sceneBinding{0, inputType, 1, fragmentStage};
     sceneLayout_ = device.createDescriptorSetLayoutUnique({{}, sceneBinding});
     toneLayout_ = device.createPipelineLayoutUnique({{}, *sceneLayout_, toneConstants});
-    tonePipeline_ = createTonePipeline(device, *renderPass_, *toneLayout_, resourceDirectory);
+    tonePipeline_ = createTonePipeline(cache, *renderPass_, *toneLayout_, resourceDirectory);
     using detail::ColorPass;
-    debugLines_ = std::make_unique<ColorPass>(adapter, device, *renderPass_, samples_, resourceDirectory, ColorPass::Mode::guides);
-    effects_ = std::make_unique<ColorPass>(adapter, device, *renderPass_, samples_, resourceDirectory, ColorPass::Mode::effects);
+    debugLines_ = std::make_unique<ColorPass>(adapter, cache, *renderPass_, samples_, resourceDirectory, ColorPass::Mode::guides);
+    effects_ = std::make_unique<ColorPass>(adapter, cache, *renderPass_, samples_, resourceDirectory, ColorPass::Mode::effects);
     if (!materials_) {
         return;
     }
@@ -480,7 +482,7 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
     }
 
     pipelineLayout_ = device.createPipelineLayoutUnique({{}, *materialLayout_, pushConstants});
-    pipeline_ = createMeshPipeline(device, *renderPass_, *pipelineLayout_, samples_, resourceDirectory_, true);
+    pipeline_ = createMeshPipeline(cache, *renderPass_, *pipelineLayout_, samples_, resourceDirectory_, true);
 }
 
 TriangleRenderer::~TriangleRenderer() = default;
@@ -614,11 +616,11 @@ void TriangleRenderer::ensureSolidPipeline()
             bindings[1 + materialTextureCount + slot] = {1 + materialTextureCount + slot, samplerType, 1, fragmentStage};
         }
         auto materialLayout = device_.createDescriptorSetLayoutUnique({{}, bindings});
-        auto shadows = std::make_unique<detail::ShadowPass>(adapter_, device_, resourceDirectory_, quality_.shadowResolution);
+        auto shadows = std::make_unique<detail::ShadowPass>(adapter_, cache_, resourceDirectory_, quality_.shadowResolution);
         const std::array layouts{*materialLayout, shadows->layout()};
         const vk::PipelineLayoutCreateInfo layoutInfo{{}, layouts, solidPushConstants};
         auto layout = device_.createPipelineLayoutUnique(layoutInfo);
-        auto pipeline = createMeshPipeline(device_, *renderPass_, *layout, samples_, resourceDirectory_, false);
+        auto pipeline = createMeshPipeline(cache_, *renderPass_, *layout, samples_, resourceDirectory_, false);
         constexpr std::array white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
         neutralTexture_ = std::make_unique<ColorTexture>(adapter_, device_, queue_, queueFamily_, white);
         solidMaterialLayout_ = std::move(materialLayout);

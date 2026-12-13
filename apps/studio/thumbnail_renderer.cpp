@@ -88,10 +88,10 @@ std::uint32_t readbackMemoryType(vk::PhysicalDevice adapter, const vk::MemoryReq
 } // namespace
 
 struct ThumbnailRenderer::Impl {
-    Impl(vk::PhysicalDevice adapter, vk::Device logicalDevice, vk::Queue graphicsQueue,
+    Impl(vk::PhysicalDevice adapter, kinetik::rendering::PipelineCache& cache, vk::Queue graphicsQueue,
          std::uint32_t queueFamily, const std::filesystem::path& resourceDirectory)
-        : device{logicalDevice}, queue{graphicsQueue},
-          renderer{adapter, device, queue, queueFamily, format, renderLayout, resourceDirectory}
+        : device{cache.device()}, queue{graphicsQueue},
+          renderer{adapter, cache, queue, queueFamily, format, renderLayout, resourceDirectory}
     {
         constexpr auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc;
         image = device.createImageUnique({{}, vk::ImageType::e2D, format, {extent.width, extent.height, 1}, 1, 1,
@@ -199,9 +199,9 @@ struct ThumbnailRenderer::Impl {
     bool inFlight = false;
 };
 
-ThumbnailRenderer::ThumbnailRenderer(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
+ThumbnailRenderer::ThumbnailRenderer(vk::PhysicalDevice adapter, kinetik::rendering::PipelineCache& cache, vk::Queue queue,
                                      std::uint32_t queueFamily, const std::filesystem::path& resourceDirectory)
-    : impl_{std::make_unique<Impl>(adapter, device, queue, queueFamily, resourceDirectory)}
+    : impl_{std::make_unique<Impl>(adapter, cache, queue, queueFamily, resourceDirectory)}
 {}
 
 ThumbnailRenderer::~ThumbnailRenderer() = default;

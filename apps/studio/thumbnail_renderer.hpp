@@ -1,5 +1,7 @@
 #pragma once
 
+#include <kinetik/rendering/pipeline_cache.hpp>
+
 #include <kinetik/world/surface_finish.hpp>
 
 #include <QImage>
@@ -14,13 +16,13 @@ namespace kinetik::forge {
 struct CompiledGltfModel;
 }
 
-// Render-thread only. The renderer borrows the device and graphics queue.
+// Render-thread only. The renderer borrows the cache, device and graphics queue.
 // Keep them alive through destruction and serialize host access to the queue.
 class ThumbnailRenderer final {
 public:
     static constexpr int edge = 128;
 
-    ThumbnailRenderer(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
+    ThumbnailRenderer(vk::PhysicalDevice adapter, kinetik::rendering::PipelineCache& cache, vk::Queue queue,
                       std::uint32_t queueFamily, const std::filesystem::path& resourceDirectory);
     ~ThumbnailRenderer();
     ThumbnailRenderer(const ThumbnailRenderer&) = delete;

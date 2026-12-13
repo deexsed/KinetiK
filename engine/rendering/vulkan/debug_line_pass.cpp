@@ -14,11 +14,12 @@ static_assert(sizeof(DebugVertex) % 4 == 0);
 
 } // namespace
 
-ColorPass::ColorPass(vk::PhysicalDevice adapter, vk::Device device, vk::RenderPass renderPass,
+ColorPass::ColorPass(vk::PhysicalDevice adapter, PipelineCache& cache, vk::RenderPass renderPass,
                      vk::SampleCountFlagBits samples, const std::filesystem::path& resourceDirectory, Mode mode)
     : primitiveSize_{mode == Mode::guides ? 2u : 3u},
-      vertices_{adapter, device, (mode == Mode::guides ? maxDebugVertices : maxEffectVertices) * sizeof(DebugVertex)}
+      vertices_{adapter, cache.device(), (mode == Mode::guides ? maxDebugVertices : maxEffectVertices) * sizeof(DebugVertex)}
 {
+    const auto device = cache.device();
     const vk::PushConstantRange constants{vk::ShaderStageFlagBits::eVertex, 0, sizeof(std::array<float, 16>)};
     pipelineLayout_ = device.createPipelineLayoutUnique({{}, {}, constants});
     const auto vertex = loadShader(device, resourceDirectory, "debug-line.vs.spv");
@@ -47,9 +48,8 @@ ColorPass::ColorPass(vk::PhysicalDevice adapter, vk::Device device, vk::RenderPa
     const vk::PipelineColorBlendStateCreateInfo blend{{}, false, vk::LogicOp::eCopy, blendAttachment};
     const std::array states{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
     const vk::PipelineDynamicStateCreateInfo dynamic{{}, states};
-    pipeline_ = device.createGraphicsPipelineUnique(
-        {}, {{}, stages, &vertexInput, &assembly, nullptr, &viewport, &rasterization,
-             &multisample, &depth, &blend, &dynamic, *pipelineLayout_, renderPass}).value;
+    pipeline_ = cache.create({{}, stages, &vertexInput, &assembly, nullptr, &viewport, &rasterization,
+             &multisample, &depth, &blend, &dynamic, *pipelineLayout_, renderPass});
 }
 
 void ColorPass::recordUpload(vk::CommandBuffer commands, std::span<const DebugVertex> vertices) const

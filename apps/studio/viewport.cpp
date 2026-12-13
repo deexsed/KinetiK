@@ -112,7 +112,8 @@ public:
           queueFamily_{graphicsQueueFamily(window)},
           queue_{graphicsQueue(window, device_, queueFamily_)},
           resourceDirectory_{resourceDirectory},
-          renderer_{adapter_, device_, queue_, queueFamily_, colorFormat, sampleLayout, resourceDirectory},
+          pipelineCache_{device_},
+          renderer_{adapter_, pipelineCache_, queue_, queueFamily_, colorFormat, sampleLayout, resourceDirectory},
           imageNode_{window.createImageNode()}
     {
         if (adapter_.getProperties().apiVersion < VK_API_VERSION_1_3) {
@@ -420,7 +421,7 @@ private:
             try {
                 if (!thumbnailRenderer_) {
                     thumbnailRenderer_ = std::make_unique<ThumbnailRenderer>(
-                        adapter_, device_, queue_, queueFamily_, resourceDirectory_);
+                        adapter_, pipelineCache_, queue_, queueFamily_, resourceDirectory_);
                 }
                 if (!thumbnailRenderer_->start(thumbnailModel_, thumbnailFinish_)) {
                     complete({});
@@ -491,6 +492,7 @@ private:
     std::uint32_t queueFamily_;
     vk::Queue queue_;
     std::filesystem::path resourceDirectory_;
+    kinetik::rendering::PipelineCache pipelineCache_;
     TriangleRenderer renderer_;
     std::unique_ptr<OffscreenTarget> target_;
     std::unique_ptr<QSGImageNode> imageNode_;

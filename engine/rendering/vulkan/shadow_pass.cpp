@@ -59,10 +59,11 @@ vk::UniqueRenderPass createDepthPass(vk::Device device)
 
 } // namespace
 
-ShadowPass::ShadowPass(vk::PhysicalDevice adapter, vk::Device device, const std::filesystem::path& resourceDirectory,
+ShadowPass::ShadowPass(vk::PhysicalDevice adapter, PipelineCache& cache, const std::filesystem::path& resourceDirectory,
                        std::uint32_t resolution)
     : extent_{resolution, resolution}
 {
+    const auto device = cache.device();
     checkSupport(adapter, resolution);
     image_ = device.createImageUnique({{}, vk::ImageType::e2D, format, {resolution, resolution, 1}, 1, 1,
                                        samples, vk::ImageTiling::eOptimal, usage});
@@ -121,9 +122,8 @@ ShadowPass::ShadowPass(vk::PhysicalDevice adapter, vk::Device device, const std:
     raster.depthBiasSlopeFactor = 1.75f;
     const vk::PipelineMultisampleStateCreateInfo multisample{{}, samples};
     const vk::PipelineDepthStencilStateCreateInfo depth{{}, true, true, vk::CompareOp::eLess};
-    pipeline_ = device.createGraphicsPipelineUnique(
-        {}, {{}, stage, &input, &assembly, nullptr, &viewportState, &raster,
-             &multisample, &depth, nullptr, nullptr, *pipelineLayout_, *pass_}).value;
+    pipeline_ = cache.create({{}, stage, &input, &assembly, nullptr, &viewportState, &raster,
+             &multisample, &depth, nullptr, nullptr, *pipelineLayout_, *pass_});
 }
 
 void ShadowPass::begin(vk::CommandBuffer commands) const
