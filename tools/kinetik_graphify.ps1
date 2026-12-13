@@ -47,7 +47,7 @@ try {
     $staging = New-Item -ItemType Directory -Path (Join-Path $outputDirectory.FullName ([guid]::NewGuid()))
     try {
         $corpus = Join-Path $staging.FullName 'source'
-        $paths = ((git ls-files --cached --others --exclude-standard -z -- apps engine game studio backend tests tools) -join "`n") -split "`0"
+        $paths = ((git ls-files --cached --others --exclude-standard -z -- apps engine game studio backend contracts tests tools) -join "`n") -split "`0"
         foreach ($relativePath in ($paths | Sort-Object -Unique)) {
             if ($relativePath -cnotmatch '\.(c|cc|cpp|cxx|h|hh|hpp|hxx)$') {
                 continue

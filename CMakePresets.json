@@ -71,6 +71,15 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "KINETIK_SANITIZERS": "ON"
       }
+    },
+    {
+      "name": "linux-backend-release",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "KINETIK_BACKEND": "ON"
+      },
+      "binaryDir": "${sourceDir}/builds/${presetName}"
     }
   ],
   "buildPresets": [
@@ -89,6 +98,10 @@
     {
       "name": "linux-server-sanitize",
       "configurePreset": "linux-server-sanitize"
+    },
+    {
+      "name": "linux-backend-release",
+      "configurePreset": "linux-backend-release"
     }
   ],
   "testPresets": [
@@ -125,6 +138,16 @@
     {
       "name": "linux-server-sanitize",
       "configurePreset": "linux-server-sanitize",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "linux-backend-release",
+      "configurePreset": "linux-backend-release",
       "output": {
         "outputOnFailure": true
       },
