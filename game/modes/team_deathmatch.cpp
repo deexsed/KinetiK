@@ -1,20 +1,19 @@
 #include <kinetik/game/team_deathmatch.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <stdexcept>
 
 namespace kinetik::game {
-namespace {
-using namespace std::chrono_literals;
 
-void validate(MatchConfig config)
+void MatchConfig::validate() const
 {
-    if (config.duration < 1s || config.duration > 1h || !config.scoreLimit || config.scoreLimit > 1000 ||
-        config.respawnDelay < 1s || config.respawnDelay > 10min) {
+    using namespace std::chrono_literals;
+    if (duration < 1s || duration > 1h || !scoreLimit || scoreLimit > 1000 ||
+        respawnDelay < 1s || respawnDelay > 10min) {
         throw std::invalid_argument{"TDM requires duration 1..3600 s, score limit 1..1000 and respawn 1..600 s"};
     }
 }
-} // namespace
 
 MatchConfig MatchConfig::parse(std::string_view argument)
 {
@@ -34,14 +33,14 @@ MatchConfig MatchConfig::parse(std::string_view argument)
     }
     const MatchConfig config{std::chrono::seconds{values[0]}, static_cast<std::uint16_t>(values[1]),
                              std::chrono::seconds{values[2]}};
-    validate(config);
+    config.validate();
     return config;
 }
 
 TeamDeathmatch::TeamDeathmatch(MatchConfig config, std::span<const SeatId> seats)
     : config_{config}, remaining_{config.duration}
 {
-    validate(config);
+    config_.validate();
     if (seats.size() < 2 || seats.size() > 16) throw std::invalid_argument{"TDM requires 2..16 vehicles"};
     SeatId previous = 0;
     for (const auto id : seats) {
@@ -65,15 +64,17 @@ bool TeamDeathmatch::active(SeatId id) const noexcept
 bool TeamDeathmatch::damage(SeatId source, SeatId target, unsigned amount) noexcept
 {
     if (!amount || !active(source) || !active(target)) return false;
-    const auto team = players_.at(source).team;
+    auto& attacker = players_.at(source);
     auto& victim = players_.at(target);
-    if (team == victim.team) return false;
-    if (amount < victim.health) {
-        victim.health = static_cast<std::uint8_t>(victim.health - amount);
-    } else {
-        victim.health = 0;
+    if (attacker.team == victim.team) return false;
+
+    const auto removed = std::min(amount, static_cast<unsigned>(victim.health));
+    victim.health = static_cast<std::uint8_t>(victim.health - removed);
+    attacker.damageDealt += removed;
+    if (!victim.health) {
+        ++attacker.kills;
         victim.respawnIn = config_.respawnDelay;
-        if (++scores_[team] == config_.scoreLimit) phase_ = Phase::finished;
+        if (++scores_[attacker.team] == config_.scoreLimit) phase_ = Phase::finished;
     }
     return true;
 }

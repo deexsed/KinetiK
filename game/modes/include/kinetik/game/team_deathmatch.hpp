@@ -18,6 +18,7 @@ struct MatchConfig {
     // Decimal duration seconds, score limit and respawn seconds separated by commas.
     // Invalid or out-of-range arguments throw std::invalid_argument.
     [[nodiscard]] static MatchConfig parse(std::string_view argument);
+    void validate() const;
 };
 
 enum class Phase { waiting, playing, finished };
@@ -28,6 +29,8 @@ struct Player {
     std::uint8_t health{100};
     core::SimulationTicks respawnIn{};
     std::uint16_t life{}; // Number of successful respawns in this match.
+    std::uint16_t kills{};
+    std::uint32_t damageDealt{}; // Actual HP removed from opposing players.
 };
 
 // Single authoritative simulation thread. The roster is copied in canonical seat
@@ -37,6 +40,7 @@ public:
     TeamDeathmatch(MatchConfig config, std::span<const SeatId> seats);
 
     [[nodiscard]] Phase phase() const noexcept { return phase_; }
+    [[nodiscard]] const MatchConfig& config() const noexcept { return config_; }
     [[nodiscard]] core::SimulationTicks remaining() const noexcept { return remaining_; }
     [[nodiscard]] std::uint16_t scoreLimit() const noexcept { return config_.scoreLimit; }
     [[nodiscard]] const auto& scores() const noexcept { return scores_; }

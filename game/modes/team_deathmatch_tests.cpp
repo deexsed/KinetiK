@@ -33,6 +33,10 @@ void configuration()
     const auto settings = MatchConfig::parse("3600,1000,600");
     check(settings.duration.count() == 216000 && settings.scoreLimit == 1000 &&
           settings.respawnDelay.count() == 36000, "Configuration units");
+    rejects([] { MatchConfig{SimulationTicks{59}, 2, SimulationTicks{60}}.validate(); });
+    const TeamDeathmatch match{settings, std::array<SeatId, 2>{1, 2}};
+    check(match.config().duration == settings.duration && match.config().scoreLimit == settings.scoreLimit &&
+          match.config().respawnDelay == settings.respawnDelay, "Match did not expose its configuration");
     rejects([&] { TeamDeathmatch{settings, std::array<SeatId, 1>{1}}; });
     rejects([&] { TeamDeathmatch{settings, std::array<SeatId, 2>{0, 2}}; });
     rejects([&] { TeamDeathmatch{settings, std::array<SeatId, 2>{1, 1}}; });
@@ -41,20 +45,26 @@ void configuration()
 
 void scoring()
 {
-    TeamDeathmatch match{MatchConfig::parse("10,2,1"), std::array<SeatId, 3>{2, 7, 15}};
+    TeamDeathmatch match{MatchConfig::parse("10,2,1"), std::array<SeatId, 4>{2, 7, 15, 20}};
+    const auto& attacker = match.players().at(2);
     const auto& victim = match.players().at(7);
+    const auto& ally = match.players().at(15);
     auto unexpected = [](SeatId) -> bool { throw std::runtime_error{"Unexpected spawn request"}; };
     match.advance(unexpected);
     check(match.phase() == Phase::waiting && match.remaining().count() == 600 &&
-          !match.damage(2, 7, 100) && victim.life == 0, "Waiting changed game state");
+          !match.damage(2, 7, 100) && victim.life == 0 && !attacker.damageDealt && !attacker.kills,
+          "Waiting changed game state");
     match.start();
     check(!match.damage(2, 2, 10) && !match.damage(2, 15, 100) && !match.damage(1, 7, 10) &&
           !match.damage(2, 3, 10) && !match.damage(2, 7, 0), "Invalid event affected game state");
-    check(match.damage(2, 7, 40) && victim.health == 60 && match.scores()[0] == 0 && victim.life == 0,
+    check(match.damage(2, 7, 40) && victim.health == 60 && match.scores()[0] == 0 && victim.life == 0 &&
+          attacker.damageDealt == 40 && !attacker.kills,
           "Nonfatal damage");
-    check(match.damage(15, 7, 60) && !match.active(7) && !victim.health && match.scores()[0] == 1 &&
-          victim.respawnIn.count() == 60 && victim.life == 0, "Team score or spawn deadline");
-    check(!match.damage(2, 7, 100) && !match.damage(7, 2, 100), "Dead seat participated");
+    check(match.damage(15, 7, 80) && !match.active(7) && !victim.health && match.scores()[0] == 1 &&
+          victim.respawnIn.count() == 60 && victim.life == 0 && ally.damageDealt == 60 && ally.kills == 1 &&
+          attacker.damageDealt == 40 && !attacker.kills, "Overkill or attribution changed individual stats");
+    check(!match.damage(15, 7, 80) && !match.damage(7, 2, 100) && ally.damageDealt == 60 && ally.kills == 1 &&
+          !victim.damageDealt && !victim.kills, "Repeated lethal hit or input from a dead player changed stats");
     for (int i = 0; i < 59; ++i) match.advance(unexpected);
     check(victim.respawnIn.count() == 1 && !match.active(7) && victim.life == 0, "Early respawn");
     match.advance([](SeatId id) { check(id == 7, "Wrong spawn"); return false; });
@@ -62,12 +72,14 @@ void scoring()
     match.advance([](SeatId id) { return id == 7; });
     check(match.active(7) && victim.health == 100 && !victim.respawnIn.count() && victim.life == 1, "Respawn failed");
     check(match.damage(2, 7, std::numeric_limits<unsigned>::max()) && match.phase() == Phase::finished &&
-          match.scores()[0] == 2 && match.scores()[1] == 0, "Score limit");
+          match.scores()[0] == 2 && match.scores()[1] == 0 && attacker.damageDealt == 140 && attacker.kills == 1,
+          "Score limit or lethal damage accounting");
     const auto time = match.remaining();
     match.start();
     match.advance(unexpected);
-    check(!match.damage(2, 7, 100) && match.phase() == Phase::finished && match.remaining() == time && victim.life == 1,
-          "Finished match restarted");
+    check(!match.damage(2, 20, 100) && !match.damage(2, 7, 100) && match.phase() == Phase::finished &&
+          match.remaining() == time && victim.life == 1 && attacker.damageDealt == 140 && attacker.kills == 1 &&
+          ally.damageDealt == 60 && ally.kills == 1, "Finished match changed its results");
 }
 
 void consecutiveRespawns()
@@ -83,6 +95,22 @@ void consecutiveRespawns()
         check(victim.life == previous + 1 && victim.health == 100 && victim.team == 1 && match.players().at(1).life == 0,
               "Successful respawn did not advance exactly one player's life");
     }
+}
+
+void statisticsSurviveRespawn()
+{
+    TeamDeathmatch match{MatchConfig::parse("10,3,1"), std::array<SeatId, 3>{1, 2, 3}};
+    const auto& player = match.players().at(1);
+    match.start();
+    check(match.damage(1, 2, 100), "Player did not score its first kill");
+    for (int i = 0; i < 60; ++i) match.advance([](SeatId) { return true; });
+    check(match.damage(2, 1, 100) && !player.health && player.damageDealt == 100 && player.kills == 1,
+          "Death changed individual stats");
+    for (int i = 0; i < 60; ++i) match.advance([](SeatId) { return true; });
+    check(player.health == 100 && player.life == 1 && player.damageDealt == 100 && player.kills == 1,
+          "Respawn changed individual stats");
+    check(match.damage(1, 2, 100) && player.damageDealt == 200 && player.kills == 2,
+          "A player could not add to their stats after respawning");
 }
 
 void timeout()
@@ -105,6 +133,7 @@ int main() try {
     configuration();
     scoring();
     consecutiveRespawns();
+    statisticsSurviveRespawn();
     timeout();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
