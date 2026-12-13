@@ -3,6 +3,7 @@
 #include <kinetik/forge/gltf_mesh.hpp>
 #include <kinetik/forge/gltf_texture.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -10,7 +11,42 @@
 
 namespace kinetik::forge {
 
-CompiledGltfModel compileGltfVisual(const PreparedGltfModel& source)
+std::vector<std::byte> GltfTextureCache::compile(std::span<const std::byte> source, serialization::TextureRole role,
+                                                 std::optional<std::span<const std::byte>> occlusion)
+{
+    if (occlusion && (occlusion->empty() || role != serialization::TextureRole::metallicRoughness)) {
+        throw std::runtime_error{"ORM packing requires metallic/roughness and a non-empty occlusion source"};
+    }
+    const auto ao = occlusion.value_or(std::span<const std::byte>{});
+    const auto hit = std::ranges::find_if(entries_, [&](const Entry& entry) {
+        return entry.role == role && std::ranges::equal(entry.source, source) && std::ranges::equal(entry.occlusion, ao);
+    });
+    if (hit != entries_.end()) {
+        entries_.splice(entries_.begin(), entries_, hit);
+        ++hits_;
+        return hit->encoded;
+    }
+
+    auto encoded = occlusion ? compileGltfOrm(source, ao) : compileGltfTexture(source, role);
+    ++encodes_;
+    // The compiler has bounded all three sizes. Oversized results still
+    // belong to the caller but must not displace reusable entries.
+    if (entryLimit_ && source.size() + ao.size() + encoded.size() <= byteLimit_) {
+        Entry entry{role, {source.begin(), source.end()}, {ao.begin(), ao.end()}, encoded};
+        const auto bytes = entry.bytes();
+        if (bytes <= byteLimit_) {
+            entries_.push_front(std::move(entry));
+            retainedBytes_ += bytes;
+            while (entries_.size() > entryLimit_ || retainedBytes_ > byteLimit_) {
+                retainedBytes_ -= entries_.back().bytes();
+                entries_.pop_back();
+            }
+        }
+    }
+    return encoded;
+}
+
+CompiledGltfModel compileGltfVisual(const PreparedGltfModel& source, GltfTextureCache& textures)
 {
     auto model = source.compileVisual();
     const auto files = source.dependencies();
@@ -49,8 +85,9 @@ CompiledGltfModel compileGltfVisual(const PreparedGltfModel& source)
     const auto compile = [&](std::uint32_t index) {
         if (compiled[index]) return *compiled[index];
         const auto role = sources[index].role;
-        auto bytes = partner[index] ? compileGltfOrm(encoded(index), encoded(*partner[index]))
-                                    : compileGltfTexture(encoded(index), role);
+        std::optional<std::span<const std::byte>> occlusion;
+        if (partner[index]) occlusion = encoded(*partner[index]);
+        auto bytes = textures.compile(encoded(index), role, occlusion);
         if (bytes.size() > remaining) {
             throw std::runtime_error{"Compiled glTF textures exceed the per-model byte budget"};
         }

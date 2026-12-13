@@ -37,7 +37,8 @@ struct CompiledMesh {
     bool reused;
 };
 
-CompiledMesh compileMesh(const fs::path& assetRoot, const fs::path& source, const fs::path& cache)
+CompiledMesh compileMesh(const fs::path& assetRoot, const fs::path& source, const fs::path& cache,
+                         kinetik::forge::GltfTextureCache& textures)
 {
     const auto input = kinetik::forge::prepareGltfModel(assetRoot, source);
     std::vector<std::span<const std::byte>> inputs;
@@ -52,7 +53,7 @@ CompiledMesh compileMesh(const fs::path& assetRoot, const fs::path& source, cons
         }
     }
 
-    auto model = kinetik::forge::compileGltfVisual(input);
+    auto model = kinetik::forge::compileGltfVisual(input, textures);
     std::ostringstream stream{std::ios::binary};
     writeMesh(stream, model.mesh);
     const auto text = stream.view();
@@ -112,6 +113,7 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
     fs::create_directories(textureDir);
     fs::create_directories(serverDir);
     std::map<MapTexture, std::uint32_t> textureIds;
+    kinetik::forge::GltfTextureCache textures;
     std::set<Revision> writtenTextures;
     auto remaining = maxMapClientResourceBytes;
     const auto consume = [&](std::size_t bytes) {
@@ -125,7 +127,7 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
         if (!asset) {
             throw std::runtime_error{"Scene references a missing mesh " + uuidString(id)};
         }
-        auto model = compileMesh(assetRoot, asset->source, cache);
+        auto model = compileMesh(assetRoot, asset->source, cache, textures);
         reused += model.reused;
         auto& visual = model.visual;
         consume(visual.mesh.size());
@@ -189,7 +191,8 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
     writeKpak(serverDir, output.file() / "linux-server.kpak", MapTarget::server, KpakCodec::zstd);
     output.publish();
     std::clog << "meshes_rebuilt=" << meshIds.size() - reused << " meshes_reused=" << reused
-              << " textures=" << client.textures.size() << '\n';
+              << " textures=" << client.textures.size() << " texture_encodes=" << textures.encodes()
+              << " texture_cache_hits=" << textures.hits() << '\n';
     return revision;
 }
 

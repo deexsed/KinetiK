@@ -89,7 +89,7 @@ public:
         }
 
         Visual visual{revision, std::make_shared<const kinetik::forge::CompiledGltfModel>(
-                                    kinetik::forge::compileGltfVisual(prepared))};
+                                    kinetik::forge::compileGltfVisual(prepared, textures_))};
         const auto bytes = modelBytes(*visual.model);
         if (bytes <= maxBytes) {
             while (entries_.size() >= maxEntries || retainedBytes_ > maxBytes - bytes) {
@@ -105,6 +105,7 @@ public:
 private:
     static constexpr std::size_t maxEntries = 64;
     static constexpr std::size_t maxBytes = 192 * 1024 * 1024;
+    kinetik::forge::GltfTextureCache textures_;
     std::list<Visual> entries_;
     std::size_t retainedBytes_{};
 };

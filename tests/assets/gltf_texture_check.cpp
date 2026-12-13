@@ -131,6 +131,7 @@ void rejects(const auto& operation)
 void checkOrm(const std::filesystem::path& fixture, const std::filesystem::path& root)
 {
     using Json = nlohmann::json;
+    kinetik::forge::GltfTextureCache cache;
     std::filesystem::create_directories(root);
     const auto write = [&](const char* file, unsigned edge, Pixel color) {
         const auto bytes = sourceImage(false, edge, edge, [=](auto, auto) { return color; });
@@ -164,7 +165,7 @@ void checkOrm(const std::filesystem::path& fixture, const std::filesystem::path&
         out << scene;
         out.close();
         require(out.good(), "Failed to write ORM scene");
-        return kinetik::forge::compileGltfVisual(kinetik::forge::prepareGltfModel(root, "orm.gltf"));
+        return kinetik::forge::compileGltfVisual(kinetik::forge::prepareGltfModel(root, "orm.gltf"), cache);
     };
     constexpr auto mr = static_cast<std::size_t>(TextureRole::metallicRoughness);
     constexpr auto ao = static_cast<std::size_t>(TextureRole::occlusion);
@@ -177,6 +178,7 @@ void checkOrm(const std::filesystem::path& fixture, const std::filesystem::path&
     require(pixel[0] > 22 && pixel[0] < 42 && pixel[1] > 90 && pixel[1] < 110 &&
                 pixel[2] > 170 && pixel[2] < 190, "Linear ORM lost R, G or B during KTX2 compression");
     const auto separate = build({2, 1});
+    require(cache.encodes() == 2 && cache.hits() == 1, "Different models re-encoded the same ORM inputs");
     require(separate.textures.size() == 2 && separate.materials.at(0).textures[ao] == 1 &&
                 !separate.materials.at(1).textures[ao] && separate.textures[0].bytes == packed.textures[0].bytes &&
                 separate.textures[1].role == TextureRole::occlusion &&
@@ -187,6 +189,53 @@ void checkOrm(const std::filesystem::path& fixture, const std::filesystem::path&
                 !shared.materials.at(1).textures[ao] && finalMip(shared.textures[0].bytes, 4, 4, false)[0] > 230 &&
                 finalMip(shared.textures[1].bytes, 4, 4, false)[0] < 42,
             "One material overwrote a different material's authored ORM");
+    write("ao.png", 4, {140, 255, 0, 255});
+    const auto changedAo = build({1});
+    require(cache.encodes() == 5 && finalMip(changedAo.textures.at(0).bytes, 4, 4, false)[0] > 130,
+            "Replacing AO retained stale packed occlusion");
+    write("mr.png", 4, {240, 200, 180, 255});
+    const auto changedMr = build({1});
+    require(cache.encodes() == 6 && finalMip(changedMr.textures.at(0).bytes, 4, 4, false)[1] > 190,
+            "Replacing metallic/roughness retained stale packed roughness");
+    const auto standalone = build({-1});
+    require(cache.encodes() == 7 && finalMip(standalone.textures.at(0).bytes, 4, 4, false)[0] > 230,
+            "Metallic/roughness without AO reused a paired result");
+}
+
+void checkTextureCache(const std::vector<std::byte>& source, const std::vector<std::byte>& expected)
+{
+    using kinetik::forge::GltfTextureCache;
+    constexpr auto color = TextureRole::baseColor;
+    constexpr auto emission = TextureRole::emissive;
+    GltfTextureCache cache{2};
+    auto input = source;
+    auto output = cache.compile(input, color);
+    input[0] ^= std::byte{1};
+    output[0] ^= std::byte{1};
+    rejects([&] { static_cast<void>(cache.compile(input, color)); });
+    rejects([&] { static_cast<void>(cache.compile(source, color, source)); });
+    rejects([&] { static_cast<void>(cache.compile(source, TextureRole::metallicRoughness, std::span<const std::byte>{})); });
+    require(cache.compile(source, color) == expected && cache.hits() == 1 && cache.encodes() == 1,
+            "Texture cache borrowed mutable bytes or retained an invalid result");
+    static_cast<void>(cache.compile(source, emission));
+    require(cache.encodes() == 2 && cache.hits() == 1, "A texture was reused under a different role");
+    static_cast<void>(cache.compile(source, color));
+    static_cast<void>(cache.compile(source, TextureRole::occlusion));
+    require(cache.compile(source, color) == expected && cache.hits() == 3 && cache.encodes() == 3,
+            "Entry limit evicted the most recently used texture");
+    static_cast<void>(cache.compile(source, emission));
+    require(cache.encodes() == 4, "Entry limit did not evict the oldest texture");
+
+    GltfTextureCache bounded{8, source.size() + expected.size()};
+    static_cast<void>(bounded.compile(source, color));
+    static_cast<void>(bounded.compile(source, color));
+    static_cast<void>(bounded.compile(source, emission));
+    static_cast<void>(bounded.compile(source, color));
+    require(bounded.hits() == 1 && bounded.encodes() == 3, "Texture byte budget did not evict an older entry");
+    GltfTextureCache undersized{8, expected.size()};
+    static_cast<void>(undersized.compile(source, color));
+    require(undersized.compile(source, color) == expected && undersized.encodes() == 2 && undersized.hits() == 0,
+            "Source bytes were omitted from the budget or oversized textures were dropped");
 }
 
 } // namespace
@@ -201,6 +250,7 @@ int wmain(int argc, wchar_t** argv) try
         return Pixel{sample, sample, sample, sample};
     });
     const auto encodedColor = compileGltfTexture(checker, TextureRole::baseColor);
+    checkTextureCache(checker, encodedColor);
     require(encodedColor == compileGltfTexture(checker, TextureRole::baseColor), "KTX2 output is not deterministic");
     const auto color = finalMip(encodedColor, 4, 4, true);
     const auto linear = finalMip(compileGltfTexture(checker, TextureRole::metallicRoughness), 4, 4, false);
