@@ -42,9 +42,9 @@ std::vector<std::byte> readTextureBytes(const std::filesystem::path& path)
     return std::move(*bytes);
 }
 
-vk::Extent3D mipExtent(const ktxTexture2& image, std::uint32_t level)
+vk::Extent3D mipExtent(vk::Extent2D base, std::uint32_t level)
 {
-    return {std::max(1u, image.baseWidth >> level), std::max(1u, image.baseHeight >> level), 1};
+    return {std::max(1u, base.width >> level), std::max(1u, base.height >> level), 1};
 }
 
 std::size_t uastcImageBytes(const ktxTexture2& image)
@@ -53,7 +53,7 @@ std::size_t uastcImageBytes(const ktxTexture2& image)
     constexpr std::size_t blockBytes = 16;
     std::size_t bytes = 0;
     for (std::uint32_t level = 0; level < image.numLevels; ++level) {
-        const auto extent = mipExtent(image, level);
+        const auto extent = mipExtent({image.baseWidth, image.baseHeight}, level);
         const auto blocksWide = (extent.width + blockWidth - 1) / blockWidth;
         const auto blocksHigh = (extent.height + blockWidth - 1) / blockWidth;
         bytes += blocksWide * blocksHigh * blockBytes;
@@ -104,7 +104,7 @@ KtxTexture loadTexture(std::span<const std::byte> bytes, TextureTransfer transfe
     validateTransfer(image, transfer);
     std::size_t decodedBytes = 0;
     for (std::uint32_t level = 0; level < image.numLevels; ++level) {
-        const auto extent = mipExtent(image, level);
+        const auto extent = mipExtent({image.baseWidth, image.baseHeight}, level);
         decodedBytes += bytesPerTexel * extent.width * extent.height;
     }
     if (decodedBytes > decodedByteBudget) {
@@ -123,25 +123,40 @@ KtxTexture loadTexture(std::span<const std::byte> bytes, TextureTransfer transfe
     return texture;
 }
 
-std::vector<vk::BufferImageCopy> mipCopies(ktxTexture2& source)
-{
-    std::vector<vk::BufferImageCopy> regions;
-    regions.reserve(source.numLevels);
-    for (std::uint32_t level = 0; level < source.numLevels; ++level) {
-        const auto extent = mipExtent(source, level);
-        ktx_size_t offset{};
-        checkKtx(ktxTexture2_GetImageOffset(&source, level, 0, 0, &offset), "Cannot locate KTX2 mip level");
-        if (offset % bytesPerTexel != 0 || offset > source.dataSize ||
-            bytesPerTexel * extent.width * extent.height > source.dataSize - offset) {
-            throw std::runtime_error{"Transcoded KTX2 mip level is outside the image data"};
-        }
-        regions.emplace_back(offset, 0, 0, vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, level, 0, 1},
-                             vk::Offset3D{}, extent);
-    }
-    return regions;
-}
-
 } // namespace
+
+detail::TextureMipUpload detail::planTextureUpload(vk::Extent2D base, std::span<const std::size_t> offsets,
+                                                   std::size_t decodedBytes, std::uint32_t maxTextureEdge)
+{
+    const auto longest = std::max(base.width, base.height);
+    if (!base.width || !base.height || longest > maxTextureDimension || offsets.empty() ||
+        offsets.size() > static_cast<std::size_t>(std::bit_width(longest)) || !maxTextureEdge) {
+        throw std::invalid_argument{"Invalid KTX2 mip dimensions, count or texture quality limit"};
+    }
+    TextureMipUpload plan;
+    plan.regions.reserve(offsets.size());
+    // libktx stores transcoded RGBA8 levels contiguously, smallest first.
+    // Removing the largest levels leaves a prefix with unchanged byte offsets.
+    auto end = decodedBytes;
+    for (std::uint32_t level = 0; level < offsets.size(); ++level) {
+        const auto extent = mipExtent(base, level);
+        const auto size = bytesPerTexel * extent.width * extent.height;
+        if (size > end || offsets[level] != end - size) {
+            throw std::runtime_error{"Invalid transcoded KTX2 mip layout"};
+        }
+        end = offsets[level];
+        if (std::max(extent.width, extent.height) <= maxTextureEdge) {
+            const auto destination = static_cast<std::uint32_t>(plan.regions.size());
+            plan.regions.emplace_back(end, 0, 0,
+                vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, destination, 0, 1}, vk::Offset3D{}, extent);
+            plan.stagingBytes += size;
+        }
+    }
+    if (end != 0 || plan.regions.empty()) {
+        throw std::runtime_error{"KTX2 has no valid mip chain for the requested texture quality"};
+    }
+    return plan;
+}
 
 ColorTexture::ColorTexture(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
                            std::uint32_t queueFamily, const std::filesystem::path& file)
@@ -150,14 +165,19 @@ ColorTexture::ColorTexture(vk::PhysicalDevice adapter, vk::Device device, vk::Qu
 
 ColorTexture::ColorTexture(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
                            std::uint32_t queueFamily, std::span<const std::byte> bytes, TextureTransfer transfer,
-                           std::size_t decodedByteBudget)
+                           std::size_t decodedByteBudget, std::uint32_t maxTextureEdge)
 {
     const auto source = loadTexture(bytes, transfer, decodedByteBudget);
     const auto format = static_cast<vk::Format>(source->vkFormat);
-    const auto regions = mipCopies(*source);
-    const vk::Extent3D extent{source->baseWidth, source->baseHeight, 1};
-    upload(adapter, device, queue, queueFamily, format, extent, regions,
-           std::as_bytes(std::span{source->pData, source->dataSize}));
+    std::array<ktx_size_t, std::bit_width(maxTextureDimension)> offsets{};
+    for (std::uint32_t level = 0; level < source->numLevels; ++level) {
+        checkKtx(ktxTexture2_GetImageOffset(source.get(), level, 0, 0, &offsets[level]), "Cannot locate KTX2 mip level");
+    }
+    const auto plan = detail::planTextureUpload({source->baseWidth, source->baseHeight},
+        std::span{offsets}.first(source->numLevels), source->dataSize, maxTextureEdge);
+    decodedBytes_ = source->dataSize;
+    upload(adapter, device, queue, queueFamily, format, plan.regions.front().imageExtent, plan.regions,
+           std::as_bytes(std::span{source->pData, plan.stagingBytes}));
 }
 
 ColorTexture::ColorTexture(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
@@ -165,6 +185,7 @@ ColorTexture::ColorTexture(vk::PhysicalDevice adapter, vk::Device device, vk::Qu
 {
     const vk::Extent3D extent{1, 1, 1};
     const vk::BufferImageCopy region{0, 0, 0, {vk::ImageAspectFlagBits::eColor, 0, 0, 1}, {}, extent};
+    decodedBytes_ = texel.size();
     upload(adapter, device, queue, queueFamily, vk::Format::eR8G8B8A8Unorm, extent, {&region, 1}, texel);
 }
 
@@ -218,7 +239,6 @@ void ColorTexture::upload(vk::PhysicalDevice adapter, vk::Device device, vk::Que
     if (device.waitForFences(*completion, true, std::numeric_limits<std::uint64_t>::max()) != vk::Result::eSuccess) {
         throw std::runtime_error{"KTX2 texture upload did not complete"};
     }
-    decodedBytes_ = bytes.size();
 }
 
 } // namespace kinetik::rendering

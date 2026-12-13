@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 
@@ -17,15 +18,16 @@ struct QualitySettings {
     std::uint32_t decalLimit;
     std::uint32_t shadowResolution;
     float shadowRadiusMetres;
+    std::uint32_t maxTextureEdge;
 };
 
 [[nodiscard]] constexpr QualitySettings qualitySettings(Quality quality)
 {
     switch (quality) {
-    case Quality::low: return {240, 512, 32, 1024, 40};
-    case Quality::medium: return {160, 1024, 64, 2048, 64};
-    case Quality::high: return {96, 2048, 128, 2048, 80};
-    case Quality::ultra: return {48, 4096, 256, 4096, 120};
+    case Quality::low: return {240, 512, 32, 1024, 40, 1024};
+    case Quality::medium: return {160, 1024, 64, 2048, 64, 2048};
+    case Quality::high: return {96, 2048, 128, 2048, 80, 4096};
+    case Quality::ultra: return {48, 4096, 256, 4096, 120, std::numeric_limits<std::uint32_t>::max()};
     }
     throw std::invalid_argument{"Invalid quality profile"};
 }

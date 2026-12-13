@@ -55,3 +55,9 @@ target_link_libraries(kinetik-vulkan PUBLIC Vulkan::Vulkan kinetik-rendering-deb
 target_compile_definitions(kinetik-vulkan PRIVATE
     KINETIK_TRIANGLE_RESOURCES=u8"${shader_directory}")
 add_dependencies(kinetik-vulkan kinetik-triangle-shaders kinetik-triangle-mesh kinetik-triangle-albedo kinetik-triangle-materials)
+
+if(BUILD_TESTING)
+    add_executable(kinetik-texture-mip-tests "${PROJECT_SOURCE_DIR}/tests/rendering/texture_mips.cpp")
+    target_link_libraries(kinetik-texture-mip-tests PRIVATE kinetik-vulkan)
+    add_test(NAME rendering.texture-mips COMMAND kinetik-texture-mip-tests)
+endif()

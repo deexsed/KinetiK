@@ -588,7 +588,7 @@ detail::SolidMaterials TriangleRenderer::uploadMaterials(std::span<const seriali
                 if (!resource) {
                     resource = std::make_shared<ColorTexture>(adapter_, device_, queue_, queueFamily_, asset.bytes,
                         serialization::isColorTexture(role) ? TextureTransfer::srgb : TextureTransfer::linear,
-                        uploads.remainingTextureBytes);
+                        uploads.remainingTextureBytes, quality_.maxTextureEdge);
                     uploads.remainingTextureBytes -= resource->decodedBytes();
                 }
                 result.textures.push_back(resource);
