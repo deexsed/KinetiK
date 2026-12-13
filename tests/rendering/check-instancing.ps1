@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string] $BuildDirectory)
 
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '../..'
-$stage = Join-Path $root "temp/phase10/РЎРµС‚РєР° СЌРєР·РµРјРїР»СЏСЂРѕРІ $([guid]::NewGuid().ToString('N'))"
+$stage = Join-Path $root "temp/phase10/Сетка экземпляров $([guid]::NewGuid().ToString('N'))"
 $assets = Join-Path $stage 'assets'
 $null = New-Item -ItemType Directory -Path $assets
 foreach ($name in 'unit.gltf', 'unit.gltf.asset.meta') {
