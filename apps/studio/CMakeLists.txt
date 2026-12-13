@@ -39,6 +39,12 @@ qt_add_resources(kinetik-studio-spike "studio-spike"
           "${studio_logo}" "${studio_icon}" ${studio_icons})
 
 if(BUILD_TESTING)
+    add_executable(kinetik-render-alpha-check "${PROJECT_SOURCE_DIR}/tests/rendering/alpha_check.cpp"
+        thumbnail_renderer.cpp)
+    target_include_directories(kinetik-render-alpha-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(kinetik-render-alpha-check PRIVATE kinetik-vulkan kinetik-forge-texture
+        kinetik-rendering-camera Qt6::Gui)
+
     add_executable(kinetik-asset-browser-check "${PROJECT_SOURCE_DIR}/tests/studio/asset_browser.cpp")
     target_link_libraries(kinetik-asset-browser-check PRIVATE kinetik-studio-assets Qt6::Test)
     string(SHA256 assets_workspace "${CMAKE_CURRENT_BINARY_DIR}")
