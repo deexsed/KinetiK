@@ -12,6 +12,12 @@ $ErrorActionPreference = 'Stop'
 
 $root = Join-Path $PSScriptRoot "../../temp/phase10/benchmark/$Name"
 $package = Join-Path $root 'package'
+if (!$Headless) {
+    $cpu = Get-CimInstance Win32_Processor -Property Name | ForEach-Object { $_.Name.Trim() }
+    $memory = Get-CimInstance Win32_PhysicalMemory -Property Capacity | Measure-Object -Property Capacity -Sum
+    if (!$cpu -or !$memory.Sum) { throw 'Cannot determine benchmark CPU or installed RAM' }
+    $hardware = @{ Processor = $cpu -join ', '; InstalledRamBytes = [long]$memory.Sum }
+}
 $serverOptions = foreach ($seat in 1..16) {
     if ($seat % 2) { '--tracked' } else { '--wheeled' }
     '9d7417d0-9ce3-4793-83be-{0:d12}' -f $seat
@@ -33,6 +39,7 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
         $summary.SandboxSha256 = (Get-FileHash -LiteralPath $sandbox).Hash
         $summary.Quality = 'low'
         $summary.Resolution = '1920x1080'
+        $summary.Hardware = $hardware
         $partsFile = Get-Item -LiteralPath (Join-Path $package 'vehicle-parts.txt')
         if ($partsFile.LinkType -or $partsFile.PSIsContainer -or $partsFile.Length -gt 32KB) {
             throw 'Expected a regular vehicle part manifest'
@@ -57,6 +64,17 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
         Wait-SessionStage $view 120
         if (!$view.CopyOut.Wait(5000)) { throw 'Sandbox output did not drain' }
         $report = Read-NetworkLog "$logs/sandbox.out"
+        if ($report -cnotmatch '(?m)^gpu=(.+?) api=([0-9.]+) driver_raw=(\d+) ') {
+            throw 'Missing Vulkan device information'
+        }
+        $hardware.GraphicsDevice = $Matches[1]
+        $hardware.VulkanApi = $Matches[2]
+        $hardware.DriverRaw = [uint32]$Matches[3]
+        if ($report -cnotmatch '(?m)^swapchain=1920x1080 .+ present=(\S+) samples=(\d+)\s*$') {
+            throw 'Missing presentation mode or sample count'
+        }
+        $summary.PresentMode = $Matches[1]
+        $summary.Samples = [int]$Matches[2]
         foreach ($expected in 'swapchain=1920x1080 ', 'render_extent=1920x1080', 'frames=630 ', 'hidden_segments=8', 'validation_errors=0') {
             if (!$report.Contains($expected)) { throw "Missing $expected in Sandbox output" }
         }
