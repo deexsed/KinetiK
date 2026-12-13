@@ -173,6 +173,15 @@ void checkScenePicking()
     require(!pickSceneMesh(instances, projection, width, height, {-1.0, 250.0}),
             "Picking accepted a point outside the viewport");
 
+    const Mesh gap{
+        {{{-.8f, -.6f, .5f}}, {{-.4f, -.6f, .5f}}, {{-.4f, .6f, .5f}},
+         {{.4f, -.6f, .5f}}, {{.8f, -.6f, .5f}}, {{.4f, .6f, .5f}}},
+        {0, 1, 2, 3, 4, 5, 0, 4, 2}, {{0, 6, 0, {3, 0}}}};
+    const std::array withLod{ScenePickInstance{gap, identity, nearId}};
+    require(!pickSceneMesh(withLod, projection, width, height, {360.0, 250.0}) &&
+            pickSceneMesh(withLod, projection, width, height, {200.0, 250.0}) == nearId,
+            "A simplified level changed picking on the original mesh");
+
     const Mesh crossing{{{{-0.02f, -0.02f, -0.2f}}, {{0.02f, -0.02f, -0.2f}}, {{0.f, 0.02f, 0.002f}}},
                          {0, 1, 2}, {{0, 3}}};
     const std::array split{ScenePickInstance{crossing, identity, nearId}};

@@ -440,26 +440,11 @@ std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const Solid
         throw std::invalid_argument{"A solid mesh source is empty"};
     }
     const auto& mesh = *source.mesh;
-    if (mesh.vertices.empty() || mesh.vertices.size() > serialization::maxMeshVertices ||
-        mesh.indices.empty() || mesh.indices.size() > serialization::maxMeshIndices ||
-        mesh.primitives.empty() || mesh.primitives.size() > serialization::maxMeshPrimitives ||
-        !std::ranges::all_of(mesh.indices, [&](std::uint32_t index) { return index < mesh.vertices.size(); })) {
-        throw std::invalid_argument{"A solid mesh must contain valid indexed geometry"};
-    }
-
-    std::size_t nextIndex = 0;
+    serialization::validateMesh(mesh);
     for (const auto& primitive : mesh.primitives) {
-        if (primitive.firstIndex != nextIndex || primitive.indexCount == 0 || primitive.indexCount % 3 != 0 ||
-            primitive.indexCount > mesh.indices.size() - nextIndex) {
-            throw std::invalid_argument{"A solid mesh has an invalid triangle range"};
-        }
-        nextIndex += primitive.indexCount;
         if (primitive.materialSlot != serialization::noMeshMaterial && primitive.materialSlot >= source.materials.size()) {
             throw std::runtime_error{"Mesh primitive references a missing material"};
         }
-    }
-    if (nextIndex != mesh.indices.size()) {
-        throw std::invalid_argument{"Solid mesh primitives must cover the index list"};
     }
 
     if (source.materials.size() > serialization::maxMeshPrimitives) {

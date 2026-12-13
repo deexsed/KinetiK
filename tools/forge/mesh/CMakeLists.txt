@@ -6,10 +6,22 @@ FetchContent_Declare(cgltf
     SYSTEM)
 FetchContent_MakeAvailable(cgltf)
 
+# meshoptimizer 0.25 (MIT), offline mesh processing only.
+FetchContent_Declare(meshoptimizer
+    URL https://codeload.github.com/zeux/meshoptimizer/tar.gz/6daea4695c48338363b08022d2fb15deaef6ac09
+    URL_HASH SHA256=2b82cd0a414cfe239ce59bfd1a5ec5769030ae736be8098f3a58c2b5ba6644ad
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+    SYSTEM)
+block(SCOPE_FOR VARIABLES)
+    set(MESHOPT_INSTALL OFF)
+    FetchContent_MakeAvailable(meshoptimizer)
+endblock()
+
 add_library(kinetik-forge-gltf STATIC gltf_mesh.cpp)
 target_include_directories(kinetik-forge-gltf PUBLIC include)
 target_include_directories(kinetik-forge-gltf SYSTEM PRIVATE "${cgltf_SOURCE_DIR}")
-target_link_libraries(kinetik-forge-gltf PUBLIC kinetik-mesh-format PRIVATE kinetik-core nlohmann_json::nlohmann_json)
+target_link_libraries(kinetik-forge-gltf PUBLIC kinetik-mesh-format
+    PRIVATE kinetik-core nlohmann_json::nlohmann_json meshoptimizer)
 
 add_executable(kinetik-forge-mesh main.cpp)
 target_link_libraries(kinetik-forge-mesh PRIVATE kinetik-forge-gltf)

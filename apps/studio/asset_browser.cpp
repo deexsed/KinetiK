@@ -289,7 +289,7 @@ AssetBrowser::Result AssetBrowser::load(ModelCache& cache, const QUrl& root, con
         status = tr("Imported %1 (%2 vertices, %3 triangles).")
                      .arg(QString::fromStdWString(relative.generic_wstring()))
                      .arg(mesh.vertices.size())
-                     .arg(mesh.indices.size() / 3);
+                     .arg(mesh.triangleCount());
     }
     if (registry.assets().size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         return std::unexpected{tr("The asset folder contains too many assets.")};

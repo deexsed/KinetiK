@@ -19,7 +19,7 @@ constexpr std::array magic{std::byte{'K'}, std::byte{'M'}, std::byte{'S'}, std::
 constexpr std::size_t fieldSize = sizeof(std::uint32_t);
 constexpr auto headerSize = magic.size() + 4 * fieldSize;
 constexpr auto vertexSize = 12 * fieldSize;
-constexpr auto primitiveSize = 3 * fieldSize;
+constexpr auto primitiveSize = 5 * fieldSize;
 static_assert(maxMeshFileBytes == headerSize + vertexSize * maxMeshVertices +
     fieldSize * maxMeshIndices + primitiveSize * maxMeshPrimitives);
 constexpr std::uint32_t indicesPerTriangle = 3;
@@ -59,8 +59,11 @@ std::size_t payloadSize(std::size_t vertices, std::size_t indices, std::size_t p
     return vertices * vertexSize + indices * fieldSize + primitives * primitiveSize;
 }
 
+} // namespace
+
 void validateMesh(const Mesh& mesh)
 {
+    validateCounts(mesh.vertices.size(), mesh.indices.size(), mesh.primitives.size());
     for (const auto& vertex : mesh.vertices) {
         const auto finite = [](float value) { return std::isfinite(value); };
         if (!std::ranges::all_of(vertex.position, finite) || !std::ranges::all_of(vertex.texcoord, finite) ||
@@ -90,19 +93,42 @@ void validateMesh(const Mesh& mesh)
         throw std::runtime_error{"Mesh vertex index out of bounds"};
     }
     std::size_t nextIndex = 0;
+    std::vector<bool> usedByBase;
     for (const auto& primitive : mesh.primitives) {
         if (primitive.firstIndex != nextIndex || primitive.indexCount == 0 ||
             primitive.indexCount % indicesPerTriangle != 0 || primitive.indexCount > mesh.indices.size() - nextIndex) {
             throw std::runtime_error{"Invalid mesh primitive range"};
         }
         nextIndex += primitive.indexCount;
+        if (primitive.lodIndexCounts == std::array<std::uint32_t, 2>{}) {
+            continue;
+        }
+        usedByBase.resize(mesh.vertices.size());
+        const auto base = std::span{mesh.indices}.subspan(primitive.firstIndex, primitive.indexCount);
+        for (const auto index : base) {
+            usedByBase[index] = true;
+        }
+        auto previous = primitive.indexCount;
+        for (const auto count : primitive.lodIndexCounts) {
+            if (count && (count >= previous || count % indicesPerTriangle || count > mesh.indices.size() - nextIndex)) {
+                throw std::runtime_error{"Invalid mesh LOD range"};
+            }
+            for (const auto index : std::span{mesh.indices}.subspan(nextIndex, count)) {
+                if (!usedByBase[index]) {
+                    throw std::runtime_error{"Mesh LOD references a vertex outside the base primitive"};
+                }
+            }
+            previous = count;
+            nextIndex += count;
+        }
+        for (const auto index : base) {
+            usedByBase[index] = false;
+        }
     }
     if (nextIndex != mesh.indices.size()) {
         throw std::runtime_error{"Mesh primitive ranges must cover all indices"};
     }
 }
-
-} // namespace
 
 Mesh readMesh(std::istream& input)
 {
@@ -146,7 +172,8 @@ Mesh readMesh(std::istream& input)
         index = takeU32(remaining);
     }
     for (auto& primitive : mesh.primitives) {
-        primitive = {takeU32(remaining), takeU32(remaining), takeU32(remaining)};
+        primitive = {takeU32(remaining), takeU32(remaining), takeU32(remaining),
+                     {takeU32(remaining), takeU32(remaining)}};
     }
     validateMesh(mesh);
     return mesh;
@@ -154,7 +181,6 @@ Mesh readMesh(std::istream& input)
 
 void writeMesh(std::ostream& output, const Mesh& mesh)
 {
-    validateCounts(mesh.vertices.size(), mesh.indices.size(), mesh.primitives.size());
     validateMesh(mesh);
     std::vector<std::byte> bytes;
     bytes.reserve(headerSize + payloadSize(mesh.vertices.size(), mesh.indices.size(), mesh.primitives.size()));
@@ -181,6 +207,9 @@ void writeMesh(std::ostream& output, const Mesh& mesh)
         appendU32(bytes, primitive.firstIndex);
         appendU32(bytes, primitive.indexCount);
         appendU32(bytes, primitive.materialSlot);
+        for (const auto count : primitive.lodIndexCounts) {
+            appendU32(bytes, count);
+        }
     }
     if (!output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
         throw std::runtime_error{"Cannot write the compiled mesh"};

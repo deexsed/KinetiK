@@ -23,7 +23,7 @@ const Mesh quad{
 };
 
 constexpr char goldenBytes[] =
-    "KMSH\x06\x00\x00\x00\x04\x00\x00\x00\x06\x00\x00\x00\x02\x00\x00\x00"
+    "KMSH\x07\x00\x00\x00\x04\x00\x00\x00\x06\x00\x00\x00\x02\x00\x00\x00"
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f"
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f"
     "\x00\x00\x80\x3f\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\xbf"
@@ -37,12 +37,13 @@ constexpr char goldenBytes[] =
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x3f"
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     "\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00"
-    "\x00\x00\x00\x00\x03\x00\x00\x00\x2a\x00\x00\x00\x03\x00\x00\x00\x03\x00\x00\x00\xff\xff\xff\xff";
+    "\x00\x00\x00\x00\x03\x00\x00\x00\x2a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    "\x03\x00\x00\x00\x03\x00\x00\x00\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00";
 constexpr std::string_view golden{goldenBytes, sizeof(goldenBytes) - 1};
 constexpr std::size_t verticesOffset = 20;
 constexpr std::size_t indicesOffset = verticesOffset + 4 * 48;
 constexpr std::size_t primitivesOffset = indicesOffset + 6 * 4;
-static_assert(golden.size() == primitivesOffset + 2 * 12);
+static_assert(golden.size() == primitivesOffset + 2 * 20);
 
 void require(bool condition, std::string_view message)
 {
@@ -89,9 +90,9 @@ int main() try
 {
     std::ostringstream output;
     writeMesh(output, quad);
-    require(output.view() == golden, "Encoded mesh bytes differ from the KMSH v6 contract");
+    require(output.view() == golden, "Encoded mesh bytes differ from the KMSH v7 contract");
     std::istringstream input{std::string{golden}};
-    require(readMesh(input) == quad, "KMSH v6 decoded a different mesh");
+    require(readMesh(input) == quad, "KMSH v7 decoded a different mesh");
 
     Mesh wideIndexMesh{{}, {0, 1, 65'536}, {{0, 3}}};
     wideIndexMesh.vertices.resize(65'537, quad.vertices[0]);
@@ -99,10 +100,10 @@ int main() try
     wideIndexMesh.vertices[65'536] = quad.vertices[2];
     std::stringstream wideIndexBytes;
     writeMesh(wideIndexBytes, wideIndexMesh);
-    require(readMesh(wideIndexBytes) == wideIndexMesh, "KMSH v6 lost an index above the uint16 range");
+    require(readMesh(wideIndexBytes) == wideIndexMesh, "KMSH v7 lost an index above the uint16 range");
 
     expectBadField(0, "XMSH", "magic");
-    expectBadField(4, "\x05\x00\x00\x00", "version");
+    expectBadField(4, "\x06\x00\x00\x00", "version");
     expectBadField(8, "\x00\x00\x00\x00", "counts");
     expectBadField(8, "\xff\xff\xff\xff", "counts");
     expectBadField(12, "\x04\x00\x00\x00", "counts");
@@ -122,8 +123,10 @@ int main() try
     expectBadField(indicesOffset, "\x04\x00\x00\x00", "index out of bounds");
     expectBadField(primitivesOffset + 4, "\x02\x00\x00\x00", "primitive range");
     expectBadField(primitivesOffset + 4, "\xff\xff\xff\xff", "primitive range");
-    expectBadField(primitivesOffset + 12, "\x00\x00\x00\x00", "primitive range");
-    expectBadField(primitivesOffset + 12, "\x06\x00\x00\x00", "primitive range");
+    expectBadField(primitivesOffset + 12, "\x03\x00\x00\x00", "LOD range");
+    expectBadField(primitivesOffset + 16, "\x03\x00\x00\x00", "LOD range");
+    expectBadField(primitivesOffset + 20, "\x00\x00\x00\x00", "primitive range");
+    expectBadField(primitivesOffset + 20, "\x06\x00\x00\x00", "primitive range");
 
     auto invalid = quad;
     invalid.vertices[2].position[2] = std::numeric_limits<float>::infinity();
@@ -144,6 +147,25 @@ int main() try
     invalid.primitives.pop_back();
     expectUnwritable(invalid, "cover all indices");
     expectUnwritable({}, "counts");
+
+    auto lod = quad;
+    lod.primitives = {{0, 6, 42, {3, 0}}};
+    lod.indices.insert(lod.indices.end(), {0, 1, 2});
+    std::stringstream bytes;
+    writeMesh(bytes, lod);
+    require(readMesh(bytes) == lod, "LOD round trip lost ranges or indices");
+    require(lod.triangleCount() == 2 && lod.triangleCount(1) == 1 && lod.triangleCount(2) == 1 &&
+            lod.primitives.front().range(2) == MeshIndexRange{6, 3}, "Wrong fallback for missing LOD");
+    lod.primitives.front().lodIndexCounts = {2, 0};
+    expectUnwritable(lod, "LOD range");
+    lod.primitives.front().lodIndexCounts = {0, 3};
+    expectUnwritable(lod, "LOD range");
+    lod.primitives.front().lodIndexCounts = {3, 0};
+    lod.indices[5] = 1;
+    lod.indices[8] = 3;
+    expectUnwritable(lod, "outside the base primitive");
+    lod.indices.resize(6);
+    expectUnwritable(lod, "LOD range");
 
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {

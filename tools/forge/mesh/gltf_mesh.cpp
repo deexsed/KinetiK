@@ -27,6 +27,7 @@ Number gltfNumber(const char* text, Number invalid)
 #include <kinetik/forge/gltf_mesh.hpp>
 
 #include <kinetik/core/file.hpp>
+#include <meshoptimizer.h>
 #include <nlohmann/json.hpp>
 
 #define WIN32_LEAN_AND_MEAN
@@ -604,6 +605,85 @@ void appendPrimitive(Mesh& output, const cgltf_data& data, const cgltf_primitive
     output.primitives.push_back({static_cast<std::uint32_t>(firstIndex), static_cast<std::uint32_t>(indexCount), slot});
 }
 
+std::vector<unsigned char> protectSeams(std::span<const MeshVertex> vertices)
+{
+    std::vector<std::uint32_t> positions(vertices.size());
+    meshopt_generatePositionRemap(positions.data(), vertices.front().position.data(), vertices.size(), sizeof(MeshVertex));
+    std::vector<unsigned char> locks(vertices.size());
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        const auto& other = vertices[positions[i]];
+        if (vertices[i].texcoord != other.texcoord || vertices[i].tangent[3] != other.tangent[3]) {
+            locks[i] = meshopt_SimplifyVertex_Protect;
+            locks[positions[i]] = meshopt_SimplifyVertex_Protect;
+        }
+    }
+    return locks;
+}
+
+// appendPrimitive emits disjoint vertex blocks. Rebase each primitive locally
+// so cache optimisation and simplification scale with its own vertex count.
+void optimizeMesh(Mesh& mesh)
+{
+    constexpr auto minimumIndices = 32u * 3;
+    if (std::ranges::none_of(mesh.primitives, [](const MeshPrimitive& p) { return p.indexCount >= minimumIndices; })) {
+        return;
+    }
+    std::vector<std::uint32_t> compiled;
+    auto budget = maxMeshIndices - mesh.indices.size();
+    compiled.reserve(mesh.indices.size() + std::min(budget, mesh.indices.size() * 3 / 4));
+    std::vector<std::uint32_t> simplified;
+    for (auto& primitive : mesh.primitives) {
+        auto base = std::span{mesh.indices}.subspan(primitive.firstIndex, primitive.indexCount);
+        primitive.firstIndex = static_cast<std::uint32_t>(compiled.size());
+        if (base.size() < minimumIndices) {
+            compiled.append_range(base);
+            continue;
+        }
+        const auto [first, last] = std::ranges::minmax(base);
+        const auto vertices = std::span{mesh.vertices}.subspan(first, last - first + 1);
+        for (auto& index : base) {
+            index -= first;
+        }
+        const auto append = [&](std::span<const std::uint32_t> indices) {
+            const auto offset = compiled.size();
+            compiled.resize(offset + indices.size());
+            meshopt_optimizeVertexCache(compiled.data() + offset, indices.data(), indices.size(), vertices.size());
+            for (auto& index : std::span{compiled}.subspan(offset)) {
+                index += first;
+            }
+        };
+        append(base);
+        // Use the original at every level so the error bound never compounds.
+        // Lock open edges at material boundaries. Weight UVs, normal and tangent
+        // components in MeshVertex order to retain surface detail.
+        static_assert(sizeof(MeshVertex) == 12 * sizeof(float));
+        constexpr std::array weights{1.f, 1.f, .5f, .5f, .5f, .25f, .25f, .25f, 1.f};
+        constexpr std::array errors{.005f, .02f};
+        constexpr auto options = meshopt_SimplifyLockBorder | meshopt_SimplifyPermissive;
+        const auto locks = protectSeams(vertices);
+        simplified.resize(base.size());
+        auto previous = base.size();
+        for (std::size_t i = 0; i < errors.size() && budget >= 3; ++i) {
+            const auto target = base.size() / (6u << i) * 3;
+            const auto count = meshopt_simplifyWithAttributes(simplified.data(), base.data(), base.size(),
+                vertices.front().position.data(), vertices.size(), sizeof(MeshVertex),
+                vertices.front().texcoord.data(), sizeof(MeshVertex), weights.data(), weights.size(), locks.data(),
+                target, errors[i], options, nullptr);
+            if (!count || count > budget || count > previous * 7 / 8) {
+                break;
+            }
+            append(std::span{simplified}.first(count));
+            primitive.lodIndexCounts[i] = static_cast<std::uint32_t>(count);
+            budget -= count;
+            previous = count;
+        }
+    }
+    mesh.indices = std::move(compiled);
+    const auto used = meshopt_optimizeVertexFetch(mesh.vertices.data(), mesh.indices.data(), mesh.indices.size(),
+                                                mesh.vertices.data(), mesh.vertices.size(), sizeof(MeshVertex));
+    mesh.vertices.resize(used);
+}
+
 void appendNode(Mesh& output, const cgltf_data& data, const cgltf_node& node, const Matrix& parent,
                 std::vector<bool>& visited, MaterialImport materials)
 {
@@ -795,6 +875,7 @@ GltfModel PreparedGltfModel::Source::compile(MaterialImport materials) const
         }
         importMaterials(output, *data, document, firstImageDependency);
     }
+    optimizeMesh(output.mesh);
     return output;
 }
 

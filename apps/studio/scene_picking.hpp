@@ -138,12 +138,19 @@ struct Bounds {
         projected.push_back({evaluate(planes[0], p), evaluate(planes[1], p),
                              evaluate(planes[2], p), evaluate(planes[3], p)});
     }
-    for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        const auto a = mesh.indices[i];
-        const auto b = mesh.indices[i + 1];
-        const auto c = mesh.indices[i + 2];
-        if (std::max({a, b, c}) < projected.size()) {
-            nearest = triangleDepth(projected[a], projected[b], projected[c], nearest);
+    // Pick authored geometry once, independent of preview distance.
+    for (const auto& primitive : mesh.primitives) {
+        const auto end = std::size_t{primitive.firstIndex} + primitive.indexCount;
+        if (end > mesh.indices.size()) {
+            continue;
+        }
+        for (std::size_t i = primitive.firstIndex; i + 2 < end; i += 3) {
+            const auto a = mesh.indices[i];
+            const auto b = mesh.indices[i + 1];
+            const auto c = mesh.indices[i + 2];
+            if (std::max({a, b, c}) < projected.size()) {
+                nearest = triangleDepth(projected[a], projected[b], projected[c], nearest);
+            }
         }
     }
     return nearest;

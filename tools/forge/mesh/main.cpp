@@ -23,7 +23,8 @@ int wmain(int argc, wchar_t** argv) try
     }
     pending.publish();
     std::cout << "compiled_mesh vertices=" << mesh.vertices.size() << " indices=" << mesh.indices.size()
-              << " primitives=" << mesh.primitives.size() << '\n';
+              << " primitives=" << mesh.primitives.size() << " lod_triangles=" << mesh.triangleCount()
+              << ',' << mesh.triangleCount(1) << ',' << mesh.triangleCount(2) << '\n';
     return std::cout ? EXIT_SUCCESS : EXIT_FAILURE;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

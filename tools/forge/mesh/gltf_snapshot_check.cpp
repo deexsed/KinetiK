@@ -1,11 +1,13 @@
 #include <kinetik/forge/gltf_mesh.hpp>
 
 #include <array>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -163,6 +165,74 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
                    "emissive or normal scale factor");
 }
 
+void checkLods(const fs::path& root, const fs::path& source, const fs::path& buffer)
+{
+    // Two independent material slots reference the same 16x16 grid.
+    std::ofstream data{root / buffer, std::ios::binary};
+    const auto put = [&](const auto& values) {
+        data.write(reinterpret_cast<const char*>(values.data()), sizeof(values));
+    };
+    for (unsigned y = 0; y <= 16; ++y) {
+        for (unsigned x = 0; x <= 16; ++x) {
+            put(std::array{x / 16.f, y / 16.f, 0.f, 0.f, 0.f, 1.f});
+        }
+    }
+    for (std::uint32_t y = 0; y < 16; ++y) {
+        for (std::uint32_t x = 0; x < 16; ++x) {
+            const auto i = y * 17 + x;
+            put(std::array{i, i + 1, i + 18, i, i + 18, i + 17});
+        }
+    }
+    data.close();
+    check(data.good(), "Cannot write LOD geometry");
+    std::ofstream document{root / source, std::ios::binary};
+    document << R"({
+        "asset":{"version":"2.0"}, "scenes":[{"nodes":[0]}], "nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[
+            {"attributes":{"POSITION":0,"NORMAL":1},"indices":2,"material":0},
+            {"attributes":{"POSITION":0,"NORMAL":1},"indices":2,"material":1}
+        ]}],
+        "materials":[{},{"pbrMetallicRoughness":{"metallicFactor":0.25}}],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":289,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":0,"byteOffset":12,"componentType":5126,"count":289,"type":"VEC3"},
+            {"bufferView":1,"componentType":5125,"count":1536,"type":"SCALAR"}
+        ],
+        "bufferViews":[{"buffer":0,"byteLength":6936,"byteStride":24},
+                       {"buffer":0,"byteOffset":6936,"byteLength":6144}],
+        "buffers":[{"byteLength":13080,"uri":"scene.bin"}]
+    })";
+    document.close();
+    check(document.good(), "Cannot write LOD document");
+    const auto snapshot = prepareGltfModel(root, source);
+    const auto model = snapshot.compileVisual();
+    const auto& mesh = model.mesh;
+    check(mesh == snapshot.compileMesh(), "Visual and geometry compilers generated different LODs");
+    std::stringstream bytes;
+    writeMesh(bytes, mesh);
+    check(kinetik::serialization::readMesh(bytes) == mesh, "Generated LODs did not round trip");
+    check(mesh.primitives.size() == 2 && mesh.triangleCount() == 1024 && mesh.triangleCount(1) <= 512 &&
+          mesh.triangleCount(2) <= 256, "Grid LODs did not reduce rendered triangles");
+    for (std::size_t slot = 0; slot < mesh.primitives.size(); ++slot) {
+        const auto& primitive = mesh.primitives[slot];
+        check(primitive.materialSlot == slot && primitive.lodIndexCounts[1], "Lost a material or detail level");
+        for (unsigned level = 0; level <= 2; ++level) {
+            const auto range = primitive.range(level);
+            const auto indices = std::span{mesh.indices}.subspan(range.firstIndex, range.indexCount);
+            float area = 0.f;
+            for (std::size_t i = 0; i < indices.size(); i += 3) {
+                const auto& a = mesh.vertices[indices[i]].position;
+                const auto& b = mesh.vertices[indices[i + 1]].position;
+                const auto& c = mesh.vertices[indices[i + 2]].position;
+                const float cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+                check(cross > 0.f, "Grid triangle changed winding or collapsed");
+                area += cross * .5f;
+            }
+            check(area == 1.f, "LOD changed grid coverage");
+        }
+    }
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) try
@@ -211,6 +281,7 @@ int wmain(int argc, wchar_t** argv) try
     writeDocument(root / source, encodedImage);
     check(prepareGltfModel(root, source).compileMesh() == expected, "Valid snapshot no longer compiles");
     checkVisualMaterials(root, source, buffer, encodedImage);
+    checkLods(root, source, buffer);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
