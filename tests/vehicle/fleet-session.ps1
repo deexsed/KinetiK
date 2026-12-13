@@ -12,7 +12,7 @@ function Start-FleetDrivers {
     Start-SessionClient 'wheeled'
 }
 
-function New-TeamMatchPackage([string] $Forge, [string] $Stage) {
+function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFixture) {
     $source = Join-Path $stage 'Арена.scene.json'
     $packages = Join-Path $stage 'Пакеты карты'
     $scene = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fleet.scene.json') | ConvertFrom-Json
@@ -20,9 +20,18 @@ function New-TeamMatchPackage([string] $Forge, [string] $Stage) {
     $scene.entities[1].components[0].position = @(0, 0.88, 3.9)
     $scene.entities[0].components[0].scale[2] = 3
     $scene.entities[1].components[0].scale[2] = 3
-    # Move both destructible gates away from the two chassis and their spawn points.
-    $scene.entities[2].components[0].position = @(-7, 1, -24)
-    $scene.entities[3].components[0].position = @(7, 1, -24)
+    if ($HudFixture) {
+        # Two vehicles and one neutral floor share a mesh and finish. No offscreen
+        # scenery can split their batch when the viewport aspect changes.
+        $scene.entities = $scene.entities[0, 1, 4]
+        foreach ($entity in $scene.entities) {
+            ($entity.components | Where-Object type -eq 'kinetik.mesh').finish = 'chalk'
+        }
+    } else {
+        # Move both destructible gates away from the two chassis and their spawn points.
+        $scene.entities[2].components[0].position = @(-7, 1, -24)
+        $scene.entities[3].components[0].position = @(7, 1, -24)
+    }
     $scene | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $source -Encoding utf8NoBOM
 
     & $Forge $source (Join-Path $PSScriptRoot 'assets') $packages | Out-Host

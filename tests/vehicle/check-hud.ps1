@@ -67,8 +67,40 @@ function Wait-HudTitles([object[]] $Peers, [string[]] $Patterns, [int] $TimeoutS
     throw "Timed out waiting for TDM window titles. Last titles: $actual"
 }
 
-# Window title changes precede presentation. Wait for both team colors and the
-# corresponding live/idle clock and health strip in the actual client pixels.
+function Test-VehiclePaint($Bitmap, [string] $Phase) {
+    # In the two-car fixture the camera behind Team 2 sees its roof farther
+    # up the window and Team 1's roof in the foreground. Measure offsets
+    # from the centre in units of the shorter side to preserve the framing
+    # across different window sizes, aspect ratios and DPI.
+    $cx = $Bitmap.Width * 0.5
+    $cy = $Bitmap.Height * 0.5
+    $extent = [Math]::Min($Bitmap.Width, $Bitmap.Height)
+    $step = @(foreach ($i in -2..2) { $i * 0.006 })
+    $cyan = $orange = $graphite = $floor = 0
+    foreach ($dy in $step) {
+        $nearY = [int] [Math]::Floor($cy + (0.22 + $dy) * $extent)
+        $farY = [int] [Math]::Floor($cy + (0.05 + $dy) * $extent)
+        foreach ($dx in $step) {
+            $nearX = [int] [Math]::Floor($cx + (-0.17 + $dx) * $extent)
+            $farX = [int] [Math]::Floor($cx + (-0.02 + $dx) * $extent)
+            $floorX = [int] [Math]::Floor($cx + (0.20 + $dx) * $extent)
+            if ($nearX -lt 0 -or $farX -lt 0 -or $floorX -ge $Bitmap.Width) { return $false }
+            $near = $Bitmap.GetPixel($nearX, $nearY)
+            $far = $Bitmap.GetPixel($farX, $farY)
+            $road = $Bitmap.GetPixel($floorX, $farY)
+            if ($near.B -ge 120 -and ($near.B - $near.R) -ge 45 -and ($near.G - $near.R) -ge 30) { ++$cyan }
+            if ($far.R -ge 145 -and ($far.R - $far.G) -ge 24 -and ($far.G - $far.B) -ge 18) { ++$orange }
+            if ($far.R -ge 22 -and $far.B -le 115 -and $far.R -le $far.G -and $far.G -le $far.B -and
+                ($far.B - $far.R) -le 38 -and ($road.G - $far.G) -ge 40) { ++$graphite }
+            if ($road.R -ge 130 -and $road.G -ge 130) { ++$floor }
+        }
+    }
+    # Require an area of paint rather than a chance match on a polygon edge.
+    return $cyan -ge 18 -and $(if ($Phase -eq 'damaged') { $orange -ge 18 } else { $floor -ge 18 -and $graphite -ge 18 })
+}
+
+# Window title changes precede presentation. Verify the corresponding HUD
+# and, during combat, the vehicle paint before saving the actual client pixels.
 function Test-HudFrame($Bitmap, [string] $Phase, [string] $Role) {
     $cx = [int] [Math]::Floor($Bitmap.Width / 2)
     $maxScale = [Math]::Min($Bitmap.Width / 184, $Bitmap.Height / 104)
@@ -81,11 +113,11 @@ function Test-HudFrame($Bitmap, [string] $Phase, [string] $Role) {
         $orange = $strip.R -gt 210 -and $strip.B -lt 130
         if ($Phase -eq 'damaged') {
             $end = $Bitmap.GetPixel(($cx + 25 * $unit), ($Bitmap.Height - 11 * $unit))
-            return $orange -and $end.R -lt 130
+            return $orange -and $end.R -lt 130 -and (Test-VehiclePaint $Bitmap $Phase)
         }
         if ($Phase -eq 'respawn') {
             $empty = $Bitmap.GetPixel(($cx + 40 * $unit), ($Bitmap.Height - 11 * $unit))
-            return !$orange -and !$blue -and $empty.R -lt 130 -and $strip.R -lt 130
+            return !$orange -and !$blue -and $empty.R -lt 130 -and $strip.R -lt 130 -and (Test-VehiclePaint $Bitmap $Phase)
         }
         if ($Phase -eq 'finished') {
             if ($blue -or $orange) { return $false }
@@ -140,7 +172,7 @@ function Save-HudFrame($Peer, [string] $Path, [string] $TitlePattern, [string] $
                 }
                 if (Test-HudFrame $bitmap $Phase $Peer.Role) { break }
                 if ($clock.ElapsedMilliseconds -gt 1500) {
-                    throw "No matching Vulkan HUD for $($Peer.Role) in phase $Phase"
+                    throw "No matching Vulkan HUD or vehicle paint for $($Peer.Role) in phase $Phase"
                 }
                 Start-Sleep -Milliseconds 25
             } while ($true)
@@ -163,7 +195,7 @@ $forge = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'tools/forge/map/
 $sandbox = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'apps/sandbox/kinetik-sandbox-vulkan.exe')).Path
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $stage = [IO.Directory]::CreateDirectory((Join-Path $output "Матч $([guid]::NewGuid().ToString('N'))")).FullName
-$packages = New-TeamMatchPackage $forge $stage
+$packages = New-TeamMatchPackage $forge $stage -HudFixture
 $arguments = @('--size', "${Width}x${Height}", '--render-scale', [string] $RenderPercent)
 
 function Complete-HudSession([object[]] $Peers) {
@@ -174,6 +206,10 @@ function Complete-HudSession([object[]] $Peers) {
     foreach ($peer in $Peers) {
         if (!$peer.CopyOut.Wait(5000)) { throw "Timed out draining $($peer.Role) output" }
         $report = Read-NetworkLog (Join-Path $logs "$($peer.Role).out")
+        # Team 2 sees both vehicles. Their different paints must share the same material batch.
+        if ($peer.Role -eq 'team-two' -and $report -cnotmatch '\brendered_meshes=1 rendered_instances=3 draw_calls_per_frame=1\b') {
+            throw "Unexpected draw count for the shared two-team mesh"
+        }
         if (!$report.Contains('network_frame_ready=1') -or $report -cnotmatch '(?m)^validation_errors=0\s*$') {
             throw "$($peer.Role) did not present a network frame and complete Vulkan validation"
         }
