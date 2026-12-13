@@ -1,10 +1,12 @@
 #include "session.hpp"
+#include "session_controls.hpp"
 #include "result_queue.hpp"
 
 #include <kinetik/network/replication.hpp>
 #include <kinetik/network/transport.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -30,9 +32,7 @@ struct Peer {
     bool ready{};
     Clock::time_point windowStart = Clock::now();
     unsigned messages{};
-    InputQueue input;
-    ContactFeedback feedback{};
-    core::SimulationTicks feedbackUntil{};
+    server::DriverInput driver;
     std::optional<Clock::time_point> reliableSince;
 };
 
@@ -176,8 +176,8 @@ private:
                   << " dropped=" << stats.droppedUnreliable << " expired=" << stats.expiredConnections;
         for (const auto& [id, peer] : peers_) {
             if (peer.seat) {
-                std::cout << " driver=" << peer.seat << " ack=" << peer.input.processed() << " duplicates=" << peer.input.duplicates()
-                          << " gaps=" << peer.input.gaps() << " outside_window=" << peer.input.rejected();
+                std::cout << " driver=" << peer.seat << " ack=" << peer.driver.queue.processed() << " duplicates=" << peer.driver.queue.duplicates()
+                          << " gaps=" << peer.driver.queue.gaps() << " outside_window=" << peer.driver.queue.rejected();
             }
         }
         std::cout << std::endl;
@@ -195,13 +195,6 @@ private:
         ++rejected_;
         transport_.close(id, reason);
         peers_.erase(id);
-    }
-
-    std::optional<std::uint16_t> inputEpoch(NetworkId seat) const
-    {
-        if (!match_) return 0;
-        if (!match_->active(seat)) return std::nullopt;
-        return activeInputEpoch(match_->players().at(seat).life);
     }
 
     void receive(Received packet)
@@ -264,8 +257,8 @@ private:
         if (++peer.messages > 32) {
             return reject(id, "input limit");
         }
-        peer.input.receive(*input, inputEpoch(peer.seat));
-        if (match_ && !match_->active(peer.seat)) peer.input.neutralizePending();
+        peer.driver.queue.receive(*input, server::inputEpoch(match_ ? &*match_ : nullptr, peer.seat));
+        if (match_ && !match_->active(peer.seat)) peer.driver.queue.neutralizePending();
     }
 
     ContactFeedback contact(NetworkId source, const core::Uuid& target)
@@ -282,53 +275,56 @@ private:
         return world_.queueDamage(target, world::maxSegmentHealth) ? ContactFeedback::segment : ContactFeedback::miss;
     }
 
-    void drive(NetworkId id, Seat& seat, physics::VehicleControl control, Peer* driver)
+    static physics::QueryBox seatBox(const serialization::StaticBox& shape, const auto& scene, auto entity)
+    {
+        const auto pose = scene.localTransform(entity).value().value();
+        return {pose.position, shape.halfExtents, pose.rotation};
+    }
+
+    ContactFeedback interact(NetworkId id, Seat& seat, const physics::VehicleControl& control)
     {
         const auto& shape = seat.shape;
         const auto& scene = world_.world();
         const auto entity = scene.find(shape.id).value();
-        const auto pose = scene.localTransform(entity).value().value();
-        const physics::QueryBox box{pose.position, shape.halfExtents, pose.rotation};
+        const auto box = seatBox(shape, scene, entity);
         const physics::QueryFilter obstacles{true, true, true, shape.id};
-        if (driver && control.interact && world_.elapsed() >= seat.nextInteraction) {
-            // Sweep only the local bumper. The owner cannot nominate a target or damage.
-            const float reach = control.throttle < 0 ? -0.25f : 0.25f;
-            std::array<float, 3> travel{reach, 0, 0};
-            if (seat.tuning) {
-                const auto matrix = scene.worldMatrix(entity).value();
-                const auto scale = std::hypot(matrix[8], matrix[9], matrix[10]);
-                for (std::size_t i = 0; i < 3; ++i) {
-                    travel[i] = static_cast<float>(-reach * matrix[8 + i] / scale);
-                }
-            }
-            bool inside = true;
-            for (std::size_t i = 0; i < travel.size(); ++i) {
-                inside &= validCoordinate(double{pose.position[i]} + travel[i]);
-            }
-            auto outcome = ContactFeedback::miss;
-            if (inside) {
-                if (const auto nearby = world_.castBox(box, travel, obstacles)) {
-                    outcome = contact(id, nearby->entity);
-                }
-            }
-            if (outcome != ContactFeedback::miss) {
-                seat.nextInteraction = world_.elapsed() + core::SimulationTicks{15};
-            }
-            if (match_) {
-                driver->feedback = outcome;
-                driver->feedbackUntil = world_.elapsed() + core::SimulationTicks{30};
-            }
-        }
+        // Sweep only the local bumper. The owner cannot nominate a target or damage.
+        const float reach = control.throttle < 0 ? -0.25f : 0.25f;
+        std::array<float, 3> travel{reach, 0, 0};
         if (seat.tuning) {
-            if (!world_.controlVehicle(shape.id, control)) {
-                throw std::runtime_error{"Unable to drive the assigned chassis"};
+            const auto matrix = scene.worldMatrix(entity).value();
+            const auto scale = std::hypot(matrix[8], matrix[9], matrix[10]);
+            for (std::size_t i = 0; i < 3; ++i) {
+                travel[i] = static_cast<float>(-reach * matrix[8 + i] / scale);
             }
-            return;
         }
+        bool inside = true;
+        for (std::size_t i = 0; i < travel.size(); ++i) {
+            inside &= validCoordinate(double{box.center[i]} + travel[i]);
+        }
+        auto outcome = ContactFeedback::miss;
+        if (inside) {
+            if (const auto nearby = world_.castBox(box, travel, obstacles)) {
+                outcome = contact(id, nearby->entity);
+            }
+        }
+        if (outcome != ContactFeedback::miss) {
+            seat.nextInteraction = world_.elapsed() + core::SimulationTicks{15};
+        }
+        return outcome;
+    }
+
+    void driveKinematic(const Seat& seat, const physics::VehicleControl& control)
+    {
+        const auto& shape = seat.shape;
+        const auto& scene = world_.world();
+        const auto entity = scene.find(shape.id).value();
+        const auto box = seatBox(shape, scene, entity);
+        const physics::QueryFilter obstacles{true, true, true, shape.id};
         float speed = control.throttle * driveSpeedMps;
         const float distance = speed * core::simulationStepSeconds;
         if (std::abs(distance) < 0.000001f ||
-            !validCoordinate(double{pose.position[0]} + distance) ||
+            !validCoordinate(double{box.center[0]} + distance) ||
             world_.castBox(box, {distance, 0, 0}, obstacles)) {
             speed = 0;
         }
@@ -357,24 +353,31 @@ private:
             }
         }
         const bool playing = match_ && match_->phase() == game::Phase::playing;
-        for (auto& [id, seat] : seats_) {
+        std::array<server::SeatCommand, maxActors> pending{};
+        std::size_t count{};
+        for (const auto& [id, seat] : seats_) {
             const auto owner = std::ranges::find_if(peers_, [id](const auto& pair) {
                 return pair.second.ready && pair.second.seat == id;
             });
-            physics::VehicleControl control{};
-            if (owner != peers_.end()) {
-                if (match_ && !match_->active(id)) {
-                    owner->second.input.neutralizePending();
-                    owner->second.feedback = ContactFeedback::none;
-                }
-                control = owner->second.input.consume(inputEpoch(id)).control;
+            pending.at(count++) = {id, owner == peers_.end() ? nullptr : &owner->second.driver};
+        }
+        auto commands = std::span{pending}.first(count);
+        server::resolveControls(commands, match_ ? &*match_ : nullptr, [&](NetworkId id, auto& driver, const auto& control) {
+            auto& seat = seats_.at(id);
+            if (world_.elapsed() < seat.nextInteraction) return;
+            const auto outcome = interact(id, seat, control);
+            if (match_) {
+                driver.feedback = outcome;
+                driver.feedbackUntil = world_.elapsed() + core::SimulationTicks{30};
             }
-            // Acknowledge inputs during downtime without replaying them after respawn.
-            if (seat.tuning && (owner == peers_.end() || (match_ && !match_->active(id)))) {
-                control = {};
-                control.brake = 1;
+        });
+        for (const auto& [id, input, control] : commands) {
+            const auto& seat = seats_.at(id);
+            if (!seat.tuning) {
+                driveKinematic(seat, control);
+            } else if (!world_.controlVehicle(seat.shape.id, control)) {
+                throw std::runtime_error{"Unable to drive the assigned chassis"};
             }
-            drive(id, seat, control, owner == peers_.end() ? nullptr : &owner->second);
         }
         world_.step();
         if (playing) {
@@ -444,11 +447,11 @@ private:
         }
         for (const auto& [id, peer] : peers_) {
             if (peer.ready) {
-                snapshot.processed = peer.input.processed();
+                snapshot.processed = peer.driver.queue.processed();
                 if (snapshot.match) {
                     // The snapshot is reused across recipients. Never inherit another driver's cue.
-                    snapshot.match->feedback = peer.seat && match_->active(peer.seat) && world_.elapsed() <= peer.feedbackUntil
-                        ? peer.feedback : ContactFeedback::none;
+                    snapshot.match->feedback = peer.seat && match_->active(peer.seat) && world_.elapsed() <= peer.driver.feedbackUntil
+                        ? peer.driver.feedback : ContactFeedback::none;
                 }
                 const auto payload = encode(snapshot);
                 if (transport_.send(id, payload, false)) {
