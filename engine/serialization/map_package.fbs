@@ -72,6 +72,14 @@ struct PhysicsMaterial {
   restitution:float;
 }
 
+struct Lighting {
+  azimuth_degrees:float;
+  elevation_degrees:float;
+  intensity:float;
+  ambient:float;
+  exposure:float;
+}
+
 table MapPackage {
   version:ushort;
   target:Target;
@@ -85,6 +93,7 @@ table MapPackage {
   textures:[Texture] (required);
   bodies:[Body] (required);
   physics_materials:[PhysicsMaterial] (required);
+  lighting:Lighting;
 }
 
 root_type MapPackage;

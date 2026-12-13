@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kinetik/core/uuid.hpp>
+#include <kinetik/world/lighting.hpp>
 #include <kinetik/world/surface_finish.hpp>
 
 #include <array>
@@ -53,6 +54,7 @@ enum class WorldError {
     invalidDestructibleSegment,
     segmentRequiresStatic,
     invalidName,
+    invalidLighting,
 };
 
 // Right-handed coordinates with +Y up, -Z forward, and positions in metres.
@@ -133,6 +135,11 @@ public:
     // UUIDs and hierarchy are preserved. Handles, read scopes and destruction requests
     // stay with their original World. Allocation failure leaves the source untouched.
     [[nodiscard]] std::unique_ptr<World> clone() const;
+
+    // Scene-wide setting, independent of entities. Mutations during a read
+    // scope or outside the valid lighting ranges leave the current value intact.
+    [[nodiscard]] Lighting lighting() const noexcept;
+    [[nodiscard]] std::expected<void, WorldError> setLighting(Lighting light) noexcept;
 
     [[nodiscard]] std::expected<EntityHandle, WorldError> create(const core::Uuid& uuid);
     [[nodiscard]] std::optional<EntityHandle> find(const core::Uuid& uuid) const;

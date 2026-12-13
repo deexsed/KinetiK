@@ -20,7 +20,7 @@
 namespace kinetik::serialization {
 namespace {
 
-constexpr std::uint16_t packageVersion = 6;
+constexpr std::uint16_t packageVersion = 7;
 constexpr std::size_t minPackageBytes = 16;
 constexpr std::size_t maxPackageMaterials = 131'072;
 constexpr auto noTexture = std::numeric_limits<std::uint32_t>::max();
@@ -76,12 +76,13 @@ void validatePackage(const MapPackage& package)
 {
     validatePhysics(package);
     if (package.target == MapTarget::server) {
-        if (!package.meshes.empty() || !package.instances.empty() || !package.textures.empty()) {
+        if (!package.meshes.empty() || !package.instances.empty() || !package.textures.empty() ||
+            package.lighting != world::Lighting{}) {
             throw std::runtime_error{"Invalid server map package contents"};
         }
         return;
     }
-    if (package.target != MapTarget::client ||
+    if (package.target != MapTarget::client || !world::validLighting(package.lighting) ||
         package.meshes.size() > maxMapEntities || package.instances.size() > maxMapEntities ||
         package.textures.size() > maxMapTextures ||
         !canonicalIds(package.meshes, &MapMesh::assetId) ||
@@ -297,9 +298,14 @@ std::vector<std::byte> writePackage(const MapPackage& package, const Revision& r
     const auto wireTextures = builder.CreateVectorOfStructs(textures);
     const auto wireBodies = builder.CreateVectorOfStructs(bodies);
     const auto wirePhysicsMaterials = builder.CreateVectorOfStructs(physicsMaterials);
+    const auto& light = package.lighting;
+    const mapfb::Lighting lighting{canonicalNumber(light.azimuthDegrees), canonicalNumber(light.elevationDegrees),
+                                   canonicalNumber(light.intensity), canonicalNumber(light.ambient),
+                                   canonicalNumber(light.exposure)};
     const auto root = mapfb::CreateMapPackage(builder, packageVersion, target, &mapId, &mapRevision, &checksum,
                                               wireEntities, &collisionRevision,
-                                              wireMeshes, wireInstances, wireTextures, wireBodies, wirePhysicsMaterials);
+                                              wireMeshes, wireInstances, wireTextures, wireBodies, wirePhysicsMaterials,
+                                              package.target == MapTarget::client ? &lighting : nullptr);
     mapfb::FinishSizePrefixedMapPackageBuffer(builder, root);
     if (builder.GetSize() > maxMapPackageBytes) {
         throw std::runtime_error{"Compiled map package exceeds its size limit"};
@@ -341,6 +347,14 @@ MapPackage readPackage(const mapfb::MapPackage& source)
     case mapfb::Target::Client: result.target = MapTarget::client; break;
     case mapfb::Target::Server: result.target = MapTarget::server; break;
     default: throw std::runtime_error{"Unknown map package target"};
+    }
+    const auto* light = source.lighting();
+    if ((light != nullptr) != (result.target == MapTarget::client)) {
+        throw std::runtime_error{"Map lighting must be present only on the client"};
+    }
+    if (light) {
+        result.lighting = {light->azimuth_degrees(), light->elevation_degrees(), light->intensity(),
+                           light->ambient(), light->exposure()};
     }
     result.mapId = readBytes(*source.map_id()->bytes());
     result.revision = readBytes(*source.revision()->bytes());
@@ -480,7 +494,7 @@ Revision computeMapRevision(const MapPackage& client, const MapPackage& server)
     const auto clientHash = mapContentHash(writePackage(client, {}));
     const auto serverHash = mapContentHash(writePackage(server, {}));
     blake3_hasher hasher;
-    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v6");
+    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v7");
     blake3_hasher_update(&hasher, clientHash.data(), clientHash.size());
     blake3_hasher_update(&hasher, serverHash.data(), serverHash.size());
     return finishHash(hasher);

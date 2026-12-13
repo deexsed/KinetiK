@@ -8,6 +8,9 @@ std::unique_ptr<world::World> makeMapWorld(const MapPackage& manifest, const Col
 {
     validateMapCollision(manifest, collision);
     auto result = std::make_unique<world::World>();
+    if (manifest.target == MapTarget::client && !result->setLighting(manifest.lighting)) {
+        throw std::runtime_error{"Cannot initialize map lighting"};
+    }
     std::size_t index = 0;
     for (const auto& id : manifest.entityIds) {
         const auto entity = result->create(id);

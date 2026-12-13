@@ -82,6 +82,51 @@ void expectRejected(const std::filesystem::path& path, std::string_view text, st
     throw std::runtime_error{"Scene accepted invalid data expected to fail with: " + std::string{reason}};
 }
 
+void lightingRoundtrip(const std::filesystem::path& path)
+{
+    using kinetik::world::Lighting;
+    using kinetik::world::WorldError;
+    write(path, validJson);
+    auto loaded = loadScene(path);
+    auto& source = *loaded.world;
+    require(source.lighting() == Lighting{}, "Scene without lighting did not use defaults");
+    constexpr Lighting lower{0, 5, 0, 0, -5};
+    constexpr Lighting upper{360, 90, 20, 2, 5};
+    source.setLighting(lower).value();
+    const auto clone = source.clone();
+    source.setLighting(upper).value();
+    require(clone->lighting() == lower, "World clone lost or aliased lighting");
+    source.forEach([&](const auto&, const auto&) {
+        const auto result = source.setLighting(lower);
+        require(!result && result.error() == WorldError::readInProgress, "Changed lighting during a read scope");
+    });
+    for (auto light : {Lighting{-1}, Lighting{361}, Lighting{0, 4}, Lighting{0, 91}, Lighting{0, 5, -1},
+                       Lighting{0, 5, 21}, Lighting{0, 5, 0, -1}, Lighting{0, 5, 0, 3}, Lighting{0, 5, 0, 0, -6},
+                       Lighting{0, 5, 0, 0, 6}, Lighting{std::numeric_limits<float>::quiet_NaN()},
+                       Lighting{0, 5, std::numeric_limits<float>::infinity()}}) {
+        const auto result = source.setLighting(light);
+        require(!result && result.error() == WorldError::invalidLighting && source.lighting() == upper,
+                "Invalid lighting changed the world");
+    }
+    std::ostringstream saved;
+    saveScene(saved, loaded.id, source);
+    write(path, saved.str());
+    const auto restored = loadScene(path);
+    require(restored.world->lighting() == upper, "Lighting changed after reopening a scene");
+    std::ostringstream prefab;
+    kinetik::serialization::savePrefab(prefab, restored.id, *restored.world);
+    require(!prefab.view().contains("\"lighting\""), "Prefab retained scene-wide lighting");
+    write(path, prefab.view());
+    require(kinetik::serialization::loadPrefab(path).world->lighting() == Lighting{}, "Prefab changed scene lighting");
+    std::ostringstream resaved;
+    saveScene(resaved, restored.id, *restored.world);
+    require(resaved.str() == saved.str(), "Lighting changed on second save");
+    expectRejected(path, replace(saved.str(), "360.0", "361.0"), "Invalid scene lighting");
+    expectRejected(path, replace(saved.str(), "360.0", "false"), "must be a number");
+    expectRejected(path, replace(saved.str(), "azimuthDegrees", "azimuth"), "Invalid fields");
+    expectRejected(path, replace(saved.str(), R"("lighting")", R"("lighting":null,"lighting")"), "Duplicate key");
+}
+
 void roundtrip(const std::filesystem::path& path)
 {
     const auto id = parseUuid(sceneId);
@@ -440,6 +485,7 @@ int main(int argc, char** argv) try
     const auto directory = std::filesystem::path{argv[1]} / std::filesystem::path{u8"Сцена 地図 🧪"};
     std::filesystem::create_directories(directory);
     roundtrip(directory / std::filesystem::path{u8"Проверка мира.json"});
+    lightingRoundtrip(directory / std::filesystem::path{u8"Освещение сцены.json"});
     finishRoundtrip(directory / std::filesystem::path{u8"Материал меша.json"});
     prefabRoundtrip(directory / std::filesystem::path{u8"Шаблон с мешем и коллизией.prefab.json"});
     nameComponent();

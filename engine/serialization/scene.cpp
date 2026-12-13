@@ -31,10 +31,11 @@ struct DocumentSchema {
     std::string_view name;
     std::string_view idField;
     unsigned version;
+    bool supportsLighting;
 };
 
-constexpr DocumentSchema sceneSchema{"scene", "sceneId", 1};
-constexpr DocumentSchema prefabSchema{"prefab", "prefabId", 1};
+constexpr DocumentSchema sceneSchema{"scene", "sceneId", 1, true};
+constexpr DocumentSchema prefabSchema{"prefab", "prefabId", 1, false};
 
 struct TransformRecord {
     world::LocalTransform local;
@@ -268,9 +269,12 @@ std::vector<EntityRecord> readEntities(const Json& entities)
     return records;
 }
 
-std::unique_ptr<world::World> makeWorld(const std::vector<EntityRecord>& records)
+std::unique_ptr<world::World> makeWorld(const std::vector<EntityRecord>& records, world::Lighting lighting = {})
 {
     auto result = std::make_unique<world::World>();
+    if (!result->setLighting(lighting)) {
+        throw std::runtime_error{"Invalid scene lighting"};
+    }
     std::vector<world::EntityHandle> handles;
     handles.reserve(records.size());
     for (const auto& record : records) {
@@ -453,32 +457,51 @@ void validatePrefabHierarchy(const std::vector<EntityRecord>& records)
     }
 }
 
-std::pair<core::Uuid, std::vector<EntityRecord>> readDocument(
-    const std::filesystem::path& path, const DocumentSchema& schema)
+struct Document {
+    core::Uuid id;
+    std::vector<EntityRecord> records;
+    world::Lighting lighting;
+};
+
+Document readDocument(const std::filesystem::path& path, const DocumentSchema& schema)
 {
     const auto bytes = core::readBoundedFile(path, 1, maxSceneBytes);
     if (!bytes) {
         throw std::runtime_error{"Cannot read " + std::string{schema.name} + " file or its size is outside the limit"};
     }
     const auto document = parseDocument(*bytes, schema.name);
-    requireFields(document, {"schemaVersion", schema.idField, "entities"},
-                  "the " + std::string{schema.name} + " document");
+    world::Lighting light;
+    if (schema.supportsLighting && document.contains("lighting")) {
+        requireFields(document, {"schemaVersion", schema.idField, "entities", "lighting"}, "the scene document");
+        const auto& values = document.at("lighting");
+        requireFields(values, {"azimuthDegrees", "elevationDegrees", "intensity", "ambient", "exposure"},
+                      "scene lighting");
+        light = {readFloat(values.at("azimuthDegrees")), readFloat(values.at("elevationDegrees")),
+                 readFloat(values.at("intensity")), readFloat(values.at("ambient")), readFloat(values.at("exposure"))};
+    } else {
+        requireFields(document, {"schemaVersion", schema.idField, "entities"},
+                      "the " + std::string{schema.name} + " document");
+    }
     const auto& version = document.at("schemaVersion");
     if (!version.is_number_unsigned() || version != schema.version) {
         throw std::runtime_error{"Unsupported " + std::string{schema.name} + " schema version"};
     }
     const auto id = readUuid(document.at(schema.idField));
-    return {id, readEntities(document.at("entities"))};
+    return {id, readEntities(document.at("entities")), light};
 }
 
 void writeDocument(std::ostream& output, const core::Uuid& id, const std::vector<EntityRecord>& records,
-                   const DocumentSchema& schema)
+                   const DocumentSchema& schema, world::Lighting light = {})
 {
     if (id == core::Uuid{}) {
         throw std::runtime_error{std::string{schema.name} + " UUID must be nonzero"};
     }
-    const Json document{{"schemaVersion", schema.version}, {schema.idField, core::uuidString(id)},
-                        {"entities", writeEntities(records)}};
+    Json document{{"schemaVersion", schema.version}, {schema.idField, core::uuidString(id)},
+                  {"entities", writeEntities(records)}};
+    if (schema.supportsLighting && light != world::Lighting{}) {
+        document["lighting"] = {{"azimuthDegrees", light.azimuthDegrees}, {"elevationDegrees", light.elevationDegrees},
+                                {"intensity", light.intensity}, {"ambient", light.ambient}, {"exposure", light.exposure}};
+    }
     const auto text = document.dump(2) + '\n';
     if (text.size() > maxSceneBytes) {
         throw std::runtime_error{std::string{schema.name} + " JSON exceeds the byte limit"};
@@ -492,20 +515,20 @@ void writeDocument(std::ostream& output, const core::Uuid& id, const std::vector
 
 LoadedScene loadScene(const std::filesystem::path& path)
 {
-    auto [id, records] = readDocument(path, sceneSchema);
-    return {id, makeWorld(records)};
+    auto [id, records, lighting] = readDocument(path, sceneSchema);
+    return {id, makeWorld(records, lighting)};
 }
 
 void saveScene(std::ostream& output, const core::Uuid& id, const world::World& world)
 {
-    writeDocument(output, id, readWorldEntities(world), sceneSchema);
+    writeDocument(output, id, readWorldEntities(world), sceneSchema, world.lighting());
 }
 
 LoadedPrefab loadPrefab(const std::filesystem::path& path)
 {
-    auto [id, records] = readDocument(path, prefabSchema);
-    validatePrefabHierarchy(records);
-    return {id, makeWorld(records)};
+    const auto prefab = readDocument(path, prefabSchema);
+    validatePrefabHierarchy(prefab.records);
+    return {prefab.id, makeWorld(prefab.records)};
 }
 
 void savePrefab(std::ostream& output, const core::Uuid& id, const world::World& world)

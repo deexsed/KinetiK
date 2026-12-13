@@ -80,6 +80,7 @@ void loadPhysicalMap()
                      {platform, MotionType::kinematic, 10, false, 0}};
     auto client = server;
     client.target = MapTarget::client;
+    client.lighting = {255, 12, 4, 0.1f, -1};
     client.meshes = {{visual, mapContentHash(visual), {}}};
     client.instances = {{visual, visual, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1}}};
     client.revision = server.revision = computeMapRevision(client, server);
@@ -87,6 +88,8 @@ void loadPhysicalMap()
     const auto second = makeMapWorld(decodeMapPackage(encodeMapPackage(client)), collision);
     checkWorld(*first, collision);
     checkWorld(*second, collision);
+    require(first->lighting() == Lighting{} && second->lighting() == client.lighting,
+            "World reconstruction did not isolate client lighting");
     const auto firstWall = first->find(wall).value();
     require(!second->isAlive(firstWall), "Rebuilt maps shared entity handles");
     first->requestDestroy(firstWall).value();

@@ -60,6 +60,11 @@ void verifyRevision(const MapPackage& client, const MapPackage& server)
             "Map targets did not share a stable revision");
 
     auto changedClient = client;
+    changedClient.lighting = {190, 17, 3.5f, 0.125f, -2.5f};
+    require(computeMapRevision(changedClient, server) != revision &&
+                decodeMapPackage(encodeMapPackage(changedClient)) == changedClient,
+            "Client lighting was lost from the revision or roundtrip");
+    changedClient = client;
     for (const auto finish : kinetik::world::surfaceFinishes) {
         changedClient.instances.front().finish = finish;
         require(revision != computeMapRevision(changedClient, server) &&
@@ -68,6 +73,7 @@ void verifyRevision(const MapPackage& client, const MapPackage& server)
     }
     changedClient = client;
     changedClient.instances.front().worldFromModel[1] = -0.0;
+    changedClient.lighting.exposure = -0.0f;
     changedClient.meshes.front().materials.front().emissive[0] = -0.0f;
     require(revision == computeMapRevision(changedClient, server), "Negative zero changed the map revision");
     require(encodeMapPackage(client) == encodeMapPackage(changedClient), "Negative zero changed the encoded package");
@@ -275,6 +281,11 @@ void verifyInvalidPackages(const MapPackage& client, const MapPackage& server)
         expectRejected([&] { static_cast<void>(encodeMapPackage(package)); }, caseName);
     };
     rejectsChange(client, [](auto& package) { package.revision = {}; }, "a zero revision");
+    rejectsChange(server, [](auto& package) { package.lighting.exposure = 2; }, "server lighting");
+    rejectsChange(client, [](auto& package) { package.lighting.elevationDegrees = 4; }, "sun below range");
+    rejectsChange(client, [](auto& package) {
+        package.lighting.ambient = std::numeric_limits<float>::quiet_NaN();
+    }, "non-finite client lighting");
     rejectsChange(client, [](auto& package) { package.entityIds.push_back(mapId); }, "unsorted entities");
     rejectsChange(client, [](auto& package) { package.entityIds.push_back(entityId); }, "duplicate entities");
     rejectsChange(client, [](auto& package) { package.instances.front().assetId = mapId; }, "an unknown mesh");

@@ -151,6 +151,7 @@ private:
 } // namespace
 
 struct World::Impl {
+    Lighting lighting;
     const std::shared_ptr<const void> owner = std::make_shared<const WorldIdentity>();
     entt::registry registry;
     std::map<core::Uuid, entt::entity> byUuid;
@@ -217,11 +218,29 @@ bool operator==(const EntityHandle& lhs, const EntityHandle& rhs) noexcept
 World::World() : impl_{std::make_unique<Impl>()} {}
 World::~World() = default;
 
+Lighting World::lighting() const noexcept
+{
+    return impl_->lighting;
+}
+
+std::expected<void, WorldError> World::setLighting(Lighting light) noexcept
+{
+    if (readInProgress()) {
+        return std::unexpected{WorldError::readInProgress};
+    }
+    if (!validLighting(light)) {
+        return std::unexpected{WorldError::invalidLighting};
+    }
+    impl_->lighting = light;
+    return {};
+}
+
 std::unique_ptr<World> World::clone() const
 {
     auto result = std::make_unique<World>();
     const auto& source = std::as_const(impl_->registry);
     auto& target = *result->impl_;
+    target.lighting = impl_->lighting;
 
     // Recreate identities before resolving parent links, regardless of creation order.
     for (const auto& entry : impl_->byUuid) {

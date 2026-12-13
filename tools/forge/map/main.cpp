@@ -30,7 +30,7 @@ using kinetik::forge::CachedVisual;
 using kinetik::core::uuidString;
 
 constexpr kinetik::forge::CompileRecipe meshRecipe{
-    "static-gltf-2", "map-visual-1+ktx-4.4.2", "kmsh-7+kmap-6", "opaque-basis-mips", "windows-x64"};
+    "static-gltf-2", "map-visual-1+ktx-4.4.2", "kmsh-7+kmap-7", "opaque-basis-mips", "windows-x64"};
 
 struct CompiledMesh {
     CachedVisual visual;
@@ -82,6 +82,7 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
     const auto collision = encodeCollisionAsset(scene.id, kinetik::forge::compileCollisionBoxes(*scene.world));
     MapPackage client{};
     client.target = MapTarget::client;
+    client.lighting = scene.world->lighting();
     client.mapId = scene.id;
     std::set<kinetik::core::Uuid> meshIds;
     scene.world->forEach([&](const auto& entity, const auto& id) {

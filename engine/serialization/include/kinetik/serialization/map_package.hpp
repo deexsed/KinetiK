@@ -72,6 +72,7 @@ struct MapPackage {
     std::vector<MapTexture> textures;
     std::vector<MapBody> bodies;
     std::vector<MapPhysicsMaterial> physicsMaterials;
+    world::Lighting lighting{}; // Client only. Server packets omit this field and require defaults here.
 
     bool operator==(const MapPackage&) const = default;
 };
