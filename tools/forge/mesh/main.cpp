@@ -11,7 +11,7 @@
 int wmain(int argc, wchar_t** argv) try
 {
     if (argc != 4) {
-        throw std::runtime_error{"Usage: kinetik-forge-mesh <source-root> <relative.gltf> <output.kmesh>"};
+        throw std::runtime_error{"Usage: kinetik-forge-mesh <source-root> <relative.gltf|relative.glb> <output.kmesh>"};
     }
     const auto mesh = kinetik::forge::importGltfMesh(argv[1], argv[2]);
     const kinetik::forge::PendingFile pending{std::filesystem::path{argv[3]}};

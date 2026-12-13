@@ -11,7 +11,7 @@
 
 namespace kinetik::forge {
 
-// Imports the selected static scene of a UTF-8 glTF 2.0 document and bakes
+// Imports the selected static scene of a glTF 2.0 JSON or GLB document and bakes
 // node transforms into the mesh. Material slots are indices into the glTF
 // material array. Source and external buffers must stay under the input root.
 // Callers keep the source tree stable for the duration of this synchronous
@@ -47,8 +47,8 @@ public:
     PreparedGltfModel(PreparedGltfModel&&) noexcept;
     PreparedGltfModel& operator=(PreparedGltfModel&&) noexcept;
 
-    // Document, then external buffers and images in their glTF table order.
-    // Embedded buffer bytes are already represented by the source document.
+    // Entire document, then external buffers, then all images in glTF table order.
+    // Embedded buffers belong to the document. Embedded images use the document path.
     // Views remain valid until this snapshot is moved or destroyed.
     [[nodiscard]] std::span<const GltfSourceFile> dependencies() const noexcept;
     [[nodiscard]] serialization::Mesh compileMesh() const;
@@ -67,7 +67,7 @@ private:
     friend serialization::Mesh importGltfMesh(const std::filesystem::path&, const std::filesystem::path&);
 };
 
-// Reads a glTF document, external buffers and external PNG/JPEG image files
+// Reads a glTF or GLB, its buffers and embedded or external PNG/JPEG images
 // beneath root, synchronously. Keep the source tree stable during preparation.
 // Invalid or unsupported source references and I/O errors throw.
 [[nodiscard]] PreparedGltfModel prepareGltfModel(const std::filesystem::path& root,

@@ -1,6 +1,8 @@
 #include <kinetik/forge/gltf_mesh.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -13,11 +15,13 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace {
 
 namespace fs = std::filesystem;
 using kinetik::forge::GltfSourceKind;
+using kinetik::forge::PreparedGltfModel;
 using kinetik::forge::prepareGltfModel;
 using kinetik::serialization::AlphaMode;
 using kinetik::serialization::TextureRole;
@@ -54,13 +58,17 @@ void writeDocument(const fs::path& path, std::string_view imageUri)
     check(static_cast<bool>(output), "Cannot write the glTF snapshot fixture");
 }
 
-void writeBuffer(const fs::path& path, std::span<const float> geometry)
+void writeBytes(const fs::path& path, std::span<const std::byte> bytes)
 {
-    const auto bytes = std::as_bytes(geometry);
     std::ofstream output{path, std::ios::binary | std::ios::trunc};
     output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     output.close();
-    check(static_cast<bool>(output), "Cannot write the external fixture buffer");
+    check(static_cast<bool>(output), "Cannot write binary fixture bytes");
+}
+
+void writeBuffer(const fs::path& path, std::span<const float> geometry)
+{
+    writeBytes(path, std::as_bytes(geometry));
 }
 
 void rejects(const fs::path& root, const fs::path& source, std::string_view imageUri)
@@ -216,6 +224,166 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
     invalidVariant(R"("magFilter":9729)", R"("magFilter":0)", "linear filtering");
 }
 
+void writeWord(std::span<std::byte> bytes, std::size_t offset, std::uint32_t word)
+{
+    for (unsigned i = 0; i < 4; ++i) {
+        bytes[offset + i] = static_cast<std::byte>((word >> (i * 8)) & 0xffu);
+    }
+}
+
+std::size_t padded(std::size_t length)
+{
+    return (length + 3u) & ~std::size_t{3};
+}
+
+std::vector<std::byte> makeGlb(std::string_view json, std::span<const std::byte> bin)
+{
+    constexpr std::uint32_t magic = 0x46546c67;
+    constexpr std::uint32_t jsonType = 0x4e4f534a;
+    constexpr std::uint32_t binType = 0x004e4942;
+    const auto binHeader = 20 + padded(json.size());
+    std::vector<std::byte> glb(binHeader + 8 + padded(bin.size()));
+    writeWord(glb, 0, magic);
+    writeWord(glb, 4, 2);
+    writeWord(glb, 8, static_cast<std::uint32_t>(glb.size()));
+    writeWord(glb, 12, static_cast<std::uint32_t>(padded(json.size())));
+    writeWord(glb, 16, jsonType);
+    auto jsonData = std::span{glb}.subspan(20, padded(json.size()));
+    std::ranges::fill(jsonData, std::byte{' '});
+    std::ranges::copy(std::as_bytes(std::span{json}), jsonData.begin());
+    writeWord(glb, binHeader, static_cast<std::uint32_t>(padded(bin.size())));
+    writeWord(glb, binHeader + 4, binType);
+    std::ranges::copy(bin, std::span{glb}.subspan(binHeader + 8).begin());
+    return glb;
+}
+
+void checkGlb(const fs::path& root, const fs::path& folder, const PreparedGltfModel& gltf)
+{
+    const auto source = folder / L"Тест бинарной модели.glb";
+    const auto buffer = folder / "external-uv.bin";
+    const auto image = folder / "external.png";
+    const auto geometry = std::span{gltf.dependencies()[1].bytes};
+    const auto& png = gltf.dependencies()[2].bytes;
+    constexpr std::size_t uvOffset = 72;
+    const auto uv = geometry.subspan(uvOffset);
+    std::vector bin(geometry.begin(), geometry.begin() + uvOffset);
+    bin.insert(bin.end(), png.begin(), png.end());
+    writeBytes(root / buffer, uv);
+    writeBytes(root / image, png);
+
+    std::ostringstream document;
+    document << R"({
+        "asset":{"version":"2.0"}, "scenes":[{"nodes":[0]}], "nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"material":0}]}],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+            {"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"}
+        ],
+        "bufferViews":[
+            {"buffer":0,"byteLength":36},
+            {"buffer":0,"byteOffset":36,"byteLength":36},
+            {"buffer":1,"byteLength":24},
+            {"buffer":0,"byteOffset":72,"byteLength":)" << png.size() << R"(}
+        ],
+        "buffers":[{"byteLength":)" << bin.size() << R"(},{"byteLength":24,"uri":"external-uv.bin"}],
+        "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}],
+        "textures":[{"source":0}],
+        "images":[{"mimeType":"image/png","bufferView":3},{"uri":"external.png"}]
+    })";
+    const auto json = document.str();
+    const auto glb = makeGlb(json, bin);
+    writeBytes(root / source, glb);
+    const auto snapshot = prepareGltfModel(root, source);
+    const auto expected = gltf.compileVisual();
+    const auto actual = snapshot.compileVisual();
+    check(actual.mesh == expected.mesh && actual.materials == expected.materials &&
+          actual.textureSources == expected.textureSources,
+          "GLB and glTF import did not produce the same model");
+    check(kinetik::forge::importGltfMesh(root, source) == expected.mesh, "Geometry-only GLB import changed the mesh");
+    const auto files = snapshot.dependencies();
+    check(files.size() == 4, "Expected the GLB, external buffer and two image dependencies");
+    check(files[0].kind == GltfSourceKind::document && files[0].relativePath == source && files[0].bytes == glb,
+          "GLB snapshot did not keep the complete container");
+    check(files[1].kind == GltfSourceKind::buffer && files[1].relativePath == buffer &&
+          std::ranges::equal(files[1].bytes, uv), "GLB snapshot lost its external buffer");
+    check(files[2].kind == GltfSourceKind::image && files[2].relativePath == source && files[2].bytes == png &&
+          files[3].kind == GltfSourceKind::image && files[3].relativePath == image && files[3].bytes == png,
+          "GLB snapshot lost its embedded or external image bytes");
+
+    auto extraChunk = glb;
+    const auto extraHeader = extraChunk.size();
+    extraChunk.resize(extraHeader + 12);
+    writeWord(extraChunk, 8, static_cast<std::uint32_t>(extraChunk.size()));
+    writeWord(extraChunk, extraHeader, 4);
+    writeWord(extraChunk, extraHeader + 4, 0x12345678);
+    writeBytes(root / source, extraChunk);
+    check(prepareGltfModel(root, source).compileMesh() == expected.mesh, "Unknown GLB chunk changed the imported mesh");
+
+    const auto rejectsGlb = [&](std::span<const std::byte> bytes, const char* message) {
+        writeBytes(root / source, bytes);
+        try {
+            static_cast<void>(prepareGltfModel(root, source).compileVisual());
+        } catch (const std::runtime_error&) {
+            return;
+        }
+        throw std::runtime_error{message};
+    };
+    const auto rejectWord = [&](std::size_t offset, std::uint32_t value, const char* message) {
+        auto mutated = glb;
+        writeWord(mutated, offset, value);
+        rejectsGlb(mutated, message);
+    };
+    const auto binHeader = 20 + padded(json.size());
+    rejectsGlb(std::span{glb}.first(10), "Accepted a truncated GLB header");
+    rejectWord(0, 0x12345678, "Accepted a bad GLB magic number");
+    rejectWord(4, 1, "Accepted an unsupported GLB version");
+    rejectWord(8, static_cast<std::uint32_t>(glb.size() - 4), "Accepted an incorrect GLB total length");
+    rejectWord(12, 0xfffffffcu, "Accepted a JSON chunk beyond the end of the GLB");
+    rejectWord(12, static_cast<std::uint32_t>(padded(json.size()) - 1), "Accepted an unaligned GLB chunk");
+    rejectWord(16, 0x004e4942, "Accepted a GLB whose first chunk was not JSON");
+    rejectWord(binHeader, static_cast<std::uint32_t>(padded(bin.size()) + 4), "Accepted a truncated BIN chunk");
+    rejectWord(binHeader + 4, 0x4e4f534a, "Accepted a GLB without a required BIN chunk");
+    auto extraPadding = bin;
+    extraPadding.resize(bin.size() + 4);
+    rejectsGlb(makeGlb(json, extraPadding), "Accepted a GLB with excess BIN padding");
+    if (bin.size() % 4) {
+        auto badPadding = glb;
+        badPadding.back() = std::byte{1};
+        rejectsGlb(badPadding, "Accepted nonzero BIN padding");
+    }
+    writeWord(extraChunk, extraHeader + 4, 0x4e4f534a);
+    rejectsGlb(extraChunk, "Accepted a second JSON chunk");
+    writeWord(extraChunk, extraHeader + 4, 0x004e4942);
+    rejectsGlb(extraChunk, "Accepted a second BIN chunk");
+
+    const auto rejectJson = [&](std::string_view field, std::string_view replacement, const char* message) {
+        auto mutated = json;
+        const auto offset = mutated.find(field);
+        check(offset != std::string::npos, "Cannot build invalid GLB fixture");
+        mutated.replace(offset, field.size(), replacement);
+        rejectsGlb(makeGlb(mutated, bin), message);
+    };
+    rejectJson(R"("byteOffset":72)", R"("byteOffset":76)", "Accepted an embedded image outside the declared buffer");
+    rejectJson(R"("byteOffset":72)", R"("byteOffset":72,"target":34962)", "Accepted an image in a vertex view");
+    rejectJson(R"("buffer":0,"byteLength":36)", R"("buffer":0,"byteOffset":-1,"byteLength":36)",
+               "Accepted a negative buffer view offset");
+    rejectJson(R"("bufferView":3)", R"("bufferView":"3")", "Accepted a string GLB image bufferView index");
+    rejectJson(R"("bufferView":3)", R"("bufferView":4)", "Accepted an out-of-bounds GLB image bufferView index");
+    rejectJson(R"("mimeType":"image/png",)", "", "Accepted an embedded image without a MIME type");
+    rejectJson(R"("mimeType":"image/png")", R"("mimeType":17)", "Accepted a non-string GLB image MIME type");
+    rejectJson(R"("image/png")", R"("image/jpeg")", "Accepted a PNG image declared as JPEG");
+    rejectJson(R"("image/png")", R"("image/webp")", "Accepted an unsupported embedded image MIME type");
+    rejectJson(R"("bufferView":3)", R"("bufferView":3,"uri":"external.png")", "Accepted an image with two sources");
+
+    fs::remove(root / buffer);
+    fs::remove(root / image);
+    const auto retained = snapshot.compileVisual();
+    check(snapshot.compileMesh() == expected.mesh && retained.mesh == actual.mesh && retained.materials == actual.materials &&
+          retained.textureSources == actual.textureSources && files[0].bytes == glb && files[2].bytes == png,
+          "Prepared GLB re-read the changed container or its removed dependencies");
+}
+
 enum class Grid { flat, raised, foldedUv };
 
 void checkLods(const fs::path& root, const fs::path& source, const fs::path& buffer, Grid grid)
@@ -345,6 +513,7 @@ int wmain(int argc, wchar_t** argv) try
     check(snapshot.compileMesh() == expected, "Snapshot compiler re-read files or changed their geometry");
     check(snapshot.compileVisual().textureSources.size() == 1, "Visual compiler did not use the snapshotted image");
     check(snapshot.dependencies()[2].bytes.front() == std::byte{0x89}, "Snapshot lost the image bytes");
+    checkGlb(root, folder, snapshot);
 
     writeBuffer(root / buffer, geometry);
     rejects(root, source, encodedImage);

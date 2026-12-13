@@ -36,9 +36,11 @@ Number gltfNumber(const char* text, Number invalid)
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <memory>
 #include <stdexcept>
@@ -56,6 +58,7 @@ using namespace serialization;
 
 constexpr std::size_t maxJsonBytes = 8 * 1024 * 1024;
 constexpr std::size_t maxBufferBytes = 128 * 1024 * 1024;
+constexpr std::size_t maxGlbBytes = 12 + 8 + maxJsonBytes + 8 + maxBufferBytes;
 constexpr std::size_t maxRecords = 16'384;
 constexpr std::size_t maxNodeDepth = 128;
 constexpr std::size_t maxBuffers = 256;
@@ -200,6 +203,53 @@ fs::path relativeUri(std::string_view uri)
     return fs::path{path};
 }
 
+// Both views borrow the original document for the entire cgltf lifetime.
+struct GltfContainer {
+    std::string_view json;
+    std::span<std::byte> bin;
+};
+
+GltfContainer splitDocument(std::span<std::byte> bytes, bool binary)
+{
+    const auto text = [](std::span<const std::byte> data) {
+        return std::string_view{reinterpret_cast<const char*>(data.data()), data.size()};
+    };
+    if (!binary) return {text(bytes), {}};
+
+    const auto word = [&]() {
+        std::uint32_t value{};
+        if (bytes.size() < sizeof(value)) invalid("Truncated GLB header");
+        std::memcpy(&value, bytes.data(), sizeof(value));
+        bytes = bytes.subspan(sizeof(value));
+        if constexpr (std::endian::native == std::endian::big) return std::byteswap(value);
+        return value;
+    };
+    const auto length = bytes.size();
+    if (word() != 0x46546c67 || word() != 2 || word() != length) {
+        invalid("Expected a GLB 2.0 header matching the file length");
+    }
+    GltfContainer result{};
+    for (std::size_t index = 0; !bytes.empty(); ++index) {
+        const auto size = word();
+        const auto kind = word();
+        if (size % 4 || size > bytes.size() || index >= maxRecords) invalid("Invalid GLB chunk bounds");
+        const auto payload = bytes.first(size);
+        bytes = bytes.subspan(size);
+        if (kind == 0x4e4f534a) { // JSON
+            if (index != 0 || !size || size > maxJsonBytes) invalid("Invalid GLB JSON chunk");
+            result.json = text(payload);
+        } else if (kind == 0x004e4942) { // BIN
+            if (index != 1 || !size || size > maxBufferBytes) invalid("Invalid GLB BIN chunk");
+            result.bin = payload;
+        } else if (index == 0) {
+            invalid("GLB must start with a JSON chunk");
+        }
+        // Unknown extension chunks after JSON are skipped within the validated file budget.
+    }
+    if (result.json.empty()) invalid("Missing GLB JSON chunk");
+    return result;
+}
+
 void loadEmbedded(cgltf_buffer& buffer, std::string_view uri, const cgltf_options& options)
 {
     constexpr std::string_view octetPrefix = "data:application/octet-stream;base64,";
@@ -225,7 +275,7 @@ void loadEmbedded(cgltf_buffer& buffer, std::string_view uri, const cgltf_option
 }
 
 void loadBuffers(cgltf_data& data, const Json& document, const fs::path& root, const fs::path& relativeSource,
-                 const cgltf_options& options, std::vector<GltfSourceFile>& dependencies)
+                 const cgltf_options& options, std::span<std::byte> bin, std::vector<GltfSourceFile>& dependencies)
 {
     if (!document.contains("buffers") || !document["buffers"].is_array() ||
         data.buffers_count == 0 || data.buffers_count > maxBuffers ||
@@ -238,11 +288,21 @@ void loadBuffers(cgltf_data& data, const Json& document, const fs::path& root, c
         const auto& descriptor = document["buffers"][i];
         if (!descriptor.is_object() || !descriptor.contains("byteLength") ||
             !descriptor["byteLength"].is_number_unsigned() ||
-            descriptor["byteLength"] != buffer.size || buffer.size == 0 || buffer.size > maxBufferBytes - total ||
-            !descriptor.contains("uri") || !descriptor["uri"].is_string()) {
+            descriptor["byteLength"] != buffer.size || buffer.size == 0 || buffer.size > maxBufferBytes - total) {
             invalid("Invalid glTF buffer size or URI");
         }
         total += buffer.size;
+        if (i == 0 && !bin.empty()) {
+            if (descriptor.contains("uri") || buffer.size > bin.size() || bin.size() - buffer.size > 3 ||
+                !std::ranges::all_of(bin.subspan(buffer.size), [](std::byte b) { return b == std::byte{}; })) {
+                invalid("GLB BIN must match buffer zero with at most three zero padding bytes");
+            }
+            buffer.data = bin.data();
+            continue;
+        }
+        if (!descriptor.contains("uri") || !descriptor["uri"].is_string()) {
+            invalid("Missing glTF buffer URI or GLB BIN chunk");
+        }
         const auto& uri = descriptor["uri"].get_ref<const std::string&>();
         if (uri.starts_with("data:")) {
             loadEmbedded(buffer, uri, options);
@@ -256,6 +316,34 @@ void loadBuffers(cgltf_data& data, const Json& document, const fs::path& root, c
             auto& file = dependencies.emplace_back(GltfSourceKind::buffer, relative.lexically_normal(),
                                                    std::move(*loaded));
             buffer.data = file.bytes.data();
+        }
+    }
+}
+
+void validateBufferViews(const cgltf_data& data, const Json& document)
+{
+    const auto views = document.find("bufferViews");
+    if (views == document.end() && !data.buffer_views_count) return;
+    if (views == document.end() || !views->is_array() || views->size() != data.buffer_views_count ||
+        views->size() > maxRecords) {
+        invalid("Invalid glTF buffer view table");
+    }
+    for (std::size_t i = 0; i < data.buffer_views_count; ++i) {
+        const auto& view = data.buffer_views[i];
+        const auto& descriptor = (*views)[i];
+        const auto matches = [&](std::string_view key, std::size_t expected) {
+            const auto field = descriptor.find(key);
+            return field != descriptor.end() && field->is_number_unsigned() && *field == expected;
+        };
+        // cgltf converts negative offsets to zero. Validate the original numbers
+        // before any image or geometry reads from the buffer, excluding BIN padding.
+        if (view.has_meshopt_compression || !view.buffer || !view.buffer->data ||
+            !matches("buffer", static_cast<std::size_t>(view.buffer - data.buffers)) ||
+            !matches("byteLength", view.size) || (descriptor.contains("byteOffset") && !matches("byteOffset", view.offset)) ||
+            view.offset > view.buffer->size || view.size == 0 || view.size > view.buffer->size - view.offset ||
+            (descriptor.contains("byteStride") && (!matches("byteStride", view.stride) ||
+                view.stride < 4 || view.stride > 252 || view.stride % 4 != 0))) {
+            invalid("Unsupported or out-of-bounds glTF buffer view");
         }
     }
 }
@@ -275,38 +363,51 @@ void loadImages(const cgltf_data& data, const Json& document, const fs::path& ro
                              std::byte{0x0D}, std::byte{0x0A}, std::byte{0x1A}, std::byte{0x0A}};
     constexpr std::array jpeg{std::byte{0xFF}, std::byte{0xD8}, std::byte{0xFF}};
     std::size_t total = 0;
-    for (const auto& image : *images) {
-        if (!image.is_object() || !image.contains("uri") || !image["uri"].is_string() || image.contains("bufferView")) {
-            invalid("Static glTF image import requires an external PNG or JPEG URI");
+    for (std::size_t i = 0; i < images->size(); ++i) {
+        const auto& image = (*images)[i];
+        if (!image.is_object() || image.contains("uri") == image.contains("bufferView")) {
+            invalid("A glTF image requires exactly one URI or bufferView");
         }
-        const auto relative = relativeSource.parent_path() / relativeUri(image["uri"].get_ref<const std::string&>());
-        const auto path = resolveInput(root, relative);
-        auto bytes = core::readBoundedFile(path, png.size(), std::min(maxImageBytes, maxImageSetBytes - total));
-        if (!bytes) {
-            fileError("Cannot read the glTF image within the import size limit", path);
-        }
+        const auto limit = std::min(maxImageBytes, maxImageSetBytes - total);
         const auto mime = image.find("mimeType");
-        const auto prefix = std::span{*bytes};
+        auto relative = relativeSource;
+        std::vector<std::byte> bytes;
+        if (image.contains("bufferView")) {
+            const auto& index = image["bufferView"];
+            if (!index.is_number_unsigned() || index.get<std::uint64_t>() >= data.buffer_views_count ||
+                mime == image.end() || (*mime != "image/png" && *mime != "image/jpeg")) {
+                invalid("Embedded glTF image requires a valid bufferView and PNG or JPEG MIME type");
+            }
+            const auto slot = index.get<std::size_t>();
+            const auto& view = data.buffer_views[slot];
+            const auto& descriptor = document.at("bufferViews").at(slot);
+            if (data.images[i].buffer_view != &view || view.stride || descriptor.contains("byteStride") ||
+                descriptor.contains("target") || view.size < png.size() || view.size > limit) {
+                invalid("Invalid embedded glTF image view or size");
+            }
+            const std::span content{static_cast<const std::byte*>(view.buffer->data) + view.offset, view.size};
+            bytes.assign(content.begin(), content.end());
+        } else {
+            if (!image["uri"].is_string()) invalid("Invalid glTF image URI");
+            relative = relativeSource.parent_path() / relativeUri(image["uri"].get_ref<const std::string&>());
+            const auto path = resolveInput(root, relative);
+            auto loaded = core::readBoundedFile(path, png.size(), limit);
+            if (!loaded) fileError("Cannot read the glTF image within the import size limit", path);
+            bytes = std::move(*loaded);
+        }
+        const auto prefix = std::span{bytes};
         const bool isPng = std::ranges::equal(prefix.first(png.size()), png);
         const bool isJpeg = std::ranges::equal(prefix.first(jpeg.size()), jpeg);
         if ((!isPng && !isJpeg) || (mime != image.end() && *mime != (isPng ? "image/png" : "image/jpeg"))) {
-            fileError("Expected a PNG or JPEG glTF image matching its declared MIME type", path);
+            fileError("Expected a PNG or JPEG glTF image matching its declared MIME type", relative);
         }
-        total += bytes->size();
-        dependencies.emplace_back(GltfSourceKind::image, relative.lexically_normal(), std::move(*bytes));
+        total += bytes.size();
+        dependencies.emplace_back(GltfSourceKind::image, relative.lexically_normal(), std::move(bytes));
     }
 }
 
 void validateAccessors(const cgltf_data& data)
 {
-    for (std::size_t i = 0; i < data.buffer_views_count; ++i) {
-        const auto& view = data.buffer_views[i];
-        if (view.has_meshopt_compression || !view.buffer || !view.buffer->data ||
-            view.offset > view.buffer->size || view.size == 0 || view.size > view.buffer->size - view.offset ||
-            (view.stride != 0 && (view.stride < 4 || view.stride > 252 || view.stride % 4 != 0))) {
-            invalid("Unsupported or out-of-bounds glTF buffer view");
-        }
-    }
     for (std::size_t i = 0; i < data.accessors_count; ++i) {
         const auto& accessor = data.accessors[i];
         const auto* view = accessor.buffer_view;
@@ -329,7 +430,7 @@ void validateModel(cgltf_data& data)
         invalid("Static glTF import does not support animations, skins, or required extensions");
     }
     if (data.nodes_count > maxRecords || data.meshes_count > maxRecords || data.scenes_count > maxRecords ||
-        data.materials_count > maxRecords || data.buffer_views_count > maxRecords || data.accessors_count > maxRecords) {
+        data.materials_count > maxRecords || data.accessors_count > maxRecords) {
         invalid("glTF document exceeds the static import record limit");
     }
     for (std::size_t i = 0; i < data.nodes_count; ++i) {
@@ -806,7 +907,7 @@ std::size_t textureImage(const Json& info, const Json& document, const cgltf_tex
     const auto& imageTexture = *view.texture;
     if (view.has_transform || imageTexture.has_basisu || imageTexture.has_webp || imageTexture.extensions_count ||
         !imageTexture.image || imageTexture.image->extensions_count) {
-        invalid("Static glTF materials require external PNG or JPEG textures without texture extensions");
+        invalid("Static glTF materials require PNG or JPEG textures without texture extensions");
     }
     const auto matchesIndex = [](const Json& object, std::string_view key, std::size_t index) {
         const auto value = object.find(key);
@@ -979,14 +1080,17 @@ PreparedGltfModel::Source::Source(const fs::path& root, const fs::path& relative
 {
     requirePathType(root, true);
     const auto source = resolveInput(root, relativeSource);
-    auto bytes = core::readBoundedFile(source, 1, maxJsonBytes);
+    const auto extension = source.extension().native();
+    const bool binary = extension.size() == 4 &&
+        CompareStringOrdinal(extension.data(), 4, L".glb", 4, TRUE) == CSTR_EQUAL;
+    auto bytes = core::readBoundedFile(source, 1, binary ? maxGlbBytes : maxJsonBytes);
     if (!bytes) {
-        fileError("Cannot read glTF JSON within the import size limit", source);
+        fileError("Cannot read glTF document within the import size limit", source);
     }
     dependencies.reserve(1 + maxBuffers + (snapshotImages ? maxImages : 0));
     const auto path = relativeSource.lexically_normal();
-    const auto& documentBytes = dependencies.emplace_back(GltfSourceKind::document, path, std::move(*bytes)).bytes;
-    const std::string_view json{reinterpret_cast<const char*>(documentBytes.data()), documentBytes.size()};
+    auto& documentBytes = dependencies.emplace_back(GltfSourceKind::document, path, std::move(*bytes)).bytes;
+    const auto [json, bin] = splitDocument(documentBytes, binary);
     const auto checkDepth = [](int depth, Json::parse_event_t, Json&) {
         if (depth > 128) {
             invalid("glTF JSON nesting exceeds the import limit");
@@ -1005,7 +1109,8 @@ PreparedGltfModel::Source::Source(const fs::path& root, const fs::path& relative
         fileError("Cannot parse glTF JSON", source);
     }
     data.reset(parsed);
-    loadBuffers(*data, document, root, path, options, dependencies);
+    loadBuffers(*data, document, root, path, options, bin, dependencies);
+    validateBufferViews(*data, document);
     firstImageDependency = dependencies.size();
     if (snapshotImages) {
         loadImages(*data, document, root, path, dependencies);
