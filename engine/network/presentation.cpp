@@ -12,11 +12,18 @@ namespace {
 
 constexpr std::size_t historyLimit = 16;
 constexpr double interpolationTicks = 6;
+constexpr float displayResetDistance = 0.5F;
 
 const Actor* findActor(const Snapshot& snapshot, NetworkId id)
 {
     const auto it = std::ranges::lower_bound(snapshot.actors, id, {}, &Actor::id);
     return it != snapshot.actors.end() && it->id == id ? &*it : nullptr;
+}
+
+float positionDistance(const Actor& a, const Actor& b)
+{
+    return std::hypot(a.position[0] - b.position[0], a.position[1] - b.position[1],
+                      a.position[2] - b.position[2]);
 }
 
 // Short-horizon prediction starts at the last measured velocity. Only the
@@ -187,16 +194,14 @@ bool Presentation::accept(const Snapshot& snapshot)
             advance(corrected, command);
         }
         if (predicted_) {
-            const auto& p = predicted_->position;
-            const auto& c = corrected.position;
-            const auto metres = std::hypot(c[0] - p[0], c[1] - p[1], c[2] - p[2]);
+            const auto metres = positionDistance(corrected, *predicted_);
             if (metres > 0.001F) {
                 corrections_[correctionCount_ % corrections_.size()] = metres;
                 ++correctionCount_;
             }
         }
         predicted_ = corrected;
-        if (changed) {
+        if (changed || (displayTo_ && positionDistance(corrected, *displayTo_) > displayResetDistance)) {
             displayFrom_.reset();
             displayTo_.reset();
         }
@@ -224,9 +229,7 @@ bool Presentation::predict(Command command)
     if (displayTo_) {
         // Keep physics and diagnostics exact. Absorb small reconciliation
         // errors over several fixed steps without filtering steering input.
-        const auto& p = predicted_->position;
-        const auto& d = displayTo_->position;
-        if (std::hypot(p[0] - d[0], p[1] - d[1], p[2] - d[2]) > 0.5F) {
+        if (positionDistance(*predicted_, *displayTo_) > displayResetDistance) {
             displayFrom_ = displayTo_ = predicted_;
         } else {
             interpolate(*displayTo_, *predicted_, 1.0F / 3.0F);

@@ -244,6 +244,27 @@ void reconciliation()
                 view.correctionCount() == 1, "Generation change lost pending input or counted a false correction");
 }
 
+void largeVehicleCorrection()
+{
+    Actor actor{1};
+    actor.vehicle = VehiclePose{kinetik::physics::VehicleKind::tracked};
+    Presentation local{1};
+    require(local.accept({1, 1, 0, 0, {actor}}) && local.predict({1, {.throttle = 1}}),
+            "Missing local vehicle prediction");
+    const auto displayed = local.sample(2, 1.0F).front();
+    actor.position[0] = 0.10F;
+    require(local.accept({2, 2, 0, 0, {actor}}) && local.sample(2, 1.0F).front() == displayed,
+            "Small correction skipped display smoothing");
+
+    actor.position[0] = 0.70F;
+    require(local.accept({3, 3, 0, 0, {actor}}) && local.pendingCount() == 1,
+            "Large correction discarded pending input");
+    const auto replayed = local.sample(3).front();
+    require(replayed.position[2] < 0 && local.sample(3, 0.0F).front() == replayed &&
+                local.sample(3, 1.0F).front() == replayed,
+            "Display used a stale pose until the next input step");
+}
+
 void boundsAndMetrics()
 {
     Presentation view{1};
@@ -277,6 +298,7 @@ int main() try
     steeringOnset();
     framePacing();
     reconciliation();
+    largeVehicleCorrection();
     boundsAndMetrics();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
