@@ -526,12 +526,94 @@ void rejectedCommands(const JoltRuntime& runtime)
             "Attachment replaced an existing constraint");
 }
 
+void respawnVehicles(const JoltRuntime& runtime)
+{
+    constexpr Uuid blockerId{std::byte{5}};
+    for (auto tuning : {tracked, wheeled}) {
+        const auto id = tuning.kind == VehicleKind::tracked ? trackedId : wheeledId;
+        tuning.turretSpeed = 1.25f;
+        World source;
+        ground(source);
+        chassis(source, id, tuning.kind);
+        const auto entity = source.find(id).value();
+        auto authored = source.localTransform(entity).value().value();
+        authored.rotation = {0, std::sin(0.1f), 0, std::cos(0.1f)};
+        source.setLocalTransform(entity, authored).value();
+        box(source, blockerId, {6, 0.88f, 0}, {0.3f, 0.25f, 0.3f}, {.motion = MotionType::kinematic});
+
+        SimulationWorld simulation{runtime, source};
+        const auto chassisEntity = simulation.world().find(id);
+        require(!simulation.respawnVehicle(id) && !simulation.respawnVehicle({}),
+                "Respawn accepted an unattached or absent vehicle");
+        require(simulation.attachVehicle(id, tuning), "Could not attach respawn fixture");
+        require(simulation.respawnVehicle(id), "Vehicle blocked its own spawn");
+        drive(simulation, id, {.throttle = 1, .turret = 1}, 180);
+        require(std::abs(pose(simulation, id).position[2]) > chassisExtents[2] + 1,
+                "Vehicle did not leave the spawn");
+
+        constexpr unsigned moveTicks = 60;
+        constexpr float blockerSpeed = 6.0f / (moveTicks * kinetik::core::simulationStepSeconds);
+        const auto moveBlocker = [&](float speed) {
+            require(simulation.setKinematicVelocity(blockerId, {speed, 0, 0}), "Could not move the spawn blocker");
+            drive(simulation, id, {.throttle = 1, .steering = 0.25f, .turret = 1}, moveTicks);
+            require(simulation.setKinematicVelocity(blockerId, {}), "Could not stop the spawn blocker");
+        };
+        moveBlocker(-blockerSpeed);
+        const auto body = std::ranges::find(simulation.bodies(), id, &BodyState::id);
+        require(body != simulation.bodies().end(), "Vehicle body missing before respawn");
+        const auto velocity = body->velocityMps;
+        const auto oldPose = pose(simulation, id);
+        const auto oldDrive = simulation.vehicleState(id).value();
+        require(oldDrive.turretYaw != 0 && oldDrive.contacts > 0 && std::abs(oldDrive.speed) > 1,
+                "Respawn fixture did not exercise the drive controller");
+        require(simulation.controlVehicle(id, {.turret = -1}), "Could not queue input before blocked respawn");
+        require(!simulation.respawnVehicle(id) && pose(simulation, id) == oldPose &&
+                    simulation.vehicleState(id) == oldDrive && body->velocityMps == velocity,
+                "Blocked respawn changed the pose, velocity or controller");
+        simulation.step();
+        require(simulation.vehicleState(id)->turretYaw == advanceTurretYaw(oldDrive.turretYaw, -1, tuning),
+                "Blocked respawn consumed the pending input");
+
+        moveBlocker(blockerSpeed);
+        require(simulation.controlVehicle(id, {.throttle = 1, .steering = 1, .turret = 1}),
+                "Could not queue input before successful respawn");
+        require(simulation.respawnVehicle(id), "Cleared spawn did not allow retry");
+        const auto spawn = pose(simulation, id);
+        require(spawn.scale == authored.scale && std::abs(spawn.position[1] - authored.position[1]) < 1e-6f &&
+                    spawn.position[0] == authored.position[0] && spawn.position[2] == authored.position[2] &&
+                    std::ranges::equal(spawn.rotation, authored.rotation, [](float a, float b) {
+                        return std::abs(a - b) < 1e-6f;
+                    }),
+                "Respawn did not restore the authored transform");
+        require(simulation.vehicleState(id) == VehicleState{} && body->velocityMps == Position{} && body->active &&
+                    simulation.bodies().size() == 3 && simulation.world().find(id) == chassisEntity,
+                "Respawn did not clear state or replaced the chassis");
+        simulation.step();
+        const auto neutral = simulation.vehicleState(id).value();
+        require(neutral.turretYaw == 0 && neutral.steering == 0 && std::abs(neutral.speed) < 0.01f,
+                "Respawn retained the previous input or motion");
+        drive(simulation, id, {.turret = 1}, 1);
+        require(simulation.vehicleState(id)->turretYaw == advanceTurretYaw(0, 1, tuning),
+                "Respawn lost custom vehicle tuning");
+    }
+
+    World source;
+    ground(source);
+    // Exactly touching the floor is not an occupied spawn.
+    box(source, trackedId, {0, chassisExtents[1], 0}, chassisExtents,
+        {.motion = MotionType::dynamic, .massKg = 2400});
+    SimulationWorld touching{runtime, source};
+    require(touching.attachVehicle(trackedId, tracked) && touching.respawnVehicle(trackedId),
+            "Touching the floor blocked vehicle respawn");
+}
+
 } // namespace
 
 int main() try
 {
     const JoltRuntime runtime;
     rejectedCommands(runtime);
+    respawnVehicles(runtime);
     steeringResponse(runtime);
     brakingTurn(runtime);
     trackedHandling(runtime);

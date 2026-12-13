@@ -18,11 +18,13 @@ public:
 
     [[nodiscard]] bool control(VehicleControl input) noexcept;
     [[nodiscard]] bool sideContact(float outwardX) noexcept;
+    void respawn(JPH::RVec3Arg position, JPH::QuatArg rotation);
     void beforeStep();
     void afterStep();
     [[nodiscard]] const VehicleState& state() const noexcept { return state_; }
 
 private:
+    [[nodiscard]] JPH::Ref<JPH::VehicleConstraint> createConstraint(JPH::Body& body);
     void assistYaw(float target, float acceleration);
 
     JPH::PhysicsSystem& system_;

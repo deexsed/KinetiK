@@ -84,6 +84,10 @@ public:
     // Suspension coordinates and the centre of mass are metres in the unscaled body frame.
     // Invalid tuning, a missing chassis or a centre outside its box return false.
     [[nodiscard]] bool attachVehicle(const core::Uuid& id, const VehicleTuning& tuning);
+    // Return the attached chassis to its authored pose and clear its drive state.
+    // Returns false without changes if the pose is occupied, the vehicle is absent
+    // or the scene is being iterated. A successful reset is visible immediately.
+    [[nodiscard]] bool respawnVehicle(const core::Uuid& id);
     // The last valid input applies to the next fixed tick only. Missing input is neutral.
     // Interactions are authorized separately by gameplay. Returns false for invalid input
     // or an unattached body. The state is a copy from the last completed step.

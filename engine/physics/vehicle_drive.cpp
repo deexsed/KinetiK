@@ -99,38 +99,7 @@ VehicleDrive::VehicleDrive(JPH::PhysicsSystem& system, JPH::BodyID chassis, cons
             throw std::invalid_argument{"Vehicle requires a live dynamic chassis"};
         }
         auto& body = lock.GetBody();
-        vehicle_ = new JPH::VehicleConstraint(body, configureVehicle(tuning));
-        vehicle_->SetVehicleCollisionTester(new JPH::VehicleCollisionTesterRay(body.GetObjectLayer()));
-        // Preserve Jolt's slip curves and geometric mean with the contacted surface.
-        vehicle_->SetCombineFriction([this](JPH::uint, float& longitudinal, float& lateral,
-                                            const JPH::Body& surface, const JPH::SubShapeID&) {
-            longitudinal = tuning_.grip * JPH::Sqrt(longitudinal * surface.GetFriction());
-            lateral = tuning_.grip * JPH::Sqrt(lateral * surface.GetFriction());
-            // A skid-steer turn requires the front and rear supports to slide sideways.
-            if (releasingSide_) {
-                lateral *= 0.1f;
-            } else if (pivoting_) {
-                lateral *= 0.05f * std::abs(state_.steering);
-            }
-        });
-        vehicle_->SetPostStepCallback([this](JPH::VehicleConstraint& vehicle, const auto&) {
-            if (tuning_.kind == VehicleKind::tracked) {
-                // Limit differential tread speed after torque application, before tire impulses.
-                auto& tracks = static_cast<JPH::TrackedVehicleController*>(vehicle.GetController())->GetTracks();
-                const auto limit = trackDelta_ / tuning_.wheelRadius;
-                const auto mean = 0.5f * (tracks[0].mAngularVelocity + tracks[1].mAngularVelocity);
-                const auto delta = std::clamp(0.5f * (tracks[0].mAngularVelocity - tracks[1].mAngularVelocity),
-                                              -limit, limit);
-                tracks[0].mAngularVelocity = mean + delta;
-                tracks[1].mAngularVelocity = mean - delta;
-                if (state_.steering != 0 || input_.steering != 0) {
-                    assistYaw(state_.steering * tuning_.maxYawRate, 24.0f);
-                }
-            } else if (input_.steering != 0 && std::abs(state_.speed) > 0.05f) {
-                // Correct axle scrub and rear slip toward the rolling turn radius.
-                assistYaw(wheeledYawRate(tuning_, input_.steering, state_.speed), 12.0f);
-            }
-        });
+        vehicle_ = createConstraint(body);
         // Recalculate inertia about the shifted centre while keeping the authored mass.
         auto* motion = body.GetMotionProperties();
         auto mass = offset->GetMassProperties();
@@ -144,10 +113,75 @@ VehicleDrive::VehicleDrive(JPH::PhysicsSystem& system, JPH::BodyID chassis, cons
     system_.AddStepListener(vehicle_);
 }
 
+JPH::Ref<JPH::VehicleConstraint> VehicleDrive::createConstraint(JPH::Body& body)
+{
+    JPH::Ref<JPH::VehicleConstraint> vehicle = new JPH::VehicleConstraint(body, configureVehicle(tuning_));
+    vehicle->SetVehicleCollisionTester(new JPH::VehicleCollisionTesterRay(body.GetObjectLayer()));
+    // Preserve Jolt's slip curves and geometric mean with the contacted surface.
+    vehicle->SetCombineFriction([this](JPH::uint, float& longitudinal, float& lateral,
+                                        const JPH::Body& surface, const JPH::SubShapeID&) {
+        longitudinal = tuning_.grip * JPH::Sqrt(longitudinal * surface.GetFriction());
+        lateral = tuning_.grip * JPH::Sqrt(lateral * surface.GetFriction());
+        // A skid-steer turn requires the front and rear supports to slide sideways.
+        if (releasingSide_) {
+            lateral *= 0.1f;
+        } else if (pivoting_) {
+            lateral *= 0.05f * std::abs(state_.steering);
+        }
+    });
+    vehicle->SetPostStepCallback([this](JPH::VehicleConstraint& activeVehicle, const auto&) {
+        if (tuning_.kind == VehicleKind::tracked) {
+            // Limit differential tread speed after torque application, before tire impulses.
+            auto& tracks = static_cast<JPH::TrackedVehicleController*>(activeVehicle.GetController())->GetTracks();
+            const auto limit = trackDelta_ / tuning_.wheelRadius;
+            const auto mean = 0.5f * (tracks[0].mAngularVelocity + tracks[1].mAngularVelocity);
+            const auto delta = std::clamp(0.5f * (tracks[0].mAngularVelocity - tracks[1].mAngularVelocity),
+                                          -limit, limit);
+            tracks[0].mAngularVelocity = mean + delta;
+            tracks[1].mAngularVelocity = mean - delta;
+            if (state_.steering != 0 || input_.steering != 0) {
+                assistYaw(state_.steering * tuning_.maxYawRate, 24.0f);
+            }
+        } else if (input_.steering != 0 && std::abs(state_.speed) > 0.05f) {
+            // Correct axle scrub and rear slip toward the rolling turn radius.
+            assistYaw(wheeledYawRate(tuning_, input_.steering, state_.speed), 12.0f);
+        }
+    });
+    return vehicle;
+}
+
 VehicleDrive::~VehicleDrive()
 {
     system_.RemoveStepListener(vehicle_);
     system_.RemoveConstraint(vehicle_);
+}
+
+void VehicleDrive::respawn(JPH::RVec3Arg position, JPH::QuatArg rotation)
+{
+    JPH::Ref<JPH::VehicleConstraint> fresh;
+    {
+        const JPH::BodyLockWrite lock{system_.GetBodyLockInterface(), chassis_};
+        if (!lock.Succeeded()) {
+            throw std::runtime_error{"Missing vehicle chassis"};
+        }
+        auto& body = lock.GetBody();
+        // Rebuild the controller and wheels together to discard cached
+        // suspension contacts, engine state and all solver warm starts.
+        fresh = createConstraint(body);
+        body.ResetMotion();
+    }
+    system_.RemoveStepListener(vehicle_);
+    system_.RemoveConstraint(vehicle_);
+    vehicle_ = std::move(fresh);
+    system_.AddConstraint(vehicle_);
+    system_.AddStepListener(vehicle_);
+    auto& bodies = system_.GetBodyInterface();
+    bodies.InvalidateContactCache(chassis_);
+    bodies.SetPositionAndRotation(chassis_, position, rotation, JPH::EActivation::Activate);
+    input_ = {};
+    state_ = {};
+    trackDelta_ = 0;
+    pivoting_ = wallLeft_ = wallRight_ = releasingSide_ = false;
 }
 
 bool VehicleDrive::control(VehicleControl input) noexcept

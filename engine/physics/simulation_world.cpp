@@ -13,6 +13,7 @@
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
@@ -87,6 +88,28 @@ private:
 struct Binding {
     world::EntityHandle entity;
     JPH::BodyID body;
+    JPH::RVec3 spawnPosition;
+    JPH::Quat spawnRotation;
+};
+
+class SpawnOverlap final : public JPH::CollideShapeCollector {
+public:
+    explicit SpawnOverlap(float floorSlop) : floorSlop_{floorSlop} {}
+
+    void OnBody(const JPH::Body& body) override { staticBody_ = body.IsStatic(); }
+
+    void AddHit(const JPH::CollideShapeResult& hit) override
+    {
+        const auto outward = -hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero());
+        const float allowedPenetration = staticBody_ && outward.GetY() > 0.7f ? floorSlop_ : 0.0f;
+        if (hit.mPenetrationDepth > allowedPenetration) {
+            ForceEarlyOut();
+        }
+    }
+
+private:
+    float floorSlop_;
+    bool staticBody_ = false;
 };
 
 } // namespace
@@ -140,13 +163,19 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
         }
     }
 
-    [[nodiscard]] JPH::BodyID bodyId(const core::Uuid& id) const
+    [[nodiscard]] std::optional<std::size_t> bodyIndex(const core::Uuid& id) const
     {
         const auto found = std::ranges::lower_bound(states, id, {}, &BodyState::id);
         if (found == states.end() || found->id != id) {
             return {};
         }
-        return bindings[static_cast<std::size_t>(found - states.begin())].body;
+        return static_cast<std::size_t>(found - states.begin());
+    }
+
+    [[nodiscard]] JPH::BodyID bodyId(const core::Uuid& id) const
+    {
+        const auto index = bodyIndex(id);
+        return index ? bindings[*index].body : JPH::BodyID{};
     }
 
     void populate()
@@ -201,7 +230,7 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
             if (id.IsInvalid()) {
                 throw std::runtime_error{"Cannot create simulation body: " + core::uuidString(state.id)};
             }
-            bindings.push_back({entity, id});
+            bindings.push_back({entity, id, settings.mPosition, settings.mRotation});
             ids[id.GetIndex()] = state.id;
             state.active = system.GetBodyInterface().IsActive(id);
         }
@@ -262,7 +291,8 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
     void removeSegment(const Binding& binding)
     {
         // Preserve Transform and identity so children and references remain valid.
-        const auto& [entity, body] = binding;
+        const auto& entity = binding.entity;
+        const auto body = binding.body;
         scene->setDestructibleSegment(entity, std::nullopt).value();
         scene->setRigidBody(entity, std::nullopt).value();
         scene->setBoxCollider(entity, std::nullopt).value();
@@ -334,6 +364,24 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
         states.resize(kept);
     }
 
+    void syncBody(std::size_t index)
+    {
+        auto& state = states[index];
+        const auto& binding = bindings[index];
+        const auto& bodies = system.GetBodyInterface();
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        bodies.GetPositionAndRotation(binding.body, position, rotation);
+        auto pose = scene->localTransform(binding.entity).value().value();
+        pose.position = components(position);
+        pose.rotation = {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()};
+        if (!scene->setLocalTransform(binding.entity, pose)) {
+            throw std::runtime_error{"Invalid simulated transform: " + core::uuidString(state.id)};
+        }
+        state.velocityMps = components(bodies.GetLinearVelocity(binding.body));
+        state.active = bodies.IsActive(binding.body);
+    }
+
     void step()
     {
         if (scene->readInProgress()) {
@@ -354,24 +402,10 @@ struct SimulationWorld::Impl final : JPH::ContactListener {
         for (auto& [id, drive] : vehicles) {
             drive.afterStep();
         }
-        const auto& bodies = system.GetBodyInterface();
         for (std::size_t i = 0; i < states.size(); ++i) {
-            auto& state = states[i];
-            if (state.motion == world::MotionType::staticBody) {
-                continue;
+            if (states[i].motion != world::MotionType::staticBody) {
+                syncBody(i);
             }
-            const auto& [entity, id] = bindings[i];
-            JPH::RVec3 position;
-            JPH::Quat rotation;
-            bodies.GetPositionAndRotation(id, position, rotation);
-            auto pose = scene->localTransform(entity).value().value();
-            pose.position = components(position);
-            pose.rotation = {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()};
-            if (!scene->setLocalTransform(entity, pose)) {
-                throw std::runtime_error{"Invalid simulated transform: " + core::uuidString(state.id)};
-            }
-            state.velocityMps = components(bodies.GetLinearVelocity(id));
-            state.active = bodies.IsActive(id);
         }
         time += core::simulationStep;
     }
@@ -440,6 +474,36 @@ bool SimulationWorld::controlVehicle(const core::Uuid& id, VehicleControl contro
 {
     const auto it = impl_->vehicles.find(id);
     return it != impl_->vehicles.end() && it->second.control(control);
+}
+
+bool SimulationWorld::respawnVehicle(const core::Uuid& id)
+{
+    const auto vehicle = impl_->vehicles.find(id);
+    const auto index = impl_->bodyIndex(id);
+    if (vehicle == impl_->vehicles.end() || !index || impl_->scene->readInProgress()) {
+        return false;
+    }
+    const auto& binding = impl_->bindings[*index];
+    const auto shape = impl_->system.GetBodyInterface().GetShape(binding.body);
+    const auto center = binding.spawnPosition + binding.spawnRotation * shape->GetCenterOfMass();
+    const auto spawn = JPH::RMat44::sRotationTranslation(binding.spawnRotation, center);
+    // A floor supporting the chassis within the solver's penetration slop
+    // does not occupy the spawn. Walls and other moving bodies still block it.
+    SpawnOverlap overlap{impl_->system.GetPhysicsSettings().mPenetrationSlop};
+    impl_->system.GetNarrowPhaseQuery().CollideShape(shape.GetPtr(), JPH::Vec3::sOne(), spawn, {}, center,
+                                                    overlap, {}, {}, JPH::IgnoreSingleBodyFilter{binding.body});
+    if (overlap.ShouldEarlyOut()) {
+        return false;
+    }
+
+    vehicle->second.respawn(binding.spawnPosition, binding.spawnRotation);
+    for (auto& [pair, constraint] : impl_->constraints) {
+        if (pair.first == id || pair.second == id) {
+            constraint->ResetWarmStart();
+        }
+    }
+    impl_->syncBody(*index);
+    return true;
 }
 
 std::optional<VehicleState> SimulationWorld::vehicleState(const core::Uuid& id) const
