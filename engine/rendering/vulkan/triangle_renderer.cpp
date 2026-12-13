@@ -71,6 +71,8 @@ constexpr std::array<double, 16> identity{
     0.0, 0.0, 0.0, 1.0,
 };
 constexpr auto depthFormat = vk::Format::eD32Sfloat;
+constexpr auto hdrFormat = vk::Format::eR16G16B16A16Sfloat;
+constexpr auto inputType = vk::DescriptorType::eInputAttachment;
 constexpr auto shaderStages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
 constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
 constexpr std::uint32_t materialTextureCount = std::tuple_size_v<decltype(serialization::MeshMaterial{}.textures)>;
@@ -80,7 +82,13 @@ constexpr auto samplerType = vk::DescriptorType::eSampler;
 constexpr auto uniformType = vk::DescriptorType::eUniformBuffer;
 constexpr auto fragmentStage = vk::ShaderStageFlagBits::eFragment;
 constexpr vk::PushConstantRange pushConstants{shaderStages, 0, sizeof(TrianglePushConstants)};
-constexpr vk::PushConstantRange solidPushConstants{fragmentStage, 0, sizeof(Float4)};
+struct SceneLight {
+    Float4 towardCamera;
+    Float4 sun;
+};
+static_assert(offsetof(SceneLight, sun) == 16 && sizeof(SceneLight) == 32);
+constexpr vk::PushConstantRange solidPushConstants{fragmentStage, 0, sizeof(SceneLight)};
+constexpr vk::PushConstantRange toneConstants{fragmentStage, 0, sizeof(Float4)};
 constexpr auto colorUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
 constexpr auto depthUsage = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
 
@@ -180,22 +188,29 @@ vk::UniqueRenderPass createRenderPass(vk::Device device, vk::Format format,
                                       vk::SampleCountFlagBits samples, vk::ImageLayout finalLayout)
 {
     const std::array attachments{
-        vk::AttachmentDescription{{}, format, samples, vk::AttachmentLoadOp::eClear,
+        vk::AttachmentDescription{{}, hdrFormat, samples, vk::AttachmentLoadOp::eClear,
                                   vk::AttachmentStoreOp::eDontCare, vk::AttachmentLoadOp::eDontCare,
                                   vk::AttachmentStoreOp::eDontCare, vk::ImageLayout::eUndefined,
                                   vk::ImageLayout::eColorAttachmentOptimal},
-        vk::AttachmentDescription{{}, format, vk::SampleCountFlagBits::e1, vk::AttachmentLoadOp::eDontCare,
-                                  vk::AttachmentStoreOp::eStore, vk::AttachmentLoadOp::eDontCare,
-                                  vk::AttachmentStoreOp::eDontCare, vk::ImageLayout::eUndefined, finalLayout},
+        vk::AttachmentDescription{{}, hdrFormat, vk::SampleCountFlagBits::e1, vk::AttachmentLoadOp::eDontCare,
+                                  vk::AttachmentStoreOp::eNone, vk::AttachmentLoadOp::eDontCare,
+                                  vk::AttachmentStoreOp::eDontCare, vk::ImageLayout::eUndefined,
+                                  vk::ImageLayout::eShaderReadOnlyOptimal},
         vk::AttachmentDescription{{}, depthFormat, samples, vk::AttachmentLoadOp::eClear,
                                   vk::AttachmentStoreOp::eDontCare, vk::AttachmentLoadOp::eDontCare,
                                   vk::AttachmentStoreOp::eDontCare, vk::ImageLayout::eUndefined,
-                                  vk::ImageLayout::eDepthStencilAttachmentOptimal}};
+                                  vk::ImageLayout::eDepthStencilAttachmentOptimal},
+        vk::AttachmentDescription{{}, format, vk::SampleCountFlagBits::e1, vk::AttachmentLoadOp::eDontCare,
+                                  vk::AttachmentStoreOp::eStore, vk::AttachmentLoadOp::eDontCare,
+                                  vk::AttachmentStoreOp::eDontCare, vk::ImageLayout::eUndefined, finalLayout}};
     const vk::AttachmentReference colorReference{0, vk::ImageLayout::eColorAttachmentOptimal};
     const vk::AttachmentReference resolveReference{1, vk::ImageLayout::eColorAttachmentOptimal};
     const vk::AttachmentReference depthReference{2, vk::ImageLayout::eDepthStencilAttachmentOptimal};
-    const vk::SubpassDescription subpass{{}, vk::PipelineBindPoint::eGraphics, {}, colorReference,
-                                         resolveReference, &depthReference};
+    const vk::AttachmentReference scene{1, vk::ImageLayout::eShaderReadOnlyOptimal};
+    const vk::AttachmentReference output{3, vk::ImageLayout::eColorAttachmentOptimal};
+    const std::array passes{
+        vk::SubpassDescription{{}, vk::PipelineBindPoint::eGraphics, {}, colorReference, resolveReference, &depthReference},
+        vk::SubpassDescription{{}, vk::PipelineBindPoint::eGraphics, scene, output}};
 
     constexpr auto colorStage = vk::PipelineStageFlagBits::eColorAttachmentOutput;
     constexpr auto colorWrite = vk::AccessFlagBits::eColorAttachmentWrite;
@@ -203,19 +218,46 @@ vk::UniqueRenderPass createRenderPass(vk::Device device, vk::Format format,
                                       vk::PipelineStageFlagBits::eLateFragmentTests;
     constexpr auto attachmentWrites = colorWrite | vk::AccessFlagBits::eDepthStencilAttachmentWrite;
     constexpr auto attachmentAccess = attachmentWrites | vk::AccessFlagBits::eDepthStencilAttachmentRead;
-    vk::SubpassDependency before{VK_SUBPASS_EXTERNAL, 0, attachmentStages, attachmentStages,
-                                 attachmentWrites, attachmentAccess};
+    constexpr auto fragment = vk::PipelineStageFlagBits::eFragmentShader;
+    constexpr auto inputRead = vk::AccessFlagBits::eInputAttachmentRead;
+    const std::array dependencies{
+        vk::SubpassDependency{VK_SUBPASS_EXTERNAL, 0, attachmentStages | fragment, attachmentStages,
+                              attachmentWrites | inputRead, attachmentAccess},
+        // The resolve transition must precede both subpass loads and the attachment's final store.
+        vk::SubpassDependency{0, 1, colorStage, fragment | colorStage, colorWrite, inputRead | colorWrite,
+                              vk::DependencyFlagBits::eByRegion},
+        vk::SubpassDependency{VK_SUBPASS_EXTERNAL, 1, fragment | colorStage, colorStage,
+                              vk::AccessFlagBits::eShaderRead | colorWrite, colorWrite},
+        vk::SubpassDependency{1, VK_SUBPASS_EXTERNAL, colorStage, fragment, colorWrite, vk::AccessFlagBits::eShaderRead}};
     if (finalLayout == vk::ImageLayout::ePresentSrcKHR) {
-        return device.createRenderPassUnique({{}, attachments, subpass, before});
+        const auto presentDependencies = std::span{dependencies}.first(3);
+        return device.createRenderPassUnique({{}, attachments, passes, presentDependencies});
     }
+    return device.createRenderPassUnique({{}, attachments, passes, dependencies});
+}
 
-    constexpr auto fragmentStage = vk::PipelineStageFlagBits::eFragmentShader;
-    before.srcStageMask |= fragmentStage;
-    before.srcAccessMask |= vk::AccessFlagBits::eShaderRead;
-    const std::array dependencies{before,
-        vk::SubpassDependency{0, VK_SUBPASS_EXTERNAL, colorStage, fragmentStage, colorWrite,
-                              vk::AccessFlagBits::eShaderRead}};
-    return device.createRenderPassUnique({{}, attachments, subpass, dependencies});
+vk::UniquePipeline createTonePipeline(vk::Device device, vk::RenderPass pass, vk::PipelineLayout layout,
+                                      const std::filesystem::path& resources)
+{
+    const auto vertex = detail::loadShader(device, resources, "tonemap.vs.spv");
+    const auto fragment = detail::loadShader(device, resources, "tonemap.ps.spv");
+    const std::array stages{
+        vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eVertex, *vertex, "VSMain"},
+        vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eFragment, *fragment, "PSMain"}};
+    const vk::PipelineVertexInputStateCreateInfo input{};
+    const vk::PipelineInputAssemblyStateCreateInfo assembly{{}, vk::PrimitiveTopology::eTriangleList};
+    const vk::PipelineViewportStateCreateInfo viewport{{}, 1, nullptr, 1, nullptr};
+    vk::PipelineRasterizationStateCreateInfo raster{};
+    raster.lineWidth = 1.0f;
+    const vk::PipelineMultisampleStateCreateInfo samples{};
+    vk::PipelineColorBlendAttachmentState output{};
+    output.colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                            vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+    const vk::PipelineColorBlendStateCreateInfo blend{{}, false, vk::LogicOp::eCopy, output};
+    const std::array states{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
+    const vk::PipelineDynamicStateCreateInfo dynamic{{}, states};
+    return device.createGraphicsPipelineUnique({}, {{}, stages, &input, &assembly, nullptr, &viewport, &raster,
+        &samples, nullptr, &blend, &dynamic, layout, pass, 1}).value;
 }
 
 vk::UniquePipeline createMeshPipeline(vk::Device device, vk::RenderPass renderPass, vk::PipelineLayout layout,
@@ -299,6 +341,11 @@ struct detail::SolidMesh {
         : geometry{adapter, device, mesh},
           bounds{mesh.vertices[mesh.indices.front()].position, mesh.vertices[mesh.indices.front()].position}
     {
+        for (const auto& primitive : mesh.primitives) {
+            const auto& counts = primitive.lodIndexCounts;
+            maxLevel = std::max(maxLevel, static_cast<unsigned>(std::ranges::count_if(
+                counts, [](auto count) { return count != 0; })));
+        }
         for (auto index : mesh.indices) {
             bounds.include(mesh.vertices[index].position);
         }
@@ -306,6 +353,7 @@ struct detail::SolidMesh {
 
     TriangleGeometry geometry;
     MeshBounds bounds;
+    unsigned maxLevel{};
     SolidMaterials materials;
 };
 
@@ -371,6 +419,9 @@ TriangleFramebuffer& TriangleFramebuffer::operator=(TriangleFramebuffer&& other)
         const TriangleFramebuffer previous{std::move(*this)};
         color_ = std::move(other.color_);
         depth_ = std::move(other.depth_);
+        resolved_ = std::move(other.resolved_);
+        pool_ = std::move(other.pool_);
+        scene_ = std::exchange(other.scene_, nullptr);
         handle = std::move(other.handle);
     }
     return *this;
@@ -379,14 +430,21 @@ TriangleFramebuffer& TriangleFramebuffer::operator=(TriangleFramebuffer&& other)
 TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
                                    std::uint32_t queueFamily,
                                    vk::Format colorFormat, vk::ImageLayout finalLayout,
-                                   const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials)
-    : adapter_{adapter}, device_{device}, queue_{queue}, queueFamily_{queueFamily}, colorFormat_{colorFormat}, materials_{materials},
-      resourceDirectory_{resourceDirectory}
+                                   const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials,
+                                   Quality quality)
+    : adapter_{adapter}, device_{device}, queue_{queue}, queueFamily_{queueFamily}, materials_{materials},
+      quality_{qualitySettings(quality)}, resourceDirectory_{resourceDirectory}
 {
-    requireMultisampling(adapter, colorFormat, colorUsage, samples_, "color");
+    requireMultisampling(adapter, hdrFormat, colorUsage, samples_, "HDR color");
     requireMultisampling(adapter, depthFormat, depthUsage, samples_, "depth");
     renderPass_ = createRenderPass(device, colorFormat, samples_, finalLayout);
-    debugLines_ = std::make_unique<detail::DebugLinePass>(adapter, device, *renderPass_, samples_, resourceDirectory);
+    const vk::DescriptorSetLayoutBinding sceneBinding{0, inputType, 1, fragmentStage};
+    sceneLayout_ = device.createDescriptorSetLayoutUnique({{}, sceneBinding});
+    toneLayout_ = device.createPipelineLayoutUnique({{}, *sceneLayout_, toneConstants});
+    tonePipeline_ = createTonePipeline(device, *renderPass_, *toneLayout_, resourceDirectory);
+    using detail::ColorPass;
+    debugLines_ = std::make_unique<ColorPass>(adapter, device, *renderPass_, samples_, resourceDirectory, ColorPass::Mode::guides);
+    effects_ = std::make_unique<ColorPass>(adapter, device, *renderPass_, samples_, resourceDirectory, ColorPass::Mode::effects);
     if (!materials_) {
         return;
     }
@@ -417,6 +475,14 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device
 }
 
 TriangleRenderer::~TriangleRenderer() = default;
+
+void TriangleRenderer::setLighting(world::Lighting light)
+{
+    if (!world::validLighting(light)) {
+        throw std::invalid_argument{"Scene lighting is outside the supported range"};
+    }
+    lighting_ = light;
+}
 
 void TriangleRenderer::setSolidMesh(const SolidMeshSource* source)
 {
@@ -559,10 +625,11 @@ void TriangleRenderer::ensureSolidPipeline()
 
 TriangleFramebuffer TriangleRenderer::framebuffer(vk::ImageView view, vk::Extent2D extent) const
 {
-    const auto createAttachment = [&](vk::Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlags aspect) {
+    const auto createAttachment = [&](vk::Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlags aspect,
+                                      vk::SampleCountFlagBits samples) {
         TriangleFramebuffer::Attachment attachment;
         attachment.image = device_.createImageUnique(
-            {{}, vk::ImageType::e2D, format, {extent.width, extent.height, 1}, 1, 1, samples_,
+            {{}, vk::ImageType::e2D, format, {extent.width, extent.height, 1}, 1, 1, samples,
              vk::ImageTiling::eOptimal, usage});
         attachment.memory = allocateImageMemory(adapter_, device_, *attachment.image);
         device_.bindImageMemory(*attachment.image, *attachment.memory, 0);
@@ -571,14 +638,22 @@ TriangleFramebuffer TriangleRenderer::framebuffer(vk::ImageView view, vk::Extent
         return attachment;
     };
     TriangleFramebuffer target;
-    target.color_ = createAttachment(colorFormat_, colorUsage, vk::ImageAspectFlagBits::eColor);
-    target.depth_ = createAttachment(depthFormat, depthUsage, vk::ImageAspectFlagBits::eDepth);
-    const std::array attachments{*target.color_.view, view, *target.depth_.view};
+    target.color_ = createAttachment(hdrFormat, colorUsage, vk::ImageAspectFlagBits::eColor, samples_);
+    target.depth_ = createAttachment(depthFormat, depthUsage, vk::ImageAspectFlagBits::eDepth, samples_);
+    target.resolved_ = createAttachment(hdrFormat, colorUsage | vk::ImageUsageFlagBits::eInputAttachment,
+                                        vk::ImageAspectFlagBits::eColor, vk::SampleCountFlagBits::e1);
+    const vk::DescriptorPoolSize size{inputType, 1};
+    target.pool_ = device_.createDescriptorPoolUnique({{}, 1, size});
+    target.scene_ = device_.allocateDescriptorSets({*target.pool_, *sceneLayout_}).front();
+    const vk::DescriptorImageInfo image{{}, *target.resolved_.view, vk::ImageLayout::eShaderReadOnlyOptimal};
+    const vk::WriteDescriptorSet write{target.scene_, 0, 0, 1, inputType, &image};
+    device_.updateDescriptorSets(write, {});
+    const std::array attachments{*target.color_.view, *target.resolved_.view, *target.depth_.view, view};
     target.handle = device_.createFramebufferUnique({{}, *renderPass_, attachments, extent.width, extent.height, 1});
     return target;
 }
 
-void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
+void TriangleRenderer::record(vk::CommandBuffer commands, const TriangleFramebuffer& target, vk::Extent2D extent,
                               std::span<const DebugVertex> debugVertices) const
 {
     const auto projection = perspectiveProjection(std::numbers::pi_v<float> / 3.0f,
@@ -586,10 +661,11 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
     record(commands, target, extent, projection, debugVertices);
 }
 
-SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
+SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const TriangleFramebuffer& target, vk::Extent2D extent,
                               const std::array<float, 16>& clipFromWorld,
                               std::span<const DebugVertex> debugVertices,
-                              std::span<const SolidMeshInstance> instances) const
+                              std::span<const SolidMeshInstance> instances,
+                              std::span<const DebugVertex> effectVertices) const
 {
     SolidDrawStats stats;
     struct SolidDraw {
@@ -598,6 +674,7 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuf
         std::size_t page;
         std::uint32_t first;
         std::uint32_t count;
+        unsigned level;
     };
     std::vector<SolidDraw> solidDraws;
     std::vector<SolidTransform> transforms;
@@ -607,8 +684,12 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuf
         }
         const auto page = transforms.size() / pageCapacity;
         const auto first = static_cast<std::uint32_t>(transforms.size() % pageCapacity);
-        if (first == 0 || &solidDraws.back().mesh != &mesh || solidDraws.back().finish != finish) {
-            solidDraws.push_back({mesh, finish, page, first, 0});
+        const auto level = mesh.maxLevel == 0 ? 0u : std::min(mesh.maxLevel,
+            meshDetail(mesh.bounds.minimum, mesh.bounds.maximum, transform.clipFromModel,
+                       static_cast<float>(extent.width), static_cast<float>(extent.height), quality_));
+        if (first == 0 || &solidDraws.back().mesh != &mesh || solidDraws.back().finish != finish ||
+            solidDraws.back().level != level) {
+            solidDraws.push_back({mesh, finish, page, first, 0, level});
         }
         ++solidDraws.back().count;
         transforms.push_back(transform);
@@ -658,7 +739,8 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuf
     const vk::Viewport viewport{0.0f, 0.0f, static_cast<float>(extent.width),
                                 static_cast<float>(extent.height), 0.0f, 1.0f};
     debugLines_->recordUpload(commands, debugVertices);
-    commands.beginRenderPass({*renderPass_, target, area, clear}, vk::SubpassContents::eInline);
+    effects_->recordUpload(commands, effectVertices);
+    commands.beginRenderPass({*renderPass_, *target.handle, area, clear}, vk::SubpassContents::eInline);
     commands.setViewport(0, viewport);
     commands.setScissor(0, area);
     if (materials_) {
@@ -681,8 +763,14 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuf
     }
     if (!solidDraws.empty()) {
         commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *solidPipeline_);
-        const Float4 towardCamera{-clipFromWorld[3], -clipFromWorld[7], -clipFromWorld[11], 0};
-        commands.pushConstants(*solidPipelineLayout_, fragmentStage, 0, sizeof(towardCamera), &towardCamera);
+        constexpr float radians = std::numbers::pi_v<float> / 180.0f;
+        const float azimuth = lighting_.azimuthDegrees * radians;
+        const float elevation = lighting_.elevationDegrees * radians;
+        const SceneLight light{
+            {-clipFromWorld[3], -clipFromWorld[7], -clipFromWorld[11], lighting_.ambient},
+            {std::sin(azimuth) * std::cos(elevation), std::sin(elevation),
+             std::cos(azimuth) * std::cos(elevation), lighting_.intensity}};
+        commands.pushConstants(*solidPipelineLayout_, fragmentStage, 0, sizeof(light), &light);
         for (const auto& draw : solidDraws) {
             if (draw.first == 0) {
                 commands.bindVertexBuffers(1, *instancePages_[draw.page]->buffer, vk::DeviceSize{0});
@@ -696,13 +784,21 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuf
                         ? sharedMaterials_->sets.back() : draw.mesh.materials.sets[primitive.materialSlot];
                 }
                 commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *solidPipelineLayout_, 0, set, {});
-                commands.drawIndexed(primitive.indexCount, draw.count, primitive.firstIndex, 0, draw.first);
+                const auto range = primitive.range(draw.level);
+                commands.drawIndexed(range.indexCount, draw.count, range.firstIndex, 0, draw.first);
                 ++stats.draws;
-                stats.triangles += std::uint64_t{primitive.indexCount / 3} * draw.count;
+                stats.triangles += std::uint64_t{range.indexCount / 3} * draw.count;
             }
         }
     }
+    effects_->draw(commands, clipFromWorld, static_cast<std::uint32_t>(effectVertices.size()));
     debugLines_->draw(commands, clipFromWorld, static_cast<std::uint32_t>(debugVertices.size()));
+    commands.nextSubpass(vk::SubpassContents::eInline);
+    commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *tonePipeline_);
+    const Float4 exposure{std::exp2(lighting_.exposure), 0, 0, 0};
+    commands.pushConstants(*toneLayout_, fragmentStage, 0, sizeof(exposure), &exposure);
+    commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *toneLayout_, 0, target.scene_, {});
+    commands.draw(3, 1, 0, 0);
     commands.endRenderPass();
     stats.instances = transforms.size();
     return stats;

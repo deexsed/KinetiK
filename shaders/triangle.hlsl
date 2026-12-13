@@ -59,6 +59,7 @@ float4 PSMain(VertexOutput input) : SV_Target0
 struct SolidModel
 {
     float4 TowardCamera;
+    float4 Sun;
 };
 
 [[vk::push_constant]] ConstantBuffer<SolidModel> Solid;
@@ -141,7 +142,7 @@ float4 PSSolid(SolidVertexOutput input) : SV_Target0
     const float3 worldNormal = normalizedDirection(input.NormalX * localNormal.x +
         input.NormalY * localNormal.y + input.NormalZ * localNormal.z);
 
-    const float3 light = float3(0.6, 0.0, 0.8);
+    const float3 light = Solid.Sun.xyz;
     const float3 view = normalizedDirection(Solid.TowardCamera.xyz);
     const float3 halfway = normalizedDirection(light + view);
     const float nDotL = saturate(dot(worldNormal, light));
@@ -159,6 +160,6 @@ float4 PSSolid(SolidVertexOutput input) : SV_Target0
     const float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vDotH, 5.0);
     const float3 specular = distribution * geometry * fresnel / max(4.0 * nDotL * nDotV, 1e-5);
     const float3 diffuse = base * (1.0 - metallic) * (1.0 - fresnel) / 3.14159265;
-    return float4(base * 0.2 + (diffuse + specular) * nDotL * 2.5 + emissive, 1.0);
+    return float4(base * Solid.TowardCamera.w + (diffuse + specular) * nDotL * Solid.Sun.w + emissive, 1.0);
 }
 #endif

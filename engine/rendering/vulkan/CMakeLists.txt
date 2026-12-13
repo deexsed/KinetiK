@@ -43,6 +43,8 @@ kinetik_compile_scene_shader(triangle-solid triangle.hlsl vs VSSolid -DKINETIK_S
 kinetik_compile_scene_shader(triangle-solid triangle.hlsl ps PSSolid -DKINETIK_SOLID_MESH=1)
 kinetik_compile_scene_shader(debug-line debug_line.hlsl vs VSMain)
 kinetik_compile_scene_shader(debug-line debug_line.hlsl ps PSMain)
+kinetik_compile_scene_shader(tonemap tonemap.hlsl vs VSMain)
+kinetik_compile_scene_shader(tonemap tonemap.hlsl ps PSMain)
 
 add_custom_target(kinetik-triangle-shaders DEPENDS ${shader_outputs})
 add_library(kinetik-vulkan STATIC color_texture.cpp debug_line_pass.cpp triangle_renderer.cpp vulkan_validation.cpp)

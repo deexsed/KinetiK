@@ -1,8 +1,10 @@
 #pragma once
 
 #include <kinetik/rendering/debug_draw.hpp>
+#include <kinetik/rendering/quality.hpp>
 #include <kinetik/serialization/mesh_material.hpp>
 #include <kinetik/world/surface_finish.hpp>
+#include <kinetik/world/lighting.hpp>
 
 #include <vulkan/vulkan.hpp>
 
@@ -24,7 +26,7 @@ namespace kinetik::rendering {
 
 class ColorTexture;
 namespace detail {
-class DebugLinePass;
+class ColorPass;
 struct VertexStream;
 struct TriangleGeometry;
 struct SolidMaterials;
@@ -72,8 +74,9 @@ private:
 
     Attachment color_;
     Attachment depth_;
-
-public:
+    Attachment resolved_;
+    vk::UniqueDescriptorPool pool_;
+    vk::DescriptorSet scene_;
     vk::UniqueFramebuffer handle;
 };
 
@@ -108,7 +111,8 @@ class TriangleRenderer final {
 public:
     TriangleRenderer(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue, std::uint32_t queueFamily,
                      vk::Format colorFormat, vk::ImageLayout finalLayout,
-                     const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials = nullptr);
+                     const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials = nullptr,
+                     Quality quality = Quality::high);
     ~TriangleRenderer();
     TriangleRenderer(const TriangleRenderer&) = delete;
     TriangleRenderer& operator=(const TriangleRenderer&) = delete;
@@ -124,12 +128,17 @@ public:
     // An empty list clears the table. Failures leave the old table in place.
     void setSolidScene(std::span<const SolidMeshSource> sources);
 
+    // Subsequent recordings copy the light into the command buffer.
+    // Invalid values throw invalid_argument and preserve the current light.
+    void setLighting(world::Lighting light);
+
     [[nodiscard]] TriangleFramebuffer framebuffer(vk::ImageView view, vk::Extent2D extent) const;
-    void record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
+    void record(vk::CommandBuffer commands, const TriangleFramebuffer& target, vk::Extent2D extent,
                 std::span<const DebugVertex> debugVertices = {}) const;
-    SolidDrawStats record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
+    SolidDrawStats record(vk::CommandBuffer commands, const TriangleFramebuffer& target, vk::Extent2D extent,
                 const std::array<float, 16>& clipFromWorld, std::span<const DebugVertex> debugVertices,
-                std::span<const SolidMeshInstance> instances = {}) const;
+                std::span<const SolidMeshInstance> instances = {},
+                std::span<const DebugVertex> effectVertices = {}) const;
 
 private:
     struct Uploads {
@@ -147,10 +156,14 @@ private:
     vk::Device device_;
     vk::Queue queue_;
     std::uint32_t queueFamily_;
-    vk::Format colorFormat_;
     const TriangleMaterials* materials_;
+    QualitySettings quality_;
+    world::Lighting lighting_;
     std::unique_ptr<detail::TriangleGeometry> geometry_;
     vk::UniqueRenderPass renderPass_;
+    vk::UniqueDescriptorSetLayout sceneLayout_;
+    vk::UniquePipelineLayout toneLayout_;
+    vk::UniquePipeline tonePipeline_;
     vk::UniqueDescriptorSetLayout materialLayout_;
     vk::UniqueDescriptorPool materialPool_;
     std::array<vk::DescriptorSet, 2> materialSets_;
@@ -164,7 +177,8 @@ private:
     std::unique_ptr<detail::SolidMaterials> sharedMaterials_;
     std::unique_ptr<detail::SolidMesh> solidMesh_;
     std::vector<std::unique_ptr<detail::SolidMesh>> solidScene_;
-    std::unique_ptr<detail::DebugLinePass> debugLines_;
+    std::unique_ptr<detail::ColorPass> debugLines_;
+    std::unique_ptr<detail::ColorPass> effects_;
     mutable std::vector<std::unique_ptr<detail::VertexStream>> instancePages_;
 };
 

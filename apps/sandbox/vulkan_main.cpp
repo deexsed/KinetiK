@@ -3,6 +3,7 @@
 #include <kinetik/audio/mixer.hpp>
 #include <kinetik/rendering/debug_draw.hpp>
 #include <kinetik/rendering/editor_camera.hpp>
+#include <kinetik/rendering/quality.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
 #include <kinetik/rendering/vulkan_validation.hpp>
@@ -14,6 +15,7 @@
 #include "network_scene.hpp"
 #include "vehicle_camera.hpp"
 #include <kinetik/network/client.hpp>
+#include <kinetik/rendering/effects.hpp>
 #endif
 
 #include <SDL3/SDL.h>
@@ -64,6 +66,7 @@ struct SandboxOptions {
     std::filesystem::path mapDirectory;
     std::filesystem::path destructionFile;
     std::filesystem::path music;
+    kinetik::rendering::Quality quality = kinetik::rendering::Quality::high;
 #ifdef KINETIK_NETWORK_RUNTIME
     std::string endpoint;
     bool driver = false;
@@ -76,6 +79,7 @@ struct SandboxOptions {
 SandboxOptions parseOptions(int argc, char** argv)
 {
     constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] [--music <wav>] "
+                           "[--quality low|medium|high|ultra] "
                            "[--resources <directory>] [--map <windows-client directory or .kpak> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
                            " [--connect <ip:port> [--driver | --vehicle <network-id>]"
@@ -83,6 +87,7 @@ SandboxOptions parseOptions(int argc, char** argv)
 #endif
                            "]";
     SandboxOptions options;
+    bool hasQuality = false;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument{argv[index]};
         const auto readValue = [&](bool duplicate) {
@@ -102,6 +107,9 @@ SandboxOptions parseOptions(int argc, char** argv)
         };
         if (argument == "--resources") {
             readPath(options.resourceDirectory);
+        } else if (argument == "--quality") {
+            options.quality = kinetik::rendering::parseQuality(readValue(hasQuality));
+            hasQuality = true;
         } else if (argument == "--music") {
             readPath(options.music);
         } else if (argument == "--map") {
@@ -231,6 +239,7 @@ struct ClientMap {
 
     void upload(TriangleRenderer& renderer) const
     {
+        renderer.setLighting(manifest.lighting);
         std::vector<SolidMeshSource> sources;
         sources.reserve(visibleMeshes.size());
         for (const auto index : visibleMeshes) {
@@ -425,23 +434,19 @@ struct Swapchain {
 Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::Queue queue, vk::SurfaceKHR surface,
                           vk::Extent2D requested, vk::SwapchainKHR previous,
                           const std::filesystem::path& resourceDirectory,
-                          const kinetik::rendering::TriangleMaterials* materials)
+                          const kinetik::rendering::TriangleMaterials* materials, kinetik::rendering::Quality quality)
 {
     const auto capabilities = adapter.device.getSurfaceCapabilitiesKHR(surface);
     const auto formats = adapter.device.getSurfaceFormatsKHR(surface);
     if (formats.empty() || !(capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eColorAttachment)) {
         throw std::runtime_error{"Surface does not support a color attachment swapchain"};
     }
-    const auto srgb = std::ranges::find_if(formats, [](const auto& format) {
-        return format.format == vk::Format::eB8G8R8A8Srgb &&
+    const auto selected = std::ranges::find_if(formats, [](const auto& format) {
+        return (format.format == vk::Format::eB8G8R8A8Srgb || format.format == vk::Format::eR8G8B8A8Srgb) &&
                format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;
     });
-    const auto selected = srgb != formats.end() ? srgb : std::ranges::find_if(formats, [&](const auto& format) {
-        return static_cast<bool>(adapter.device.getFormatProperties(format.format).optimalTilingFeatures &
-                                 vk::FormatFeatureFlagBits::eColorAttachmentBlend);
-    });
     if (selected == formats.end()) {
-        throw std::runtime_error{"Surface has no color attachment format with blending support"};
+        throw std::runtime_error{"Surface has no 8-bit sRGB presentation format"};
     }
     const auto format = *selected;
     auto extent = capabilities.currentExtent;
@@ -472,7 +477,7 @@ Swapchain createSwapchain(const Adapter& adapter, vk::Device device, vk::Queue q
          vk::ImageUsageFlagBits::eColorAttachment, vk::SharingMode::eExclusive, {},
          capabilities.currentTransform, *alpha, vk::PresentModeKHR::eFifo, true, previous});
     result.renderer = std::make_unique<TriangleRenderer>(adapter.device, device, queue, adapter.queueFamily, format.format,
-                                                         vk::ImageLayout::ePresentSrcKHR, resourceDirectory, materials);
+                                                         vk::ImageLayout::ePresentSrcKHR, resourceDirectory, materials, quality);
     for (const auto image : device.getSwapchainImagesKHR(*result.handle)) {
         auto view = device.createImageViewUnique(
             {{}, image, vk::ImageViewType::e2D, format.format, {},
@@ -553,6 +558,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
 #ifdef KINETIK_NETWORK_RUNTIME
     std::optional<kinetik::network::Client> client;
     kinetik::sandbox::NetworkScene scene;
+    const auto quality = kinetik::rendering::qualitySettings(options.quality);
+    kinetik::rendering::DestructionEffects effects{quality.particleLimit, quality.decalLimit};
     kinetik::sandbox::VehicleCamera vehicleCamera;
     bool announcedFrame = false;
     auto previousSample = Clock::now();
@@ -682,6 +689,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         }
         std::span<const SolidMeshInstance> instances;
         std::span<const kinetik::rendering::DebugVertex> guides;
+        std::span<const kinetik::rendering::DebugVertex> effectVertices;
         if (map) {
             instances = map->instances;
         }
@@ -695,7 +703,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             auto next = createSwapchain(adapter, *device, queue, surface,
                 {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
                 swapchain ? *swapchain->handle : vk::SwapchainKHR{}, resourceDirectory,
-                materials ? &*materials : nullptr);
+                materials ? &*materials : nullptr, options.quality);
             if (map) {
                 map->upload(*next.renderer);
                 const auto aspect = static_cast<float>(next.extent.width) / static_cast<float>(next.extent.height);
@@ -722,6 +730,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                 mapViewProjection = vehicleCamera.viewProjection(aspect);
             }
             previousSample = now;
+            scene.emitEffects(effects, now, map->manifest);
+            effectVertices = effects.vertices(now, mapViewProjection);
             if (debugDraw) {
                 scene.colliders.clear();
                 for (const auto index : scene.visibleBoxes) {
@@ -753,13 +763,13 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries, 0);
         const auto& target = swapchain->images.at(index);
         if (map) {
-            lastFrame = swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent,
-                                                     mapViewProjection, guides, instances);
+            lastFrame = swapchain->renderer->record(commands, target.framebuffer, swapchain->extent,
+                                                     mapViewProjection, guides, instances, effectVertices);
             if (!guides.empty()) {
                 ++colliderFrames;
             }
         } else {
-            swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent, guides);
+            swapchain->renderer->record(commands, target.framebuffer, swapchain->extent, guides);
         }
         commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries, 1);
         commands.end();

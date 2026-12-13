@@ -139,7 +139,7 @@ struct ThumbnailRenderer::Impl {
         const vk::MemoryBarrier reuseImage{vk::AccessFlagBits::eTransferRead, vk::AccessFlagBits::eColorAttachmentWrite};
         commands->pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eColorAttachmentOutput,
                                   {}, reuseImage, {}, {});
-        renderer.record(*commands, *target.handle, extent, camera.viewProjection(1.0f), {}, instances);
+        renderer.record(*commands, target, extent, camera.viewProjection(1.0f), {}, instances);
         const vk::ImageMemoryBarrier copyImage{vk::AccessFlagBits::eColorAttachmentWrite, vk::AccessFlagBits::eTransferRead,
             renderLayout, vk::ImageLayout::eTransferSrcOptimal, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
             *image, colorRange};
