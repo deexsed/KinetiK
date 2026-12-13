@@ -92,12 +92,13 @@ ResultQueue::ResultQueue(const std::filesystem::path& file, Access access)
     const auto path = std::filesystem::absolute(file).u8string();
     if (path.find(char8_t{}) != path.npos) throw std::invalid_argument{"Invalid result database path"};
     sqlite3* raw{};
-    const auto flags = access == Access::readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
+    auto flags = access == Access::readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE;
+    if (access == Access::readWrite) flags |= SQLITE_OPEN_CREATE;
     const auto status = sqlite3_open_v2(reinterpret_cast<const char*>(path.c_str()), &raw,
         flags | SQLITE_OPEN_NOFOLLOW, nullptr);
     db_.reset(raw);
     check(status);
-    if (access == Access::readWrite && sqlite3_db_readonly(raw, "main") != 0) {
+    if (access != Access::readOnly && sqlite3_db_readonly(raw, "main") != 0) {
         throw std::runtime_error{"Result database is not writable"};
     }
     check(sqlite3_busy_timeout(raw, 3000));
@@ -105,10 +106,8 @@ ResultQueue::ResultQueue(const std::filesystem::path& file, Access access)
     check(sqlite3_db_config(raw, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, nullptr));
     sqlite3_limit(raw, SQLITE_LIMIT_LENGTH, maxResultBytes + 256);
     std::optional<WriteTransaction> transaction;
-    if (access == Access::readWrite) {
-        execute(raw, "PRAGMA synchronous=EXTRA");
-        transaction.emplace(raw);
-    }
+    if (access != Access::readOnly) execute(raw, "PRAGMA synchronous=EXTRA");
+    if (access == Access::readWrite) transaction.emplace(raw);
     Statement tables{raw, "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL"};
     if (!tables.row()) {
         if (!transaction) throw std::runtime_error{"Missing result queue schema"};

@@ -14,7 +14,7 @@ namespace kinetik::server {
 // Methods throw on invalid records, storage failures and conflicting match IDs.
 class ResultQueue final {
 public:
-    enum class Access { readWrite, readOnly };
+    enum class Access { readWrite, readOnly, existing };
     explicit ResultQueue(const std::filesystem::path& file, Access access = Access::readWrite);
     // False means the same result is already pending. Commit precedes return.
     [[nodiscard]] bool enqueue(const MatchResult& result);
