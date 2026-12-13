@@ -61,16 +61,17 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
         const auto& attacker = *frame.actors[0].participant;
         const auto& target = *frame.actors[1].participant;
         const auto& match = *frame.match;
-        require(attacker.team == 0 && target.team == 1 && attacker.health == 100 && attacker.respawnTicks == 0,
+        require(attacker.team == 0 && target.team == 1 && attacker.health == 100 && attacker.respawnTicks == 0 &&
+                    attacker.life == 0,
                 "Unexpected team assignment or health loss of the idle or attacking vehicle");
 
         if (draw) {
-            require(target.health == 100 && target.respawnTicks == 0 && match.scores == expected,
+            require(target.health == 100 && target.respawnTicks == 0 && target.life == 0 && match.scores == expected,
                     "A passive match dealt damage or changed the score");
         }
         if (match.phase == MatchPhase::waiting) {
             require(!playing && !finishedTick && match.remainingTicks == initialTicks && match.scores[0] == 0 &&
-                        match.scores[1] == 0 && target.health == 100,
+                        match.scores[1] == 0 && target.health == 100 && target.life == 0,
                     "TDM clock or combat advanced before both players were ready");
             if (!waiting) {
                 waiting = true;
@@ -84,6 +85,9 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
             playing = true;
             if (!draw) {
                 require(match.scores[0] <= 1 && match.scores[1] == 0, "Unexpected score in running TDM match");
+                const auto expectedLife = match.scores[0] == 1 && target.health != 0 ? 1u : 0u;
+                require(target.life == expectedLife && (!respawned || target.life == 1),
+                        "The replicated life counter changed outside a successful respawn");
                 if (target.health == 50 && match.scores[0] == 0) {
                     require(target.respawnTicks == 0, "A live target started its respawn timer");
                     damaged = true;
@@ -109,6 +113,7 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
         } else {
             require(damaged && killed && respawned && match.remainingTicks > 0,
                     "The score limit did not finish combat after damage, a kill and a respawn");
+            require(target.health == 0 && target.life == 1, "The final kill changed the replicated respawn count");
         }
         if (!finishedTick) {
             finishedTick = frame.tick;

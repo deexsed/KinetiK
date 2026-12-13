@@ -14,7 +14,7 @@
 namespace kinetik::network {
 namespace {
 
-constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{3}};
+constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{4}};
 enum class Kind : std::uint8_t {
     hello = 1, welcome = 2, ready = 3, input = 4, snapshot = 5, destruction = 6, leave = 7
 };
@@ -23,12 +23,17 @@ constexpr std::size_t commandBytes = 4 + 4 * 4 + 1;
 constexpr std::size_t actorBytes = 2 + 10 * 4 + 1;
 constexpr std::size_t vehicleBytes = 5 * 4;
 constexpr std::size_t matchBytes = 3 + 2 + 2 * 2;
-constexpr std::size_t participantBytes = 1 + 2; // Team and health, plus a timer if destroyed.
+constexpr std::size_t participantBytes = 1 + 2; // Low life byte and health or respawn status.
 // The actor count shares a byte with the phase tag. Zero tag means no match.
 constexpr auto phaseShift = 6;
 constexpr auto countMask = (1u << phaseShift) - 1;
-constexpr auto teamShift = 7;
-constexpr auto healthMask = (1u << teamShift) - 1;
+// Match vehicle layouts carry the team bit and the high four bits of life.
+constexpr auto layoutMask = 0b111u;
+constexpr auto teamShift = 3;
+constexpr auto lifeHighShift = 4;
+constexpr auto lifeLowMask = 0xffu;
+constexpr auto maxHealth = 100u;
+constexpr auto maxLife = 999u;
 constexpr std::uint32_t maxRemainingTicks = 216'000;
 constexpr std::uint32_t maxRespawnTicks = 36'000;
 constexpr std::size_t snapshotFields = 8 + 8 + 4 + 8 + 1;
@@ -36,7 +41,8 @@ constexpr std::size_t largestSnapshot = headerBytes + snapshotFields + matchByte
     maxActors * (actorBytes + vehicleBytes + participantBytes);
 static_assert(largestSnapshot <= 1100 && headerBytes + 1 + recentInputs * commandBytes == maxInputBytes);
 static_assert(maxActors <= countMask && serialization::maxCollisionBoxes <= std::numeric_limits<std::uint16_t>::max());
-static_assert(maxRemainingTicks < (1u << 24) && maxRespawnTicks <= std::numeric_limits<std::uint16_t>::max());
+static_assert(maxRemainingTicks < (1u << 24) && maxHealth + maxRespawnTicks <= std::numeric_limits<std::uint16_t>::max());
+static_assert(maxLife < (1u << 12));
 static_assert(maxMessageBytes == headerBytes + 4 + 8 + 4 + serialization::maxDestructionStateBytes);
 static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4);
 static_assert(std::endian::native == std::endian::little || std::endian::native == std::endian::big);
@@ -167,8 +173,8 @@ bool validActor(const Actor& actor) noexcept
         return false;
     }
     if (actor.participant) {
-        const auto& [team, health, respawnTicks] = *actor.participant;
-        if (!actor.vehicle || team > 1 || health > 100 ||
+        const auto& [team, health, respawnTicks, life] = *actor.participant;
+        if (!actor.vehicle || team > 1 || health > maxHealth || life > maxLife ||
             (health == 0 ? respawnTicks == 0 || respawnTicks > maxRespawnTicks : respawnTicks != 0)) {
             return false;
         }
@@ -204,20 +210,25 @@ bool validSnapshot(const Snapshot& snapshot) noexcept
     }
     NetworkId previous = 0;
     std::array<bool, 2> teams{};
+    std::array<unsigned, 2> deaths{};
     for (const auto& actor : snapshot.actors) {
         if (actor.id <= previous || !validActor(actor) ||
             actor.participant.has_value() != (snapshot.match.has_value() && actor.vehicle.has_value())) {
             return false;
         }
         if (actor.participant) {
-            teams[actor.participant->team] = true;
-            if (snapshot.match->phase == MatchPhase::waiting && actor.participant->health != 100) {
+            const auto& participant = *actor.participant;
+            teams[participant.team] = true;
+            if (participant.life >= snapshot.match->scoreLimit ||
+                (snapshot.match->phase == MatchPhase::waiting && participant.health != maxHealth)) {
                 return false;
             }
+            deaths[participant.team] += participant.life + (participant.health == 0 ? 1u : 0u);
         }
         previous = actor.id;
     }
-    return !snapshot.match || (teams[0] && teams[1]);
+    return !snapshot.match || (teams[0] && teams[1] && deaths[0] == snapshot.match->scores[1] &&
+                               deaths[1] == snapshot.match->scores[0]);
 }
 
 bool reliable(const Message& message) noexcept
@@ -296,7 +307,13 @@ std::vector<std::byte> encode(const Message& message)
                 }
                 if (actor.vehicle) {
                     const auto& pose = *actor.vehicle;
-                    writer.byte(static_cast<std::uint8_t>(pose.axles ? pose.axles : 1));
+                    auto layout = pose.axles ? pose.axles : 1u;
+                    if (actor.participant) {
+                        const auto& participant = *actor.participant;
+                        layout |= (static_cast<unsigned>(participant.team) << teamShift) |
+                                  ((static_cast<unsigned>(participant.life) >> 8) << lifeHighShift);
+                    }
+                    writer.byte(static_cast<std::uint8_t>(layout));
                     writer.scalar(pose.steering);
                     writer.scalar(pose.turretYaw);
                     writer.scalar(pose.wheelAngle);
@@ -307,10 +324,9 @@ std::vector<std::byte> encode(const Message& message)
                 }
                 if (actor.participant) {
                     const auto& participant = *actor.participant;
-                    writer.byte(static_cast<std::uint8_t>((participant.team << teamShift) | participant.health));
-                    if (participant.health == 0) {
-                        writer.integer(static_cast<std::uint16_t>(participant.respawnTicks));
-                    }
+                    writer.byte(static_cast<std::uint8_t>(participant.life & lifeLowMask));
+                    const auto status = participant.health ? participant.health : maxHealth + participant.respawnTicks;
+                    writer.integer(static_cast<std::uint16_t>(status));
                 }
             }
         } else if constexpr (std::same_as<T, Destruction>) {
@@ -430,9 +446,10 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
             std::ranges::generate(actor.position, [&] { return reader.scalar(); });
             std::ranges::generate(actor.rotation, [&] { return reader.scalar(); });
             std::ranges::generate(actor.velocity, [&] { return reader.scalar(); });
-            const auto layout = reader.integer<std::uint8_t>();
-            if (layout) {
-                if (layout > 4 || reader.bytes.size() < vehicleBytes) {
+            const auto rawLayout = reader.integer<std::uint8_t>();
+            if (rawLayout) {
+                const auto layout = snapshot.match ? rawLayout & layoutMask : rawLayout;
+                if (layout == 0 || layout > 4 || reader.bytes.size() < vehicleBytes) {
                     return std::nullopt;
                 }
                 using physics::VehicleKind;
@@ -440,18 +457,19 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
                     layout == 1 ? 0U : layout, reader.scalar(), reader.scalar(), reader.scalar(),
                     reader.scalar(), reader.scalar()};
                 if (snapshot.match) {
-                    if (reader.bytes.empty()) {
+                    if (reader.bytes.size() < participantBytes) {
                         return std::nullopt;
                     }
-                    const auto status = reader.integer<std::uint8_t>();
-                    actor.participant = Participant{static_cast<std::uint8_t>(status >> teamShift),
-                                                    static_cast<std::uint8_t>(status & healthMask), 0};
-                    if (actor.participant->health == 0) {
-                        if (reader.bytes.size() < sizeof(std::uint16_t)) {
-                            return std::nullopt;
-                        }
-                        actor.participant->respawnTicks = reader.integer<std::uint16_t>();
+                    const auto lifeLow = reader.integer<std::uint8_t>();
+                    const auto status = reader.integer<std::uint16_t>();
+                    if (status == 0 || status > maxHealth + maxRespawnTicks) {
+                        return std::nullopt;
                     }
+                    const auto life = (static_cast<unsigned>(rawLayout >> lifeHighShift) << 8) | lifeLow;
+                    const auto team = static_cast<std::uint8_t>((rawLayout >> teamShift) & 1u);
+                    const auto alive = status <= maxHealth;
+                    actor.participant = Participant{team, static_cast<std::uint8_t>(alive ? status : 0),
+                                                   alive ? 0u : status - maxHealth, static_cast<std::uint16_t>(life)};
                 }
             }
         }

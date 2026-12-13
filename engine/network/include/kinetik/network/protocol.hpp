@@ -42,6 +42,7 @@ struct Participant {
     std::uint8_t team{}; // Index into Match::scores.
     std::uint8_t health{}; // 0..100, zero means destroyed.
     std::uint32_t respawnTicks{}; // Remaining simulation ticks, zero for a live vehicle.
+    std::uint16_t life{}; // Successful respawns since match start. Initial life is zero.
     bool operator==(const Participant&) const = default;
 };
 

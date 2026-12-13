@@ -83,7 +83,7 @@ void handshake()
     require(wire.size() == 58 && wire[6] == std::byte{1} && wire[22] == std::byte{2} && wire[54] == std::byte{1} && wire[55] == std::byte{1},
             "Hello changed UUID, revision or role offsets");
     badByte(wire, 0, 0);
-    badByte(wire, 4, 2);
+    badByte(wire, 4, 3);
     badByte(wire, 5, 255);
     badByte(wire, 6, 0);
     badByte(wire, 22, 0);
@@ -99,7 +99,7 @@ void inputs()
 {
     const auto wire = check(Input{{{1, {-0.5F, 1, 0, 0, true}}, {2, {1.0F, 0, 0.5F, -1}}}}, false);
     constexpr unsigned char expected[]{
-        'K', 'N', 'E', 'T', 3, 4, 2,
+        'K', 'N', 'E', 'T', 4, 4, 2,
         1, 0, 0, 0, 0, 0, 0, 0xbf, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 1,
         2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf, 0};
     require(std::ranges::equal(wire, std::as_bytes(std::span{expected})), "Nonportable input encoding");
@@ -166,6 +166,7 @@ void snapshots()
     require(fleet.size() == 1043, "Full vehicle snapshot changed size");
     badByte(fleet, 77, 0);
     badByte(fleet, 77, 5);
+    badByte(fleet, 77, 9); // Team and life bits are absent outside a match.
     badFloat(fleet, 82, 3.2f);
     badFloat(fleet, 94, -0.1f);
     frame.actors.back().id = 4097;
@@ -191,8 +192,10 @@ void matchSnapshots()
             "Incorrect match header layout");
     badByte(waiting, 37, 4); // Match clock exceeds the allowed range.
     badByte(waiting, 40, 1); // Waiting scores must be zero.
-    badByte(waiting, 107, 101);
-    badByte(waiting, 171, 100); // A match requires both teams.
+    badByte(waiting, 108, 101); // Waiting vehicles must be healthy.
+    badByte(waiting, 152, 1); // A match requires both teams.
+    badByte(waiting, 152, 8); // Reserved zero layout combined with a team bit.
+    badByte(waiting, 152, 13); // Unknown base vehicle layout combined with a team bit.
 
     const auto rejects = [&](const auto& change) {
         auto changed = frame;
@@ -212,29 +215,61 @@ void matchSnapshots()
     frame.match->remainingTicks = 60;
     check(frame, false);
 
-    frame.match = Match{MatchPhase::playing, 1, 2, {1, 1}};
-    frame.actors[0].participant = Participant{0, 0, 36'000};
+    frame.match = Match{MatchPhase::playing, 1, 3, {0, 2}};
+    frame.actors[0].participant = Participant{0, 0, 36'000, 1};
     frame.actors[1].participant->health = 1;
     const auto playing = check(frame, false);
-    require(playing[107] == std::byte{} && playing[108] == std::byte{0xA0} && playing[109] == std::byte{0x8C},
+    require(playing[107] == std::byte{1} && playing[108] == std::byte{0x04} && playing[109] == std::byte{0x8D},
             "Destroyed participant timer has incorrect layout");
-    badByte(playing, 109, 0x8D); // Respawn timer exceeds the allowed range.
+    badByte(playing, 108, 0x05); // Respawn timer exceeds the allowed range.
+    badByte(playing, 174, 0); // Zero status has no representation.
     badByte(playing, 35, 0); // A playing match cannot have expired time.
     rejects([](auto& value) { value.actors[0].participant->respawnTicks = 0; });
     rejects([](auto& value) { value.actors[0].participant->respawnTicks = 36'001; });
+    rejects([](auto& value) { value.actors[0].participant->life = 2; });
+    rejects([](auto& value) { value.match->scores[1] = 0; });
     rejects([](auto& value) { value.match->scores[0] = value.match->scoreLimit; });
     rejects([](auto& value) { value.match->phase = MatchPhase::finished; });
 
     frame.match->phase = MatchPhase::finished;
-    frame.match->scores[0] = 2;
+    frame.match->scores[1] = 3;
+    frame.actors[0].participant->life = 2;
     check(frame, false);
-    rejects([](auto& value) { value.match->scores[1] = value.match->scoreLimit; });
-    rejects([](auto& value) { value.match->scores[0] = value.match->scoreLimit + 1; });
+    rejects([](auto& value) {
+        value.actors[0].participant = Participant{0, 100, 0, 3}; // Respawns cannot reach the score limit.
+    });
+    rejects([](auto& value) { value.match->scores[0] = value.match->scoreLimit; });
+    rejects([](auto& value) { value.match->scores[1] = value.match->scoreLimit + 1; });
     frame.match->remainingTicks = 0;
-    frame.match->scores[0] = 1;
+    frame.match->scores[1] = 2;
+    frame.actors[0].participant->life = 1;
     check(frame, false);
 
+    auto longMatch = frame;
+    longMatch.match = Match{MatchPhase::finished, 1, 1'000, {1'000, 0}};
+    longMatch.actors[0].participant = Participant{0, 100, 0, 0};
+    longMatch.actors[1].participant = Participant{1, 0, 1, 999};
+    const auto packedLife = check(longMatch, false);
+    require(packedLife[152] == std::byte{0x39} && packedLife[173] == std::byte{0xE7} &&
+            packedLife[174] == std::byte{101} && packedLife[175] == std::byte{}, "Incorrect packed life or minimum respawn status");
+    // Exercise every possible byte at each of the packed field boundaries.
+    // Accepted mutations must have a unique representation on the wire.
+    for (const auto offset : {152, 173, 174, 175}) {
+        auto mutated = packedLife;
+        for (unsigned value = 0; value < 256; ++value) {
+            mutated[offset] = static_cast<std::byte>(value);
+            if (const auto decoded = decode(mutated)) {
+                require(encode(*decoded) == mutated, "Noncanonical participant field accepted");
+            }
+        }
+    }
+    badByte(packedLife, 173, 0xE8); // Life 1000 exceeds the protocol maximum.
+    badByte(packedLife, 173, 0xE6); // Deaths no longer add up to the opponent score.
+    longMatch.actors[1].participant->life = 1'000;
+    invalid(longMatch);
+
     frame.actors.clear();
+    frame.match = Match{MatchPhase::finished, 0, 1'000, {8, 8}};
     for (NetworkId id = 1; id <= maxActors; ++id) {
         frame.actors.push_back({.id = id, .vehicle = vehicle,
                                .participant = Participant{static_cast<std::uint8_t>(id % 2), 0, 36'000}});

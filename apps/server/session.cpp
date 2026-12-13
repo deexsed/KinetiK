@@ -375,7 +375,7 @@ private:
                 if (match_) {
                     const auto& player = match_->players().at(id);
                     actor.participant = Participant{player.team, player.health,
-                        static_cast<std::uint32_t>(player.respawnIn.count())};
+                        static_cast<std::uint32_t>(player.respawnIn.count()), player.life};
                 }
                 const auto& tuning = *seat->second.tuning;
                 const auto state = world_.vehicleState(uuid).value();

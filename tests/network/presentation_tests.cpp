@@ -290,6 +290,7 @@ void matchTransitions()
     frame.match->phase = MatchPhase::playing;
     frame.match->remainingTicks = 115;
     frame.match->scores = {1, 1};
+    for (auto& actor : frame.actors) actor.participant->life = 1;
     require(view.accept(frame), "Playing snapshot rejected after missing the start");
     ++frame.sequence;
     frame.tick += 3;
@@ -310,11 +311,13 @@ void matchTransitions()
     rejects([](auto& bad) { bad.match = Match{MatchPhase::waiting, 115, 3, {0, 0}}; });
 
     frame.match = Match{MatchPhase::finished, 113, 3, {1, 3}};
+    frame.actors[0].participant = Participant{0, 0, 60, 2};
     require(view.accept(frame), "Early clock stop at the score limit rejected");
     ++frame.sequence;
     ++frame.tick;
     rejects([](auto& bad) { --bad.match->remainingTicks; });
     rejects([](auto& bad) { ++bad.match->scores[0]; });
+    rejects([](auto& bad) { --bad.actors[0].participant->respawnTicks; });
     require(view.accept(frame), "Stable finished snapshot rejected");
 
     Presentation shortMatch{0};
@@ -322,8 +325,12 @@ void matchTransitions()
     ++immediateFinish.sequence;
     ++immediateFinish.tick;
     immediateFinish.match->phase = MatchPhase::finished;
-    immediateFinish.match->scores[1] = immediateFinish.match->scoreLimit;
-    require(shortMatch.accept(matchFrame()) && shortMatch.accept(immediateFinish),
+    immediateFinish.match->scoreLimit = 1;
+    immediateFinish.match->scores[1] = 1;
+    immediateFinish.actors[0].participant = Participant{0, 0, 60};
+    auto waiting = matchFrame();
+    waiting.match->scoreLimit = 1;
+    require(shortMatch.accept(waiting) && shortMatch.accept(immediateFinish),
             "Match start and finish in one snapshot interval rejected");
     Presentation lateJoin{0};
     require(lateJoin.accept(frame), "Late join after a match finished rejected");
@@ -359,11 +366,21 @@ void matchPlayback()
     require(local.predict({3, {1, 1, 0, 1}}) && local.sample(death.tick, 0.5F).front() == death.actors[0],
             "Dead input moved the vehicle or steering");
 
+    auto premature = death;
+    ++premature.sequence;
+    ++premature.tick;
+    --premature.match->remainingTicks;
+    premature.actors[0].participant->respawnTicks = 1;
+    require(!local.accept(premature), "Respawn timer advanced faster than server ticks");
+    premature.actors[0].participant = Participant{0, 100, 0, 1};
+    require(!local.accept(premature), "Respawn before the server deadline accepted");
+
     auto respawn = death;
     respawn.sequence += 3;
     respawn.tick += 9;
     respawn.match->remainingTicks -= 9;
     respawn.actors[0] = frame.actors[0];
+    respawn.actors[0].participant->life = 1;
     respawn.actors[0].position[0] = 0.4F;
     require(local.accept(respawn) && remote.accept(respawn) && local.sample(respawn.tick, 0.5F).front() == respawn.actors[0] &&
                 remote.sample(respawn.tick - 1).front() == death.actors[0] && remote.sample(respawn.tick).front() == respawn.actors[0],
@@ -384,8 +401,55 @@ void matchPlayback()
     ++respawn.tick;
     respawn.match->phase = MatchPhase::finished;
     respawn.match->scores[1] = respawn.match->scoreLimit;
+    respawn.actors[0].participant = Participant{0, 0, 60, 2};
     require(local.accept(respawn) && local.predict({5, {1, 1, 0, 1}}) &&
                 local.sample(respawn.tick, 0.5F).front() == respawn.actors[0], "Finished input moved the vehicle");
+}
+
+void teammateRespawn()
+{
+    auto start = matchFrame();
+    start.match->phase = MatchPhase::playing;
+    auto ally = start.actors.front();
+    ally.id = 3;
+    start.actors.push_back(ally);
+    Presentation driver{1}, spectator{0}, returning{3};
+    for (auto* view : {&driver, &spectator, &returning}) {
+        require(view->accept(start), "Initial team snapshot rejected");
+    }
+    const Command command{1, {1, 1, 0, 1}};
+    require(driver.predict(command) && returning.predict(command), "Driver prediction failed");
+    const auto driving = driver.sample(start.tick).front();
+
+    auto next = start;
+    next.sequence += 22;
+    next.tick += 66;
+    next.match->remainingTicks -= 66;
+    ++next.match->scores[1];
+    next.actors.back().participant->life = 1;
+    next.actors.back().position[0] = 10;
+    next.actors.front().participant->health = 50;
+    next.actors.front().position[0] = 2;
+    require(driver.accept(next) && spectator.accept(next) && returning.accept(next),
+            "Lost death snapshots prevented recovery");
+    const auto midway = spectator.sample(start.tick + 33);
+    require(near(midway.front().position[0], 1) && midway.back() == ally,
+            "Only the respawned teammate should skip interpolation");
+    require(near(driver.sample(next.tick).front().position[2], driving.position[2]) &&
+                driving.position[2] < 0 && returning.sample(next.tick).back() == next.actors.back(),
+            "An ally respawn suppressed the driver's input or replayed a previous life");
+
+    ++next.sequence;
+    ++next.tick;
+    --next.match->remainingTicks;
+    auto swapped = next;
+    std::swap(swapped.actors.front().participant->life, swapped.actors.back().participant->life);
+    auto healed = next;
+    healed.actors.front().participant->health = 100;
+    auto replaced = next;
+    replaced.actors.back().id = 4;
+    require(!driver.accept(swapped) && !driver.accept(healed) && !driver.accept(replaced) &&
+                driver.pendingCount() == 1 && driver.accept(next), "Invalid life transition changed prediction");
 }
 
 void boundsAndMetrics()
@@ -424,6 +488,7 @@ int main() try
     largeVehicleCorrection();
     matchTransitions();
     matchPlayback();
+    teammateRespawn();
     boundsAndMetrics();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {

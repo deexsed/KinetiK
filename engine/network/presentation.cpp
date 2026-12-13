@@ -50,21 +50,23 @@ bool canPredict(const Snapshot& baseline, const Actor& actor)
                                actor.participant && actor.participant->health != 0);
 }
 
-bool separateLife(const Snapshot& previous, const Actor& from, const Snapshot& next, const Actor& to)
+bool consistentParticipant(const Participant& from, const Participant& to,
+                           MatchPhase previousPhase, std::uint64_t elapsedTicks)
 {
-    if (!from.participant || !to.participant) {
-        return false;
-    }
-    const bool beforeDead = from.participant->health == 0;
-    const bool afterDead = to.participant->health == 0;
-    if (beforeDead != afterDead || to.participant->respawnTicks > from.participant->respawnTicks) {
-        return true;
-    }
-    // Lost snapshots can hide a death and respawn. A point for the opposing team
-    // makes that possible for every member of this actor's team.
-    const auto opponent = 1u - from.participant->team;
-    return next.match->scores[opponent] > previous.match->scores[opponent] &&
-        (!beforeDead || from.participant->respawnTicks <= next.tick - previous.tick);
+    if (previousPhase == MatchPhase::finished) return from == to;
+    if (from.team != to.team || to.life < from.life) return false;
+    if (to.life != from.life) return from.respawnTicks <= elapsedTicks;
+    // This mode has no healing. A blocked spawn holds the timer at one tick.
+    if (from.health) return to.health <= from.health;
+    return !to.health && to.respawnTicks <= from.respawnTicks &&
+           from.respawnTicks - to.respawnTicks <= elapsedTicks;
+}
+
+bool separateLife(const Actor& from, const Actor& to)
+{
+    return from.participant && to.participant &&
+        (from.participant->life != to.participant->life ||
+         (from.participant->health == 0) != (to.participant->health == 0));
 }
 
 // Short-horizon prediction starts at the last measured velocity. Only the
@@ -204,12 +206,17 @@ bool Presentation::accept(const Snapshot& snapshot)
         return false;
     }
     if (previous) {
+        // TDM snapshots always contain the full roster, including disconnected seats.
+        if (snapshot.match && previous->actors.size() != snapshot.actors.size()) return false;
         for (const auto& actor : snapshot.actors) {
-            if (const auto* old = findActor(*previous, actor.id); old &&
+            const auto* old = findActor(*previous, actor.id);
+            if (!old && snapshot.match) return false;
+            if (old &&
                 (actor.vehicle.has_value() != old->vehicle.has_value() ||
                  (actor.vehicle && (actor.vehicle->kind != old->vehicle->kind ||
                                     actor.vehicle->axles != old->vehicle->axles)) ||
-                 (actor.participant && old->participant && actor.participant->team != old->participant->team))) {
+                 (actor.participant && !consistentParticipant(*old->participant, *actor.participant,
+                                                               previous->match->phase, snapshot.tick - previous->tick)))) {
                 return false;
             }
         }
@@ -227,7 +234,7 @@ bool Presentation::accept(const Snapshot& snapshot)
     const bool changed = previous && snapshot.generation != previous->generation;
     const auto* oldLocal = previous && local ? findActor(*previous, controlled_) : nullptr;
     const bool localDiscontinuity = oldLocal && snapshot.match &&
-        (previous->match->phase != snapshot.match->phase || separateLife(*previous, *oldLocal, snapshot, *local));
+        (previous->match->phase != snapshot.match->phase || separateLife(*oldLocal, *local));
     history_.push_back(snapshot);
     while (history_.size() > (changed ? 1U : historyLimit)) {
         history_.pop_front();
@@ -321,7 +328,7 @@ std::vector<Actor> Presentation::sample(double tick, std::optional<float> localF
             }
         } else if (fraction > 0.0F) {
             if (const auto* next = findActor(*after, actor.id); next &&
-                !separateLife(before, actor, *after, *next)) {
+                !separateLife(actor, *next)) {
                 interpolate(actor, *next, fraction);
             }
         }
