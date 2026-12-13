@@ -5,6 +5,7 @@ param(
     [string] $BuildDirectory = 'builds/phase10-client',
     [ValidatePattern('^[A-Za-z0-9_-]{1,64}$')] [string] $Name = 'fleet',
     [ValidateRange(1024, 65535)] [int] $Port = 28982,
+    [switch] $Build,
     [switch] $Headless
 )
 $ErrorActionPreference = 'Stop'
@@ -12,6 +13,30 @@ $ErrorActionPreference = 'Stop'
 
 $root = Join-Path $PSScriptRoot "../../temp/phase10/benchmark/$Name"
 $package = Join-Path $root 'package'
+# A runner may use binaries from an exported tree or another checkout.
+# Only attribute a revision when this invocation builds a stable clean tree.
+$buildRevision = $null
+if ($Build) {
+    $repository = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
+    $cache = Get-Content -LiteralPath "$BuildDirectory/CMakeCache.txt" -Raw
+    if ($cache -notmatch '(?m)^CMAKE_HOME_DIRECTORY:INTERNAL=([^\r\n]+)' -or
+        (Resolve-Path -LiteralPath $Matches[1]).Path -ne $repository) {
+        throw 'Build directory belongs to another source tree'
+    }
+    function Get-CleanRevision {
+        $revision = git -C $repository rev-parse --verify HEAD
+        if ($LASTEXITCODE) { throw 'Cannot determine source revision' }
+        $changes = git -C $repository status --porcelain --untracked-files=normal
+        if ($LASTEXITCODE) { throw 'Cannot inspect source changes' }
+        if (!$changes) { return $revision }
+    }
+    $before = Get-CleanRevision
+    $targets = @('kinetik-game-server', 'kinetik-benchmark-client')
+    if (!$Headless) { $targets += 'kinetik-sandbox-vulkan' }
+    & cmake --build $BuildDirectory --target @targets
+    if ($LASTEXITCODE) { throw 'Benchmark build failed' }
+    if ($before -and $before -ceq (Get-CleanRevision)) { $buildRevision = $before }
+}
 if (!$Headless) {
     $cpu = Get-CimInstance Win32_Processor -Property Name | ForEach-Object { $_.Name.Trim() }
     $memory = Get-CimInstance Win32_PhysicalMemory -Property Capacity | Measure-Object -Property Capacity -Sum
@@ -32,8 +57,8 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
     }
     $summary.Map = $Matches[1]
     $summary.Revision = $Matches[2]
-    $summary.SourceRevision = git -C $PSScriptRoot rev-parse HEAD
-    $summary.SourceModified = [bool](git -C $PSScriptRoot status --porcelain)
+    $summary.BuildRequested = [bool] $Build
+    $summary.BuildRevision = $buildRevision
     $drivers = foreach ($seat in 1..16) {
         Start-SessionChild "seat-$seat" $client @($clientPackage, $endpoint, [string] $seat, $logs)
     }
