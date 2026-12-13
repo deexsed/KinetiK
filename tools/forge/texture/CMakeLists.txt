@@ -22,6 +22,13 @@ block(SCOPE_FOR VARIABLES)
 endblock()
 FetchContent_GetProperties(ktx_software SOURCE_DIR ktx_source_directory)
 
+# KTX also embeds an older copy of Zstd. Link the same codec as KPAK.
+set_source_files_properties("${ktx_source_directory}/external/basisu/zstd/zstd.c"
+    TARGET_DIRECTORY ktx PROPERTIES HEADER_FILE_ONLY ON)
+foreach(library IN ITEMS ktx ktx_read)
+    target_link_libraries(${library} PRIVATE "$<BUILD_INTERFACE:libzstd_static>")
+endforeach()
+
 add_library(kinetik-forge-texture STATIC src/gltf_texture.cpp src/gltf_visual.cpp)
 target_include_directories(kinetik-forge-texture PUBLIC include)
 target_include_directories(kinetik-forge-texture SYSTEM PRIVATE "${ktx_source_directory}/external/dfdutils")

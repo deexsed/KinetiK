@@ -6,7 +6,7 @@
 #include <kinetik/forge/asset_registry.hpp>
 #include <kinetik/forge/gltf_mesh.hpp>
 #include <kinetik/forge/gltf_visual.hpp>
-#include <kinetik/serialization/map_package.hpp>
+#include <kinetik/serialization/kpak.hpp>
 #include <kinetik/serialization/mesh.hpp>
 #include <kinetik/serialization/scene.hpp>
 
@@ -184,6 +184,8 @@ Revision compileMap(const fs::path& sourcePath, const fs::path& assetRoot, const
     writePackageFile(serverDir / "manifest.kmap", encodeMapPackage(server));
     writePackageFile(clientDir / "collision.kcol", collision.bytes);
     writePackageFile(serverDir / "collision.kcol", collision.bytes);
+    writeKpak(clientDir, output.file() / "windows-client.kpak", MapTarget::client, KpakCodec::zstd);
+    writeKpak(serverDir, output.file() / "linux-server.kpak", MapTarget::server, KpakCodec::zstd);
     output.publish();
     std::clog << "meshes_rebuilt=" << meshIds.size() - reused << " meshes_reused=" << reused
               << " textures=" << client.textures.size() << '\n';

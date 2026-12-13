@@ -1,5 +1,5 @@
 add_executable(kinetik-game-server main.cpp)
-target_link_libraries(kinetik-game-server PRIVATE kinetik-core kinetik-destruction-state kinetik-physics)
+target_link_libraries(kinetik-game-server PRIVATE kinetik-core kinetik-kpak kinetik-destruction-state kinetik-physics)
 if(KINETIK_NETWORK_RUNTIME)
     target_sources(kinetik-game-server PRIVATE session.cpp)
     target_compile_definitions(kinetik-game-server PRIVATE KINETIK_NETWORK_RUNTIME)

@@ -6,7 +6,7 @@
 #include <kinetik/serialization/destruction_state.hpp>
 #include <kinetik/serialization/map_world.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
-#include <kinetik/serialization/map_package.hpp>
+#include <kinetik/serialization/kpak.hpp>
 #ifdef KINETIK_NETWORK_RUNTIME
 #include "session.hpp"
 #include <kinetik/network/endpoint_argument.hpp>
@@ -77,11 +77,9 @@ int main(int argc, char** argv) try
 #endif
         if (option == "--map") {
             const std::filesystem::path path{argv[2]};
-            const auto map = readMapPackage(path / "manifest.kmap");
-            if (map.target != MapTarget::server) {
-                throw std::runtime_error{"Expected a server map package"};
-            }
-            const auto collision = readMapCollision(path, map);
+            const MapSource package{path, MapTarget::server};
+            const auto& map = package.manifest();
+            const auto collision = package.collision();
             const auto source = makeMapWorld(map, collision);
             const kinetik::physics::JoltRuntime runtime;
             auto simulation = [&] {

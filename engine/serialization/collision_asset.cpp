@@ -23,6 +23,7 @@ constexpr std::size_t headerSize = magic.size() + sizeof(version) + Revision{}.s
 constexpr std::size_t payloadPrefix = core::Uuid{}.size() + sizeof(std::uint32_t);
 constexpr std::size_t recordSize = core::Uuid{}.size() + 10 * sizeof(std::uint32_t);
 constexpr std::size_t maxBytes = headerSize + payloadPrefix + maxCollisionBoxes * recordSize;
+static_assert(maxBytes == maxCollisionFileBytes);
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 static_assert(BLAKE3_OUT_LEN == Revision{}.size());
 

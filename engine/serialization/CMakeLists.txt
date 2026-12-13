@@ -35,6 +35,11 @@ target_include_directories(kinetik-map-package PUBLIC include PRIVATE "${CMAKE_C
 target_link_libraries(kinetik-map-package PUBLIC kinetik-collision-format kinetik-world
     PRIVATE FlatBuffers::FlatBuffers BLAKE3::blake3)
 
+include(compression.cmake)
+add_library(kinetik-kpak STATIC kpak.cpp)
+target_include_directories(kinetik-kpak PUBLIC include)
+target_link_libraries(kinetik-kpak PUBLIC kinetik-map-package PRIVATE kinetik-lz4 libzstd_static)
+
 add_library(kinetik-destruction-state STATIC destruction_state.cpp)
 target_include_directories(kinetik-destruction-state PUBLIC include)
 target_link_libraries(kinetik-destruction-state PUBLIC kinetik-map-package)
@@ -43,6 +48,12 @@ add_library(kinetik-mesh-format STATIC EXCLUDE_FROM_ALL mesh.cpp)
 target_include_directories(kinetik-mesh-format PUBLIC include)
 
 if(BUILD_TESTING)
+    add_executable(kinetik-kpak-check "${PROJECT_SOURCE_DIR}/tests/scene/kpak_check.cpp")
+    target_link_libraries(kinetik-kpak-check PRIVATE kinetik-kpak)
+    string(SHA256 kpak_test_id "${CMAKE_CURRENT_BINARY_DIR}")
+    add_test(NAME assets.kpak COMMAND kinetik-kpak-check "${PROJECT_SOURCE_DIR}/temp/kpak/${kpak_test_id}")
+    set_tests_properties(assets.kpak PROPERTIES TIMEOUT 60)
+
     add_executable(kinetik-mesh-format-check "${PROJECT_SOURCE_DIR}/tests/assets/mesh_format_check.cpp")
     target_link_libraries(kinetik-mesh-format-check PRIVATE kinetik-mesh-format)
     add_test(NAME assets.mesh-format COMMAND kinetik-mesh-format-check)

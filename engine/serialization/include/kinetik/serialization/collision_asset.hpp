@@ -35,6 +35,7 @@ struct EncodedCollision {
 };
 
 inline constexpr std::size_t maxCollisionBoxes = 4096;
+inline constexpr std::size_t maxCollisionFileBytes = 60 + 56 * maxCollisionBoxes;
 
 // All operations are synchronous. Invalid input or I/O errors throw std::runtime_error.
 [[nodiscard]] std::string revisionHex(const Revision& revision);
