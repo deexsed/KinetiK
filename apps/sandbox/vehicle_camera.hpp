@@ -16,6 +16,8 @@ class VehicleCamera {
     using Position = std::array<float, 3>;
 
 public:
+    [[nodiscard]] std::array<double, 3> pivot() const noexcept { return camera_.pivot(); }
+
     // A spectator frames the active group. A driver follows the horizontal
     // heading, so suspension travel and chassis roll do not tilt the horizon.
     [[nodiscard]] bool update(std::span<const network::Actor> actors, network::NetworkId seat,

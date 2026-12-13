@@ -17,6 +17,8 @@ class EditorCamera final {
 public:
     [[nodiscard]] bool operator==(const EditorCamera&) const = default;
 
+    [[nodiscard]] std::array<double, 3> pivot() const noexcept { return pivot_; }
+
     // Absolute yaw around +Y and elevation in radians, distance in metres.
     // Clamp elevation and distance to the same limits as interactive orbit.
     [[nodiscard]] bool setOrbit(double yaw, double pitch, double distance) noexcept

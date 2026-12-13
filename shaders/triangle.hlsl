@@ -79,6 +79,8 @@ struct SceneMaterial
 [[vk::binding(6, 0)]] SamplerState MetallicRoughnessSampler;
 [[vk::binding(7, 0)]] SamplerState NormalSampler;
 [[vk::binding(8, 0)]] SamplerState EmissiveSampler;
+[[vk::binding(0, 1)]] Texture2D<float> ShadowDepth;
+[[vk::binding(1, 1)]] SamplerComparisonState ShadowSampler;
 
 struct SolidVertexOutput
 {
@@ -89,6 +91,7 @@ struct SolidVertexOutput
     [[vk::location(3)]] nointerpolation float3 NormalX : TEXCOORD1;
     [[vk::location(4)]] nointerpolation float3 NormalY : TEXCOORD2;
     [[vk::location(5)]] nointerpolation float3 NormalZ : TEXCOORD3;
+    [[vk::location(6)]] float3 LightPosition : TEXCOORD4;
 };
 
 SolidVertexOutput VSSolid([[vk::location(0)]] float3 position : POSITION,
@@ -101,13 +104,18 @@ SolidVertexOutput VSSolid([[vk::location(0)]] float3 position : POSITION,
                          [[vk::location(7)]] float4 clipW : TEXCOORD4,
                          [[vk::location(8)]] float4 normalX : TEXCOORD5,
                          [[vk::location(9)]] float4 normalY : TEXCOORD6,
-                         [[vk::location(10)]] float4 normalZ : TEXCOORD7)
+                         [[vk::location(10)]] float4 normalZ : TEXCOORD7,
+                         [[vk::location(11)]] float4 lightX : TEXCOORD8,
+                         [[vk::location(12)]] float4 lightY : TEXCOORD9,
+                         [[vk::location(13)]] float4 lightZ : TEXCOORD10,
+                         [[vk::location(14)]] float4 lightW : TEXCOORD11)
 {
     SolidVertexOutput output;
     output.Position = clipX * position.x + clipY * position.y + clipZ * position.z + clipW;
     output.NormalX = normalX.xyz;
     output.NormalY = normalY.xyz;
     output.NormalZ = normalZ.xyz;
+    output.LightPosition = lightX.xyz * position.x + lightY.xyz * position.y + lightZ.xyz * position.z + lightW.xyz;
     output.UV = uv;
     output.Normal = normal;
     output.Tangent = tangent;
@@ -120,6 +128,21 @@ float3 normalizedDirection(float3 vector)
     const float largest = max(max(magnitude.x, magnitude.y), magnitude.z);
     vector = largest > 0.0 ? vector / largest : 0.0;
     return vector * rsqrt(max(dot(vector, vector), 1e-12));
+}
+
+float sunlight(float3 position)
+{
+    const float edge = max(max(abs(position.x), abs(position.y)), abs(2.0 * position.z - 1.0));
+    if (edge >= 1.0) return 1.0;
+    const float2 uv = position.xy * 0.5 + 0.5;
+    uint width, height;
+    ShadowDepth.GetDimensions(width, height);
+    float visibility = 0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+            visibility += ShadowDepth.SampleCmpLevelZero(ShadowSampler, uv + float2(x, y) / float2(width, height),
+                                                        position.z - 0.00002);
+    return lerp(visibility / 9.0, 1.0, smoothstep(0.9, 1.0, edge));
 }
 
 float4 PSSolid(SolidVertexOutput input) : SV_Target0
@@ -160,6 +183,7 @@ float4 PSSolid(SolidVertexOutput input) : SV_Target0
     const float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vDotH, 5.0);
     const float3 specular = distribution * geometry * fresnel / max(4.0 * nDotL * nDotV, 1e-5);
     const float3 diffuse = base * (1.0 - metallic) * (1.0 - fresnel) / 3.14159265;
-    return float4(base * Solid.TowardCamera.w + (diffuse + specular) * nDotL * Solid.Sun.w + emissive, 1.0);
+    const float irradiance = nDotL * Solid.Sun.w * sunlight(input.LightPosition);
+    return float4(base * Solid.TowardCamera.w + (diffuse + specular) * irradiance + emissive, 1.0);
 }
 #endif

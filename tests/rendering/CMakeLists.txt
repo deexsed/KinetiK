@@ -1,5 +1,5 @@
 add_executable(kinetik-quality-tests quality.cpp)
-target_link_libraries(kinetik-quality-tests PRIVATE kinetik-rendering-camera)
+target_link_libraries(kinetik-quality-tests PRIVATE kinetik-rendering-camera kinetik-world)
 add_test(NAME rendering.quality COMMAND kinetik-quality-tests)
 
 add_executable(kinetik-camera-tests camera_projection.cpp)

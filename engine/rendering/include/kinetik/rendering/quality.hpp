@@ -15,15 +15,17 @@ struct QualitySettings {
     float fullDetailPixels;
     std::uint32_t particleLimit;
     std::uint32_t decalLimit;
+    std::uint32_t shadowResolution;
+    float shadowRadiusMetres;
 };
 
 [[nodiscard]] constexpr QualitySettings qualitySettings(Quality quality)
 {
     switch (quality) {
-    case Quality::low: return {240, 512, 32};
-    case Quality::medium: return {160, 1024, 64};
-    case Quality::high: return {96, 2048, 128};
-    case Quality::ultra: return {48, 4096, 256};
+    case Quality::low: return {240, 512, 32, 1024, 40};
+    case Quality::medium: return {160, 1024, 64, 2048, 64};
+    case Quality::high: return {96, 2048, 128, 2048, 80};
+    case Quality::ultra: return {48, 4096, 256, 4096, 120};
     }
     throw std::invalid_argument{"Invalid quality profile"};
 }

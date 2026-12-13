@@ -2,6 +2,7 @@
 #include <kinetik/rendering/frustum.hpp>
 #include <kinetik/rendering/color_texture.hpp>
 #include <kinetik/rendering/surface_material.hpp>
+#include <kinetik/rendering/sun.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/visual_material.hpp>
 #include <kinetik/serialization/mesh.hpp>
@@ -9,6 +10,7 @@
 #include "debug_line_pass.hpp"
 #include "host_buffer.hpp"
 #include "shader_module.hpp"
+#include "shadow_pass.hpp"
 
 #include <algorithm>
 #include <array>
@@ -48,10 +50,12 @@ static_assert(sizeof(TrianglePushConstants) == 112);
 struct SolidTransform {
     std::array<float, 16> clipFromModel;
     std::array<Float4, 3> normalFromModel;
+    std::array<float, 16> lightFromModel;
 };
 static_assert(offsetof(SolidTransform, clipFromModel) == 0);
 static_assert(offsetof(SolidTransform, normalFromModel) == 64);
-static_assert(sizeof(SolidTransform) == 112);
+static_assert(offsetof(SolidTransform, lightFromModel) == detail::ShadowPass::lightMatrixOffset);
+static_assert(sizeof(SolidTransform) == detail::ShadowPass::instanceStride);
 constexpr std::uint32_t pageCapacity = 512;
 
 struct MaterialConstants {
@@ -93,7 +97,8 @@ constexpr auto colorUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::Image
 constexpr auto depthUsage = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
 
 SolidTransform solidTransform(const std::array<float, 16>& clipFromWorld,
-                                  const std::array<double, 16>& worldFromModel)
+                              const std::array<float, 16>& lightFromWorld,
+                              const std::array<double, 16>& worldFromModel)
 {
     if (!std::ranges::all_of(worldFromModel, [](double value) { return std::isfinite(value); }) ||
         worldFromModel[3] != 0.0 || worldFromModel[7] != 0.0 || worldFromModel[11] != 0.0 ||
@@ -105,13 +110,17 @@ SolidTransform solidTransform(const std::array<float, 16>& clipFromWorld,
     for (std::size_t column = 0; column < 4; ++column) {
         for (std::size_t row = 0; row < 4; ++row) {
             double value = 0.0;
+            double light = 0.0;
             for (std::size_t k = 0; k < 4; ++k) {
                 value += clipFromWorld[k * 4 + row] * worldFromModel[column * 4 + k];
+                light += lightFromWorld[k * 4 + row] * worldFromModel[column * 4 + k];
             }
-            if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max()) {
+            if (!std::isfinite(value) || !std::isfinite(light) ||
+                std::max(std::abs(value), std::abs(light)) > std::numeric_limits<float>::max()) {
                 throw std::invalid_argument{"Solid mesh instance clip transform is outside the float range"};
             }
             result.clipFromModel[column * 4 + row] = static_cast<float>(value);
+            result.lightFromModel[column * 4 + row] = static_cast<float>(light);
         }
     }
 
@@ -274,12 +283,12 @@ vk::UniquePipeline createMeshPipeline(vk::Device device, vk::RenderPass renderPa
     const std::array bindings{
         vk::VertexInputBindingDescription{0, sizeof(Vertex), vk::VertexInputRate::eVertex},
         vk::VertexInputBindingDescription{1, sizeof(SolidTransform), vk::VertexInputRate::eInstance}};
-    std::array<vk::VertexInputAttributeDescription, 11> attributes{
+    std::array<vk::VertexInputAttributeDescription, 15> attributes{
         vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
         vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)},
         vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, texcoord)},
         vk::VertexInputAttributeDescription{3, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(Vertex, tangent)}};
-    for (std::uint32_t i = 0; i < 7; ++i) {
+    for (std::uint32_t i = 0; i < sizeof(SolidTransform) / sizeof(Float4); ++i) {
         attributes[4 + i] = vk::VertexInputAttributeDescription{
             4 + i, 1, vk::Format::eR32G32B32A32Sfloat, static_cast<std::uint32_t>(i * sizeof(Float4))};
     }
@@ -605,12 +614,15 @@ void TriangleRenderer::ensureSolidPipeline()
             bindings[1 + materialTextureCount + slot] = {1 + materialTextureCount + slot, samplerType, 1, fragmentStage};
         }
         auto materialLayout = device_.createDescriptorSetLayoutUnique({{}, bindings});
-        const vk::PipelineLayoutCreateInfo layoutInfo{{}, *materialLayout, solidPushConstants};
+        auto shadows = std::make_unique<detail::ShadowPass>(adapter_, device_, resourceDirectory_, quality_.shadowResolution);
+        const std::array layouts{*materialLayout, shadows->layout()};
+        const vk::PipelineLayoutCreateInfo layoutInfo{{}, layouts, solidPushConstants};
         auto layout = device_.createPipelineLayoutUnique(layoutInfo);
         auto pipeline = createMeshPipeline(device_, *renderPass_, *layout, samples_, resourceDirectory_, false);
         constexpr std::array white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
         neutralTexture_ = std::make_unique<ColorTexture>(adapter_, device_, queue_, queueFamily_, white);
         solidMaterialLayout_ = std::move(materialLayout);
+        shadows_ = std::move(shadows);
         // The last entry is shared by primitives with no authored material.
         std::array<serialization::MeshMaterial, world::surfaceFinishes.size() + 1> shared{};
         for (const auto finish : world::surfaceFinishes) {
@@ -668,6 +680,7 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
                               std::span<const DebugVertex> effectVertices) const
 {
     SolidDrawStats stats;
+    const auto sun = sunProjection(lighting_, shadowPivot_, quality_.shadowRadiusMetres, quality_.shadowResolution);
     struct SolidDraw {
         const detail::SolidMesh& mesh;
         vk::DescriptorSet finish;
@@ -676,31 +689,46 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
         std::uint32_t count;
         unsigned level;
     };
-    std::vector<SolidDraw> solidDraws;
+    std::vector<SolidDraw> solidDraws, shadowDraws;
     std::vector<SolidTransform> transforms;
     const auto append = [&](const detail::SolidMesh& mesh, const SolidTransform& transform, vk::DescriptorSet finish) {
-        if (mesh.bounds.outsideFrustum(transform.clipFromModel)) {
-            return;
-        }
+        const bool visible = !mesh.bounds.outsideFrustum(transform.clipFromModel);
+        const bool caster = lighting_.intensity > 0 && !mesh.bounds.outsideFrustum(transform.lightFromModel);
+        if (!visible && !caster) return false;
         const auto page = transforms.size() / pageCapacity;
         const auto first = static_cast<std::uint32_t>(transforms.size() % pageCapacity);
         const auto level = mesh.maxLevel == 0 ? 0u : std::min(mesh.maxLevel,
             meshDetail(mesh.bounds.minimum, mesh.bounds.maximum, transform.clipFromModel,
                        static_cast<float>(extent.width), static_cast<float>(extent.height), quality_));
-        if (first == 0 || &solidDraws.back().mesh != &mesh || solidDraws.back().finish != finish ||
-            solidDraws.back().level != level) {
-            solidDraws.push_back({mesh, finish, page, first, 0, level});
+        const auto batch = [&](auto& draws, vk::DescriptorSet material) {
+            if (draws.empty() || draws.back().page != page || draws.back().first + draws.back().count != first ||
+                &draws.back().mesh != &mesh || draws.back().finish != material || draws.back().level != level) {
+                draws.push_back({mesh, material, page, first, 0, level});
+            }
+            ++draws.back().count;
+        };
+        if (caster) batch(shadowDraws, {});
+        if (visible) {
+            batch(solidDraws, finish);
+            ++stats.instances;
         }
-        ++solidDraws.back().count;
         transforms.push_back(transform);
+        return visible;
     };
     if (solidMesh_) {
-        append(*solidMesh_, solidTransform(clipFromWorld, identity), {});
-        stats.meshes = transforms.size();
+        stats.meshes = append(*solidMesh_, solidTransform(clipFromWorld, sun.clipFromWorld, identity), {});
     } else {
-        std::vector<bool> used(solidScene_.size());
+        // Stable order within each opaque material group. The input remains in entity order for simulation.
+        std::vector<const SolidMeshInstance*> ordered;
+        ordered.reserve(instances.size());
+        for (const auto& instance : instances) ordered.push_back(&instance);
+        std::stable_sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) {
+            return a->meshIndex != b->meshIndex ? a->meshIndex < b->meshIndex : a->finish < b->finish;
+        });
+        std::size_t previous = solidScene_.size();
         transforms.reserve(instances.size());
-        for (const auto& instance : instances) {
+        for (const auto* item : ordered) {
+            const auto& instance = *item;
             if (instance.meshIndex >= solidScene_.size()) {
                 throw std::invalid_argument{"Solid mesh instance references an unknown mesh"};
             }
@@ -711,10 +739,9 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
                 }
                 finish = sharedMaterials_->sets[static_cast<std::size_t>(*instance.finish)];
             }
-            const auto before = transforms.size();
-            append(*solidScene_[instance.meshIndex], solidTransform(clipFromWorld, instance.worldFromModel), finish);
-            if (transforms.size() != before && !used[instance.meshIndex]) {
-                used[instance.meshIndex] = true;
+            const auto transform = solidTransform(clipFromWorld, sun.clipFromWorld, instance.worldFromModel);
+            if (append(*solidScene_[instance.meshIndex], transform, finish) && previous != instance.meshIndex) {
+                previous = instance.meshIndex;
                 ++stats.meshes;
             }
         }
@@ -731,6 +758,25 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
         remaining = remaining.subspan(chunk.size());
     }
 
+    if (!solidDraws.empty()) {
+        shadows_->begin(commands);
+        std::size_t bound = instancePages_.size();
+        for (const auto& draw : shadowDraws) {
+            if (bound != draw.page) {
+                bound = draw.page;
+                commands.bindVertexBuffers(1, *instancePages_[bound]->buffer, vk::DeviceSize{0});
+            }
+            const auto& geometry = draw.mesh.geometry;
+            geometry.bind(commands);
+            for (const auto& primitive : geometry.primitives) {
+                const auto range = primitive.range(draw.level);
+                commands.drawIndexed(range.indexCount, draw.count, range.firstIndex, 0, draw.first);
+                ++stats.shadowDraws;
+                stats.shadowTriangles += std::uint64_t{range.indexCount / 3} * draw.count;
+            }
+        }
+        shadows_->end(commands);
+    }
     const vk::Rect2D area{{0, 0}, extent};
     const std::array clear{
         vk::ClearValue{vk::ClearColorValue{std::array{0.019f, 0.025f, 0.04f, 1.0f}}},
@@ -763,16 +809,16 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
     }
     if (!solidDraws.empty()) {
         commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *solidPipeline_);
-        constexpr float radians = std::numbers::pi_v<float> / 180.0f;
-        const float azimuth = lighting_.azimuthDegrees * radians;
-        const float elevation = lighting_.elevationDegrees * radians;
         const SceneLight light{
             {-clipFromWorld[3], -clipFromWorld[7], -clipFromWorld[11], lighting_.ambient},
-            {std::sin(azimuth) * std::cos(elevation), std::sin(elevation),
-             std::cos(azimuth) * std::cos(elevation), lighting_.intensity}};
+            {sun.direction[0], sun.direction[1], sun.direction[2], lighting_.intensity}};
         commands.pushConstants(*solidPipelineLayout_, fragmentStage, 0, sizeof(light), &light);
+        const auto shadowSet = shadows_->set();
+        commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *solidPipelineLayout_, 1, shadowSet, {});
+        std::size_t bound = instancePages_.size();
         for (const auto& draw : solidDraws) {
-            if (draw.first == 0) {
+            if (bound != draw.page) {
+                bound = draw.page;
                 commands.bindVertexBuffers(1, *instancePages_[draw.page]->buffer, vk::DeviceSize{0});
             }
             const auto& geometry = draw.mesh.geometry;
@@ -800,7 +846,6 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
     commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *toneLayout_, 0, target.scene_, {});
     commands.draw(3, 1, 0, 0);
     commands.endRenderPass();
-    stats.instances = transforms.size();
     return stats;
 }
 

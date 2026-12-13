@@ -27,6 +27,7 @@ namespace kinetik::rendering {
 class ColorTexture;
 namespace detail {
 class ColorPass;
+class ShadowPass;
 struct VertexStream;
 struct TriangleGeometry;
 struct SolidMaterials;
@@ -101,6 +102,8 @@ struct SolidDrawStats {
     std::size_t instances{};
     std::uint64_t draws{};
     std::uint64_t triangles{};
+    std::uint64_t shadowDraws{};
+    std::uint64_t shadowTriangles{};
 };
 
 // All methods are render-thread only. The caller owns the device, targets and
@@ -132,6 +135,9 @@ public:
     // Invalid values throw invalid_argument and preserve the current light.
     void setLighting(world::Lighting light);
 
+    // Centre of the directional shadow volume in world metres, copied on the render thread.
+    void setShadowPivot(std::array<double, 3> pivot) noexcept { shadowPivot_ = pivot; }
+
     [[nodiscard]] TriangleFramebuffer framebuffer(vk::ImageView view, vk::Extent2D extent) const;
     void record(vk::CommandBuffer commands, const TriangleFramebuffer& target, vk::Extent2D extent,
                 std::span<const DebugVertex> debugVertices = {}) const;
@@ -159,6 +165,7 @@ private:
     const TriangleMaterials* materials_;
     QualitySettings quality_;
     world::Lighting lighting_;
+    std::array<double, 3> shadowPivot_{};
     std::unique_ptr<detail::TriangleGeometry> geometry_;
     vk::UniqueRenderPass renderPass_;
     vk::UniqueDescriptorSetLayout sceneLayout_;
@@ -171,6 +178,7 @@ private:
     vk::UniquePipeline pipeline_;
     std::filesystem::path resourceDirectory_;
     vk::UniqueDescriptorSetLayout solidMaterialLayout_;
+    std::unique_ptr<detail::ShadowPass> shadows_;
     vk::UniquePipelineLayout solidPipelineLayout_;
     vk::UniquePipeline solidPipeline_;
     std::unique_ptr<ColorTexture> neutralTexture_;

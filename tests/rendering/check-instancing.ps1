@@ -11,9 +11,9 @@ foreach ($name in 'unit.gltf', 'unit.gltf.asset.meta') {
     Copy-Item -LiteralPath (Join-Path $root "tests/vehicle/assets/$name") -Destination $assets
 }
 $asset = (Get-Content -Raw -LiteralPath "$assets/unit.gltf.asset.meta" | ConvertFrom-Json).id
-# Three runs cross two 512-instance page boundaries. The final page has just one instance.
+# Interleaved finishes must batch across source order. The last 512-instance page has one instance.
 $entities = foreach ($i in 0..1024) {
-    $finish = if ($i -lt 100) { 'clay' } elseif ($i -lt 800) { 'chalk' } else { 'graphite' }
+    $finish = @('clay', 'chalk', 'graphite')[$i % 3]
     @{
         id = 'bc9d6783-9552-4844-a2da-{0:d12}' -f ($i + 1)
         components = @(
@@ -41,6 +41,7 @@ try {
 }
 $report = Get-Content -Raw -LiteralPath $log
 if ($report -cnotmatch '(?m)^frames=120 rendered_meshes=1 rendered_instances=1025 draw_calls_per_frame=5 triangles_per_frame=12300\s*$' -or
+    $report -cnotmatch '(?m)^shadow_draws=3 shadow_triangles=12300\s*$' -or
     $report -cnotmatch '(?m)^validation_errors=0\s*$') {
     throw "Unexpected instance, draw or validation counts. See $log"
 }

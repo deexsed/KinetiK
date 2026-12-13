@@ -457,6 +457,7 @@ private:
             commandBuffer.resetQueryPool(*queries_, query, 3);
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries_, query);
             const auto aspect = static_cast<float>(extent_.width) / static_cast<float>(extent_.height);
+            renderer_.setShadowPivot(camera_.pivot());
             renderer_.record(commandBuffer, target_->framebuffer, extent_, camera_.viewProjection(aspect),
                              guides_.vertices(), sceneInstances_);
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries_, query + 1);

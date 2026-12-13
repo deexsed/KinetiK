@@ -60,6 +60,8 @@ using Clock = std::chrono::steady_clock;
 
 struct SandboxOptions {
     unsigned frames = 0;
+    int width = 960;
+    int height = 540;
     bool exercise = false;
     bool debugDraw = false;
     std::filesystem::path resourceDirectory;
@@ -79,7 +81,7 @@ struct SandboxOptions {
 SandboxOptions parseOptions(int argc, char** argv)
 {
     constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] [--music <wav>] "
-                           "[--quality low|medium|high|ultra] "
+                           "[--quality low|medium|high|ultra] [--size WIDTHxHEIGHT] "
                            "[--resources <directory>] [--map <windows-client directory or .kpak> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
                            " [--connect <ip:port> [--driver | --vehicle <network-id>]"
@@ -88,6 +90,7 @@ SandboxOptions parseOptions(int argc, char** argv)
                            "]";
     SandboxOptions options;
     bool hasQuality = false;
+    bool hasSize = false;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument{argv[index]};
         const auto readValue = [&](bool duplicate) {
@@ -107,6 +110,22 @@ SandboxOptions parseOptions(int argc, char** argv)
         };
         if (argument == "--resources") {
             readPath(options.resourceDirectory);
+        } else if (argument == "--size") {
+            const auto text = readValue(hasSize);
+            const auto separator = text.find('x');
+            if (separator == std::string_view::npos) throw std::runtime_error{usage};
+            const auto dimension = [&](std::string_view value) {
+                int pixels{};
+                const auto end = value.data() + value.size();
+                const auto [last, error] = std::from_chars(value.data(), end, pixels);
+                if (error != std::errc{} || last != end || pixels < 64 || pixels > 4096) {
+                    throw std::runtime_error{usage};
+                }
+                return pixels;
+            };
+            options.width = dimension(text.substr(0, separator));
+            options.height = dimension(text.substr(separator + 1));
+            hasSize = true;
         } else if (argument == "--quality") {
             options.quality = kinetik::rendering::parseQuality(readValue(hasQuality));
             hasQuality = true;
@@ -711,6 +730,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                     (void)mapCamera.frameSphere(map->centre, map->radius, aspect);
                 }
                 mapViewProjection = mapCamera.viewProjection(aspect);
+                next.renderer->setShadowPivot(mapCamera.pivot());
             }
             swapchain.emplace(std::move(next));
             rebuild = false;
@@ -728,6 +748,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             if (!options.driver && vehicleCamera.update(actors, options.vehicle, scene, aspect,
                                                         std::chrono::duration<double>(now - previousSample).count())) {
                 mapViewProjection = vehicleCamera.viewProjection(aspect);
+                swapchain->renderer->setShadowPivot(vehicleCamera.pivot());
             }
             previousSample = now;
             scene.emitEffects(effects, now, map->manifest);
@@ -867,6 +888,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     if (map) {
         std::println("frames={} rendered_meshes={} rendered_instances={} draw_calls_per_frame={} triangles_per_frame={}",
                      rendered, lastFrame.meshes, lastFrame.instances, lastFrame.draws, lastFrame.triangles);
+        std::println("shadow_draws={} shadow_triangles={}", lastFrame.shadowDraws, lastFrame.shadowTriangles);
     }
     frameMs.report("frame");
     cpuMs.report("cpu_record_submit");
@@ -878,7 +900,7 @@ std::optional<unsigned> runSandbox(const SandboxOptions& options, const ClientMa
 {
     const Video video;
     const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{
-        SDL_CreateWindow(map ? "KinetiK - Map" : "KinetiK - Vulkan triangle", 960, 540,
+        SDL_CreateWindow(map ? "KinetiK - Map" : "KinetiK - Vulkan triangle", options.width, options.height,
                          SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
                              SDL_WINDOW_HIDDEN),
         SDL_DestroyWindow};

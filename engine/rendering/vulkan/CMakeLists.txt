@@ -45,9 +45,10 @@ kinetik_compile_scene_shader(debug-line debug_line.hlsl vs VSMain)
 kinetik_compile_scene_shader(debug-line debug_line.hlsl ps PSMain)
 kinetik_compile_scene_shader(tonemap tonemap.hlsl vs VSMain)
 kinetik_compile_scene_shader(tonemap tonemap.hlsl ps PSMain)
+kinetik_compile_scene_shader(shadow shadow.hlsl vs VSMain)
 
 add_custom_target(kinetik-triangle-shaders DEPENDS ${shader_outputs})
-add_library(kinetik-vulkan STATIC color_texture.cpp debug_line_pass.cpp triangle_renderer.cpp vulkan_validation.cpp)
+add_library(kinetik-vulkan STATIC color_texture.cpp debug_line_pass.cpp shadow_pass.cpp triangle_renderer.cpp vulkan_validation.cpp)
 target_include_directories(kinetik-vulkan PUBLIC include)
 target_link_libraries(kinetik-vulkan PUBLIC Vulkan::Vulkan kinetik-rendering-debug-draw kinetik-rendering-surface-material
     PRIVATE kinetik-core kinetik-rendering-camera kinetik-visual-material ktx)
