@@ -91,12 +91,14 @@ struct Input {
 };
 
 enum class MatchPhase : std::uint8_t { waiting, playing, finished };
+enum class ContactFeedback : std::uint8_t { none, miss, hit, segment };
 
 struct Match {
     MatchPhase phase{};
     std::uint32_t remainingTicks{}; // Simulation ticks.
     std::uint16_t scoreLimit{};
     std::array<std::uint16_t, 2> scores{};
+    ContactFeedback feedback{}; // Recipient's contact result during play.
     bool operator==(const Match&) const = default;
 };
 

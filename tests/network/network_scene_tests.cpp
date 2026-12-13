@@ -1,4 +1,5 @@
 #include "match_hud.hpp"
+#include "hud_font.hpp"
 #include <kinetik/rendering/overlay_pass.hpp>
 #include "network_scene.hpp"
 #include "vehicle_camera.hpp"
@@ -27,12 +28,15 @@ void hudLayout()
 {
     using enum network::MatchPhase;
     using sandbox::MatchView;
+    const MatchView spectatorWin{finished, {999, 1000}, 1000, 3569, std::nullopt};
     const std::array views{
         MatchView{waiting, {0, 0}, 1000, 3600, 0, 100},
         MatchView{playing, {999, 998}, 1000, 3599, 1, 0, 600},
-        MatchView{playing, {45, 85}, 120, 1, 0, 1},
+        MatchView{playing, {45, 85}, 120, 1, 0, 1, 0, network::ContactFeedback::segment},
+        MatchView{playing, {0, 0}, 1000, 3600, 1, 100, 0, network::ContactFeedback::miss},
+        MatchView{playing, {1, 0}, 1000, 3599, 1, 50, 0, network::ContactFeedback::hit},
         MatchView{playing, {1, 2}, 5, 59, std::nullopt},
-        MatchView{finished, {999, 1000}, 1000, 3569, std::nullopt},
+        spectatorWin,
         MatchView{finished, {1, 2}, 5, 0, 0},
         MatchView{finished, {1, 2}, 5, 0, 1},
         MatchView{finished, {2, 2}, 5, 0, 1}};
@@ -57,7 +61,32 @@ void hudLayout()
         return hud[hud.size() - 5].position[0] - right[0];
     };
     require(healthWidth(100) == 192 && healthWidth(50) == 96, "Health bar disagrees with the displayed HP");
-    require(sandbox::matchResult(views[4], true) == "T2 WINS", "Compact spectator label lost the winner");
+    require(sandbox::matchResult(spectatorWin, true) == "T2 WINS", "Compact spectator label lost the winner");
+    const auto checkLine = [](MatchView view, unsigned width, unsigned height, int y, std::string_view line) {
+        const auto hud = sandbox::matchHud(view, width, height, 1.0f);
+        int left = static_cast<int>(width / 2) - (static_cast<int>(line.size()) * 6 - 1) / 2;
+        for (const auto ch : line) {
+            for (int row = 0; row < 7; ++row) {
+                unsigned pixels{};
+                for (std::size_t i = 0; i < hud.size(); i += 6) {
+                    if (hud[i].colorLinear[0] < 0.5f) continue;
+                    const auto& a = hud[i].position;
+                    const auto& b = hud[i + 2].position;
+                    if (a[1] > y + row || b[1] <= y + row) continue;
+                    for (int col = 0; col < 5; ++col) {
+                        if (a[0] <= left + col && b[0] > left + col) pixels |= 16u >> col;
+                    }
+                }
+                require(pixels == sandbox::hudGlyph(ch)[row], "Unexpected compact HUD glyph");
+            }
+            left += 6;
+        }
+    };
+    checkLine(spectatorWin, 64, 64, 24, "LIMIT 1000");
+    checkLine(spectatorWin, 64, 64, 38, "T2 WINS");
+    checkLine(spectatorWin, 64, 64, 52, "SCORE");
+    checkLine({finished, {0, 0}, 2, 0, 0}, 183, 103, 91, "TIME UP");
+    checkLine({playing, {0, 0}, 2, 30, 0, 100, 0, network::ContactFeedback::miss}, 64, 64, 38, "MISS");
 }
 
 void matchHud()
@@ -83,6 +112,10 @@ void matchHud()
                 sandbox::matchResult(active).empty() && sandbox::matchTitle(active) ==
                 "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 1:02 | You: Team 2 | HP 74",
             "Active match title did not display the score, rounded timer or local participant");
+    snapshot.match->feedback = network::ContactFeedback::hit;
+    const auto hit = sandbox::matchView(snapshot, 5).value();
+    require(hit.feedback == network::ContactFeedback::hit && sandbox::matchTitle(hit).ends_with(" | HIT"),
+            "Driver lost authoritative hit confirmation");
     const auto observer = sandbox::matchView(snapshot, 0).value();
     require(observer == sandbox::MatchView{playing, {2, 4}, 5, 62, std::nullopt} &&
                 sandbox::matchView(snapshot, 9) == observer && sandbox::matchTitle(observer) ==
@@ -91,7 +124,7 @@ void matchHud()
     snapshot.actors.back().participant = network::Participant{1, 0, 1};
     snapshot.match->remainingTicks = 1;
     const auto dead = sandbox::matchView(snapshot, 5).value();
-    require(dead.seconds == 1 && dead.respawnSeconds == 1 && sandbox::matchTitle(dead) ==
+    require(dead.feedback == network::ContactFeedback::none && dead.seconds == 1 && dead.respawnSeconds == 1 && sandbox::matchTitle(dead) ==
                 "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 0:01 | You: Team 2 | HP 0 | Respawn in 1s",
             "A pending sub-second timeout was shown as zero or the respawn state was lost");
     snapshot.match = network::Match{finished, 0, 5, {4, 4}};

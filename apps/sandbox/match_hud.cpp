@@ -72,19 +72,25 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
     if (u == 0) {
         // Preserve readable one-pixel strokes even in the smallest supported window.
         if (w >= 64 && h >= 64) {
-            canvas.rect(center - 31, 2, 62, 21, panel);
+            canvas.rect(center - 31, 2, 62, 31, panel);
             canvas.text(center - 15, 4, 1, std::to_string(view.scores[0]), teamColors[0]);
             canvas.text(center + 15, 4, 1, std::to_string(view.scores[1]), teamColors[1]);
             canvas.text(center, 14, 1, clockText(view.seconds), white);
+            canvas.text(center, 24, 1, std::format("LIMIT {}", view.scoreLimit), muted);
             auto status = matchResult(view, true);
             if (view.phase == MatchPhase::waiting) status = "WAIT";
             if (view.phase == MatchPhase::playing) {
-                if (!view.team) status = "SPECTATOR";
-                else if (view.respawnSeconds) status = "IN " + clockText(view.respawnSeconds);
-                else status = std::format("T{} HP {}", *view.team + 1, view.health);
+                status = view.respawnSeconds ? "IN " + clockText(view.respawnSeconds)
+                                             : std::string{contactLabel(view.feedback)};
             }
+            if (!status.empty()) {
+                canvas.rect(center - 31, h - 29, 62, 13, panel);
+                canvas.text(center, h - 26, 1, status, white);
+            }
+            auto label = view.team ? std::format("T{} HP {}", *view.team + 1, view.health) : "SPECTATOR";
+            if (view.phase == MatchPhase::finished) label = finishReason(view, true);
             canvas.rect(center - 31, h - 15, 62, 13, panel);
-            canvas.text(center, h - 12, 1, status, white);
+            canvas.text(center, h - 12, 1, label, muted);
         }
         return std::move(canvas.vertices);
     }
@@ -107,6 +113,7 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
     auto status = matchResult(view);
     if (view.phase == MatchPhase::waiting) status = "WAITING FOR PLAYERS";
     if (view.respawnSeconds) status = "RESPAWN IN " + clockText(view.respawnSeconds);
+    if (view.feedback != network::ContactFeedback::none) status = contactLabel(view.feedback);
     if (!status.empty()) {
         const int scale = status.size() <= 12 ? 2 * u : u;
         const int half = (static_cast<int>(status.size()) * 3 + 4) * scale;
@@ -117,7 +124,7 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
 
     if (view.phase == MatchPhase::finished || !view.team) {
         const auto label = view.phase == MatchPhase::finished
-            ? (std::ranges::max(view.scores) == view.scoreLimit ? "SCORE LIMIT" : "TIME UP") : "SPECTATOR";
+            ? finishReason(view) : "SPECTATOR";
         canvas.rect(center - 39 * u, h - 20 * u, 78 * u, 14 * u, panel);
         canvas.text(center, h - 17 * u, u, label, muted);
     } else {

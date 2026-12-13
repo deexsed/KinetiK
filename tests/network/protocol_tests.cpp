@@ -84,6 +84,7 @@ void handshake()
             "Hello changed UUID, revision or role offsets");
     badByte(wire, 0, 0);
     badByte(wire, 4, 4);
+    badByte(wire, 4, 5);
     badByte(wire, 5, 255);
     badByte(wire, 6, 0);
     badByte(wire, 22, 0);
@@ -99,7 +100,7 @@ void inputs()
 {
     const auto wire = check(Input{{{1, {-0.5F, 1, 0, 0, true}, 1'000}, {2, {1.0F, 0, 0.5F, -1}, 0}}}, false);
     constexpr unsigned char expected[]{
-        'K', 'N', 'E', 'T', 5, 4, 2,
+        'K', 'N', 'E', 'T', 6, 4, 2,
         1, 0, 0, 0, 0, 0, 0, 0xbf, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 0xd1, 0x07,
         2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf, 0, 0};
     require(std::ranges::equal(wire, std::as_bytes(std::span{expected})), "Nonportable input encoding");
@@ -197,7 +198,7 @@ void matchSnapshots()
     require(waiting[34] == std::byte{0x43} && waiting[35] == std::byte{0xC0} && waiting[36] == std::byte{0x4B} &&
             waiting[37] == std::byte{0x03} && waiting[38] == std::byte{0xE8} && waiting[39] == std::byte{0x03},
             "Incorrect match header layout");
-    badByte(waiting, 37, 4); // Match clock exceeds the allowed range.
+    badByte(waiting, 37, 0x43); // Waiting has no contact feedback.
     badByte(waiting, 40, 1); // Waiting scores must be zero.
     badByte(waiting, 108, 101); // Waiting vehicles must be healthy.
     badByte(waiting, 152, 1); // A match requires both teams.
@@ -214,6 +215,8 @@ void matchSnapshots()
     rejects([](auto& value) { value.match->scoreLimit = 0; });
     rejects([](auto& value) { value.match->scoreLimit = 1'001; });
     rejects([](auto& value) { value.match->remainingTicks = 59; });
+    rejects([](auto& value) { value.match->remainingTicks = 216'001; });
+    rejects([](auto& value) { value.match->feedback = ContactFeedback::miss; });
     rejects([](auto& value) { value.actors[0].participant.reset(); });
     rejects([](auto& value) { value.actors[0].vehicle.reset(); });
     rejects([](auto& value) { value.actors[0].participant->team = 2; });
@@ -231,6 +234,20 @@ void matchSnapshots()
     badByte(playing, 108, 0x05); // Respawn timer exceeds the allowed range.
     badByte(playing, 174, 0); // Zero status has no representation.
     badByte(playing, 35, 0); // A playing match cannot have expired time.
+    badByte(playing, 4, 5); // KNET 5 does not carry contact feedback.
+    for (const auto reserved : {0x04, 0x08, 0x10, 0x20}) {
+        badByte(playing, 37, static_cast<unsigned char>(0x80 | reserved));
+    }
+    auto feedbackFrame = frame;
+    feedbackFrame.match->remainingTicks = 216'000;
+    for (const auto feedback : {ContactFeedback::miss, ContactFeedback::hit, ContactFeedback::segment}) {
+        feedbackFrame.match->feedback = feedback;
+        const auto packed = check(feedbackFrame, false);
+        const auto highByte = static_cast<std::byte>(0x03u | (static_cast<unsigned>(feedback) << 6));
+        require(packed[35] == std::byte{0xC0} && packed[36] == std::byte{0x4B} && packed[37] == highByte,
+                "Contact feedback changed the clock layout");
+    }
+    rejects([](auto& value) { value.match->feedback = static_cast<ContactFeedback>(4); });
     rejects([](auto& value) { value.actors[0].participant->respawnTicks = 0; });
     rejects([](auto& value) { value.actors[0].participant->respawnTicks = 36'001; });
     rejects([](auto& value) { value.actors[0].participant->life = 2; });
@@ -241,7 +258,9 @@ void matchSnapshots()
     frame.match->phase = MatchPhase::finished;
     frame.match->scores[1] = 3;
     frame.actors[0].participant->life = 2;
-    check(frame, false);
+    const auto finished = check(frame, false);
+    badByte(finished, 37, 0x80); // Finished has no contact feedback.
+    rejects([](auto& value) { value.match->feedback = ContactFeedback::hit; });
     rejects([](auto& value) {
         value.actors[0].participant = Participant{0, 100, 0, 3}; // Respawns cannot reach the score limit.
     });
@@ -282,6 +301,10 @@ void matchSnapshots()
                                .participant = Participant{static_cast<std::uint8_t>(id % 2), 0, 36'000}});
     }
     require(check(frame, false).size() == 1100, "Maximum match snapshot exceeded the datagram budget");
+    frame.match->phase = MatchPhase::playing;
+    frame.match->remainingTicks = 216'000;
+    frame.match->feedback = ContactFeedback::segment;
+    require(check(frame, false).size() == 1100, "Contact feedback exceeded the datagram budget");
 }
 
 void destruction()

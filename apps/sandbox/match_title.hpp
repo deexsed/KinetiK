@@ -10,6 +10,7 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace kinetik::sandbox {
 
@@ -21,6 +22,7 @@ struct MatchView {
     std::optional<std::uint8_t> team;
     unsigned health{};
     unsigned respawnSeconds{};
+    network::ContactFeedback feedback{};
 
     bool operator==(const MatchView&) const = default;
 };
@@ -44,10 +46,28 @@ struct MatchView {
             view.health = local.health;
             if (match.phase == network::MatchPhase::playing) {
                 view.respawnSeconds = seconds(local.respawnTicks);
+                if (local.health) view.feedback = match.feedback;
             }
         }
     }
     return view;
+}
+
+[[nodiscard]] inline std::string_view contactLabel(network::ContactFeedback feedback)
+{
+    using enum network::ContactFeedback;
+    switch (feedback) {
+    case hit: return "HIT";
+    case miss: return "MISS";
+    case segment: return "SEGMENT";
+    case none: return {};
+    }
+    return {};
+}
+
+[[nodiscard]] inline std::string_view finishReason(const MatchView& view, bool compact = false)
+{
+    return std::ranges::max(view.scores) == view.scoreLimit ? (compact ? "SCORE" : "SCORE LIMIT") : "TIME UP";
 }
 
 [[nodiscard]] inline std::string matchResult(const MatchView& view, bool compact = false)
@@ -80,6 +100,10 @@ struct MatchView {
         if (view.respawnSeconds > 0) {
             title += std::format(" | Respawn in {}s", view.respawnSeconds);
         }
+    }
+    if (const auto cue = contactLabel(view.feedback); !cue.empty()) {
+        title += " | ";
+        title += cue;
     }
     return title;
 }

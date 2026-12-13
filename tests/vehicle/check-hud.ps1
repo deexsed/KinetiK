@@ -35,6 +35,10 @@ namespace Kinetik {
         [DllImport("user32.dll")]
         public static extern bool GetClientRect(IntPtr window, out Rect rect);
         [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]
+        public static extern bool PostMessageW(IntPtr window, uint message, UIntPtr key, IntPtr flags);
+        [DllImport("user32.dll")]
         public static extern bool PrintWindow(IntPtr window, IntPtr context, uint flags);
     }
 }
@@ -111,6 +115,22 @@ function Test-HudFrame($Bitmap, [string] $Phase, [string] $Role) {
         $strip = $Bitmap.GetPixel(($cx - 40 * $unit), ($Bitmap.Height - 11 * $unit))
         $blue = $strip.B -gt 210 -and $strip.R -lt 110
         $orange = $strip.R -gt 210 -and $strip.B -lt 130
+        if ($Phase -in 'hit', 'miss') {
+            # The left glyph is H or M. Check all seven rows at native overlay resolution.
+            $rows = if ($Phase -eq 'hit') { 17,17,17,31,17,17,17 } else { 17,27,21,21,17,17,17 }
+            $x0 = $cx - $(if ($Phase -eq 'hit') { 17 } else { 23 }) * $unit
+            for ($row = 0; $row -lt 7; ++$row) {
+                $bits = 0
+                for ($col = 0; $col -lt 5; ++$col) {
+                    $pixel = $Bitmap.GetPixel(($x0 + 2 * $unit * $col), ((39 + 2 * $row) * $unit))
+                    if ($pixel.R -gt 210 -and $pixel.G -gt 210 -and $pixel.B -gt 210) {
+                        $bits = $bits -bor (16 -shr $col)
+                    }
+                }
+                if ($bits -ne $rows[$row]) { return $false }
+            }
+            return $blue
+        }
         if ($Phase -eq 'damaged') {
             $end = $Bitmap.GetPixel(($cx + 25 * $unit), ($Bitmap.Height - 11 * $unit))
             return $orange -and $end.R -lt 130 -and (Test-VehiclePaint $Bitmap $Phase)
@@ -286,4 +306,42 @@ Invoke-NetworkSession $BuildDirectory $packages $stage $Port '' $false -ClientFi
         Wait-SessionStage $driver 10
         $null = Read-SessionOutput $driver
         Complete-HudSession @($viewer)
+    }
+
+# Deliver Space only to the test window. Never inject desktop-wide input.
+function Send-HudContact($Peer) {
+    $Peer.Process.Refresh()
+    $window = $Peer.Process.MainWindowHandle
+    [uint32] $owner = 0
+    if ([Kinetik.HudCapture]::GetForegroundWindow() -ne $window) {
+        throw 'The Sandbox driver lost keyboard focus during the contact test'
+    }
+    if (!$window -or ![Kinetik.HudCapture]::GetWindowThreadProcessId($window, [ref] $owner) -or
+        $owner -ne $Peer.Process.Id -or
+        ![Kinetik.HudCapture]::PostMessageW($window, 0x100, 32, 0x00390001) -or
+        ![Kinetik.HudCapture]::PostMessageW($window, 0x101, 32, 0xC0390001u)) {
+        throw 'Could not send Space to the test driver'
+    }
+}
+
+Invoke-NetworkSession $BuildDirectory $packages $stage $Port '' $false -ClientFile 'kinetik-tdm-client.exe' `
+    -ServerOptions ($fleet + @('--tdm', '15,2,3')) -Scenario {
+        $options = $arguments + @('--map', $clientPackage, '--connect', $endpoint)
+        $target = Start-SessionChild 'team-two' $sandbox ($options + @('--vehicle', '2'))
+        Wait-SessionStage $target 30 'network_frame_ready=1'
+        $driver = Start-SessionChild 'team-one' $sandbox ($options + @('--vehicle', '1'))
+        Wait-SessionStage $driver 30 'network_frame_ready=1'
+        $null = Wait-HudTitles @($driver) @('0:1[0-5] \| You: Team 1 \| HP 100$') 5
+        Send-HudContact $driver
+        $null = Wait-HudTitles @($driver, $target) @(' \| HIT$', 'Team 2 \| HP 50$') 3
+        Save-HudFrame $driver (Join-Path $logs 'hit.png') ' \| HIT$' 'hit'
+        $null = Wait-HudTitles @($driver) @('Team 1 \| HP 100$') 3
+        Send-HudContact $driver
+        $null = Wait-HudTitles @($driver, $target) @(' \| HIT$', 'HP 0 \| Respawn in [1-3]s$') 3
+        $null = Wait-HudTitles @($driver) @('Team 1 \| HP 100$') 3
+        Send-HudContact $driver
+        $null = Wait-HudTitles @($driver) @(' \| MISS$') 3
+        Save-HudFrame $driver (Join-Path $logs 'miss.png') ' \| MISS$' 'miss'
+        $null = Wait-HudTitles @($driver) @('Team 1 \| HP 100$') 3
+        Complete-HudSession @($driver, $target)
     }

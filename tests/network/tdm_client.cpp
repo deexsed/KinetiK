@@ -40,7 +40,7 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
     std::uint64_t sequence{};
     std::optional<std::uint64_t> finishedTick;
     bool waiting{}, playing{}, damaged{}, killed{}, respawned{};
-    bool gateOpened{};
+    bool gateOpened{}, segmentConfirmed{}, hitConfirmed{}, missConfirmed{};
     auto nextInteract = Clock::now();
     constexpr auto second = std::chrono::duration_cast<core::SimulationTicks>(1s).count();
     const auto initialTicks = second * (draw ? 2 : 15);
@@ -70,6 +70,16 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
                     attacker.life == 0,
                 "Unexpected team assignment or health loss of the idle or attacking vehicle");
 
+        if (seat != 1 || draw || match.phase != MatchPhase::playing) {
+            require(match.feedback == ContactFeedback::none, "Unexpected private contact feedback");
+        } else {
+            if (match.feedback == ContactFeedback::segment) {
+                require(arena && frame.generation == 1 && target.health == 100, "False segment confirmation");
+                segmentConfirmed = true;
+            }
+            if (match.feedback == ContactFeedback::hit && target.health == 50) hitConfirmed = true;
+            if (match.feedback == ContactFeedback::miss && target.health == 0) missConfirmed = true;
+        }
         if (arena) {
             const bool open = client.destroyed(map.entityIds[2]);
             require(!client.destroyed(map.entityIds[3]) && client.generation() == (open ? 1u : 0u) &&
@@ -139,6 +149,11 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
         } else {
             require((late || (damaged && killed && respawned)) && match.remainingTicks > 0 && (!arena || gateOpened),
                     "The score limit did not finish combat after damage, a kill and a respawn");
+            if (seat == 1) {
+                require(!arena || segmentConfirmed, "Driver missed segment contact confirmation");
+                require(hitConfirmed, "Driver missed damage confirmation");
+                require(missConfirmed, "No miss reported when contacting an inactive vehicle");
+            }
             require(target.health == 0 && target.life == 1, "The final kill changed the replicated respawn count");
         }
         if (!finishedTick) {

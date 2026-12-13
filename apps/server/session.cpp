@@ -31,6 +31,8 @@ struct Peer {
     Clock::time_point windowStart = Clock::now();
     unsigned messages{};
     InputQueue input;
+    ContactFeedback feedback{};
+    core::SimulationTicks feedbackUntil{};
     std::optional<Clock::time_point> reliableSince;
 };
 
@@ -266,19 +268,21 @@ private:
         if (match_ && !match_->active(peer.seat)) peer.input.neutralizePending();
     }
 
-    bool contact(NetworkId source, const core::Uuid& target)
+    ContactFeedback contact(NetworkId source, const core::Uuid& target)
     {
         if (match_) {
             const auto it = std::ranges::lower_bound(map_.entityIds, target);
             if (it != map_.entityIds.end() && *it == target) {
                 const auto id = static_cast<NetworkId>(it - map_.entityIds.begin() + 1);
-                if (seats_.contains(id)) return match_->damage(source, id, 50);
+                if (seats_.contains(id)) {
+                    return match_->damage(source, id, 50) ? ContactFeedback::hit : ContactFeedback::miss;
+                }
             }
         }
-        return world_.queueDamage(target, world::maxSegmentHealth);
+        return world_.queueDamage(target, world::maxSegmentHealth) ? ContactFeedback::segment : ContactFeedback::miss;
     }
 
-    void drive(NetworkId id, Seat& seat, physics::VehicleControl control)
+    void drive(NetworkId id, Seat& seat, physics::VehicleControl control, Peer* driver)
     {
         const auto& shape = seat.shape;
         const auto& scene = world_.world();
@@ -286,7 +290,7 @@ private:
         const auto pose = scene.localTransform(entity).value().value();
         const physics::QueryBox box{pose.position, shape.halfExtents, pose.rotation};
         const physics::QueryFilter obstacles{true, true, true, shape.id};
-        if (control.interact && world_.elapsed() >= seat.nextInteraction) {
+        if (driver && control.interact && world_.elapsed() >= seat.nextInteraction) {
             // Sweep only the local bumper. The owner cannot nominate a target or damage.
             const float reach = control.throttle < 0 ? -0.25f : 0.25f;
             std::array<float, 3> travel{reach, 0, 0};
@@ -301,11 +305,18 @@ private:
             for (std::size_t i = 0; i < travel.size(); ++i) {
                 inside &= validCoordinate(double{pose.position[i]} + travel[i]);
             }
+            auto outcome = ContactFeedback::miss;
             if (inside) {
-                const auto nearby = world_.castBox(box, travel, obstacles);
-                if (nearby && contact(id, nearby->entity)) {
-                    seat.nextInteraction = world_.elapsed() + core::SimulationTicks{15};
+                if (const auto nearby = world_.castBox(box, travel, obstacles)) {
+                    outcome = contact(id, nearby->entity);
                 }
+            }
+            if (outcome != ContactFeedback::miss) {
+                seat.nextInteraction = world_.elapsed() + core::SimulationTicks{15};
+            }
+            if (match_) {
+                driver->feedback = outcome;
+                driver->feedbackUntil = world_.elapsed() + core::SimulationTicks{30};
             }
         }
         if (seat.tuning) {
@@ -352,7 +363,10 @@ private:
             });
             physics::VehicleControl control{};
             if (owner != peers_.end()) {
-                if (match_ && !match_->active(id)) owner->second.input.neutralizePending();
+                if (match_ && !match_->active(id)) {
+                    owner->second.input.neutralizePending();
+                    owner->second.feedback = ContactFeedback::none;
+                }
                 control = owner->second.input.consume(inputEpoch(id)).control;
             }
             // Acknowledge inputs during downtime without replaying them after respawn.
@@ -360,7 +374,7 @@ private:
                 control = {};
                 control.brake = 1;
             }
-            drive(id, seat, control);
+            drive(id, seat, control, owner == peers_.end() ? nullptr : &owner->second);
         }
         world_.step();
         if (playing) {
@@ -431,6 +445,11 @@ private:
         for (const auto& [id, peer] : peers_) {
             if (peer.ready) {
                 snapshot.processed = peer.input.processed();
+                if (snapshot.match) {
+                    // The snapshot is reused across recipients. Never inherit another driver's cue.
+                    snapshot.match->feedback = peer.seat && match_->active(peer.seat) && world_.elapsed() <= peer.feedbackUntil
+                        ? peer.feedback : ContactFeedback::none;
+                }
                 const auto payload = encode(snapshot);
                 if (transport_.send(id, payload, false)) {
                     snapshotBytes_ = payload.size();
