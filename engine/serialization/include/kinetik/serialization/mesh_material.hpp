@@ -10,7 +10,7 @@
 
 namespace kinetik::serialization {
 
-enum class TextureRole : std::uint8_t { baseColor, metallicRoughness, normal, emissive };
+enum class TextureRole : std::uint8_t { baseColor, metallicRoughness, normal, emissive, occlusion };
 enum class AlphaMode : std::uint8_t { opaque, mask, blend };
 inline constexpr std::size_t maxMeshTextureFileBytes = 64 * 1024 * 1024;
 
@@ -26,9 +26,10 @@ struct MeshMaterial {
     float roughness{1};
     float normalScale{1};
     // Slots are indexed by TextureRole. Values index the containing texture table.
-    std::array<std::optional<std::uint32_t>, 4> textures{};
+    std::array<std::optional<std::uint32_t>, 5> textures{};
     AlphaMode alphaMode{AlphaMode::opaque};
     float alphaCutoff{0.5f}; // Applies to masked materials.
+    float occlusionStrength{0.0f}; // Reads R from occlusion when bound, otherwise from packed metallicRoughness.
 
     bool operator==(const MeshMaterial&) const = default;
 };
@@ -42,7 +43,15 @@ struct MeshMaterial {
         std::isfinite(material.normalScale) &&
         (material.alphaMode == AlphaMode::opaque || material.alphaMode == AlphaMode::mask ||
          material.alphaMode == AlphaMode::blend) &&
-        std::isfinite(material.alphaCutoff) && material.alphaCutoff >= 0.0f;
+        std::isfinite(material.alphaCutoff) && material.alphaCutoff >= 0.0f &&
+        unitInterval(material.occlusionStrength);
+}
+
+[[nodiscard]] inline bool validMeshMaterialOcclusionBinding(const MeshMaterial& material) noexcept
+{
+    return material.occlusionStrength == 0.0f ||
+        material.textures[static_cast<std::size_t>(TextureRole::occlusion)].has_value() ||
+        material.textures[static_cast<std::size_t>(TextureRole::metallicRoughness)].has_value();
 }
 
 struct MeshTexture {

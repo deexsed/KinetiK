@@ -141,6 +141,41 @@ void verifyMaterialAlpha(const MapPackage& client, const MapPackage& server)
     expectRejected([&] { static_cast<void>(encodeMapPackage(changed)); }, "unknown alpha mode", "material factors");
 }
 
+void verifyMaterialOcclusion(const MapPackage& client, const MapPackage& server)
+{
+    constexpr auto occlusionSlot = static_cast<std::size_t>(TextureRole::occlusion);
+    auto changed = client;
+    auto& packed = changed.meshes.front().materials.front();
+    packed.occlusionStrength = -0.0f;
+    require(encodeMapPackage(changed) == encodeMapPackage(client),
+            "Negative zero occlusion strength changed package bytes");
+
+    packed.occlusionStrength = 0.75f;
+    require(computeMapRevision(changed, server) != client.revision, "Occlusion strength did not affect map revision");
+    require(decodeMapPackage(encodeMapPackage(changed)) == changed, "Packed occlusion changed during roundtrip");
+
+    auto& separate = changed.meshes.front().materials.back();
+    separate.occlusionStrength = 1.0f;
+    expectRejected([&] { static_cast<void>(encodeMapPackage(changed)); }, "occlusion without a binding",
+                   "occlusion texture binding");
+    separate.textures[occlusionSlot] = static_cast<std::uint32_t>(changed.textures.size());
+    changed.textures.emplace_back(Revision{std::byte{4}}, TextureRole::occlusion);
+    require(decodeMapPackage(encodeMapPackage(changed)) == changed, "Separate occlusion changed during roundtrip");
+
+    packed.textures[occlusionSlot] = separate.textures[occlusionSlot];
+    require(decodeMapPackage(encodeMapPackage(changed)) == changed, "Dual occlusion bindings changed during roundtrip");
+    separate.textures[occlusionSlot] = 0;
+    expectRejected([&] { static_cast<void>(encodeMapPackage(changed)); }, "occlusion with a mismatched texture role",
+                   "texture reference or role");
+
+    changed = client;
+    for (const auto strength : {-0.1f, 1.1f, std::numeric_limits<float>::quiet_NaN(),
+                                std::numeric_limits<float>::infinity()}) {
+        changed.meshes.front().materials.front().occlusionStrength = strength;
+        expectRejected([&] { static_cast<void>(encodeMapPackage(changed)); }, "invalid occlusion strength", "material factors");
+    }
+}
+
 void verifyCollision(const std::filesystem::path& directory, MapPackage client, MapPackage server)
 {
     const std::array boxes{StaticBox{entityId, {4, 5, 6}, {1, 2, 3}, {0, 0, 0.6f, 0.8f}}};
@@ -414,6 +449,7 @@ int main(int argc, char** argv) try
     client.revision = server.revision = computeMapRevision(client, server);
     verifyRevision(client, server);
     verifyMaterialAlpha(client, server);
+    verifyMaterialOcclusion(client, server);
     verifyCollision(directory, client, server);
     verifyRoundtrip(directory / std::filesystem::path{u8"Пакет карты 🧪.kmap"}, client, server);
     verifyInvalidPackages(client, server);

@@ -20,12 +20,12 @@
 namespace kinetik::serialization {
 namespace {
 
-constexpr std::uint16_t packageVersion = 8;
+constexpr std::uint16_t packageVersion = 9;
 constexpr std::size_t minPackageBytes = 16;
 constexpr std::size_t maxPackageMaterials = 131'072;
 constexpr auto noTexture = std::numeric_limits<std::uint32_t>::max();
 constexpr std::array textureRoles{TextureRole::baseColor, TextureRole::metallicRoughness,
-                                  TextureRole::normal, TextureRole::emissive};
+                                  TextureRole::normal, TextureRole::emissive, TextureRole::occlusion};
 static_assert(BLAKE3_OUT_LEN == Revision{}.size());
 static_assert(std::tuple_size_v<decltype(MeshMaterial::textures)> == textureRoles.size());
 static_assert(maxMapTextures < noTexture);
@@ -110,6 +110,9 @@ void validatePackage(const MapPackage& package)
         for (const auto& material : mesh.materials) {
             if (!validMeshMaterialFactors(material)) {
                 throw std::runtime_error{"Invalid map mesh material factors"};
+            }
+            if (!validMeshMaterialOcclusionBinding(material)) {
+                throw std::runtime_error{"Map mesh material with nonzero occlusion strength requires an occlusion texture binding"};
             }
             for (const auto role : textureRoles) {
                 if (const auto texture = material.textures[static_cast<std::size_t>(role)]) {
@@ -199,6 +202,7 @@ mapfb::TextureRole wireRole(TextureRole role)
     case TextureRole::metallicRoughness: return mapfb::TextureRole::MetallicRoughness;
     case TextureRole::normal: return mapfb::TextureRole::Normal;
     case TextureRole::emissive: return mapfb::TextureRole::Emissive;
+    case TextureRole::occlusion: return mapfb::TextureRole::Occlusion;
     }
     throw std::runtime_error{"Unknown map texture role"};
 }
@@ -210,6 +214,7 @@ TextureRole readRole(mapfb::TextureRole role)
     case mapfb::TextureRole::MetallicRoughness: return TextureRole::metallicRoughness;
     case mapfb::TextureRole::Normal: return TextureRole::normal;
     case mapfb::TextureRole::Emissive: return TextureRole::emissive;
+    case mapfb::TextureRole::Occlusion: return TextureRole::occlusion;
     default: throw std::runtime_error{"Unknown map texture role"};
     }
 }
@@ -220,14 +225,15 @@ mapfb::Material wireMaterial(const MeshMaterial& material)
     auto emissive = material.emissive;
     std::ranges::transform(baseColor, baseColor.begin(), canonicalNumber<float>);
     std::ranges::transform(emissive, emissive.begin(), canonicalNumber<float>);
-    std::array<std::uint32_t, 4> textures{};
+    std::array<std::uint32_t, textureRoles.size()> textures{};
     std::ranges::transform(material.textures, textures.begin(), [](const auto& value) { return value.value_or(noTexture); });
     return mapfb::Material{flatbuffers::span<const float, 4>{baseColor.data(), baseColor.size()},
                            flatbuffers::span<const float, 3>{emissive.data(), emissive.size()},
                            canonicalNumber(material.metallic), canonicalNumber(material.roughness),
                            canonicalNumber(material.normalScale),
-                           flatbuffers::span<const std::uint32_t, 4>{textures.data(), textures.size()},
-                           canonicalNumber(material.alphaCutoff), static_cast<mapfb::AlphaMode>(material.alphaMode)};
+                           flatbuffers::span<const std::uint32_t, textureRoles.size()>{textures.data(), textures.size()},
+                           canonicalNumber(material.alphaCutoff), canonicalNumber(material.occlusionStrength),
+                           static_cast<mapfb::AlphaMode>(material.alphaMode)};
 }
 
 MeshMaterial readMaterial(const mapfb::Material& material)
@@ -240,6 +246,7 @@ MeshMaterial readMaterial(const mapfb::Material& material)
     decoded.normalScale = material.normal_scale();
     decoded.alphaMode = static_cast<AlphaMode>(material.alpha_mode());
     decoded.alphaCutoff = material.alpha_cutoff();
+    decoded.occlusionStrength = material.occlusion_strength();
     for (std::uint16_t i = 0; i < decoded.textures.size(); ++i) {
         if (const auto index = material.texture_indices()->Get(i); index != noTexture) {
             decoded.textures[i] = index;
@@ -500,7 +507,7 @@ Revision computeMapRevision(const MapPackage& client, const MapPackage& server)
     const auto clientHash = mapContentHash(writePackage(client, {}));
     const auto serverHash = mapContentHash(writePackage(server, {}));
     blake3_hasher hasher;
-    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v8");
+    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v9");
     blake3_hasher_update(&hasher, clientHash.data(), clientHash.size());
     blake3_hasher_update(&hasher, serverHash.data(), serverHash.size());
     return finishHash(hasher);

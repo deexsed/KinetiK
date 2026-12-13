@@ -19,7 +19,8 @@ enum TextureRole : ubyte {
   BaseColor = 1,
   MetallicRoughness = 2,
   Normal = 3,
-  Emissive = 4
+  Emissive = 4,
+  Occlusion = 5
 }
 
 struct Texture {
@@ -39,8 +40,9 @@ struct Material {
   metallic:float;
   roughness:float;
   normal_scale:float;
-  texture_indices:[uint:4];
+  texture_indices:[uint:5];
   alpha_cutoff:float;
+  occlusion_strength:float;
   alpha_mode:AlphaMode;
 }
 
