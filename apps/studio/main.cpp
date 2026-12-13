@@ -188,6 +188,14 @@ bool exerciseDocument(QQuickWindow& window, StudioDocument& document)
         return false;
     }
     const auto typeName = [&](const QString& value) {
+        // Qt routes window shortcuts only to the active top-level window.
+        if (!window.isActive()) {
+            window.requestActivate();
+            if (!QTest::qWaitFor([&] { return window.isActive(); }, 2'000)) {
+                qCritical("Studio did not acquire focus for the rename shortcuts");
+                return false;
+            }
+        }
         nameField->forceActiveFocus();
         QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
         QInputMethodEvent edit;
@@ -201,10 +209,14 @@ bool exerciseDocument(QQuickWindow& window, StudioDocument& document)
         return false;
     }
     QTest::keyClick(&window, Qt::Key_S, Qt::ControlModifier);
-    if (document.selectedName() != savedName || document.dirty() ||
-        !document.undo() || document.selectedName() != name || !document.dirty() ||
+    if (document.selectedName() != savedName || document.dirty()) {
+        qCritical("Save shortcut did not persist the pending name (active=%d, dirty=%d)",
+                  window.isActive(), document.dirty());
+        return false;
+    }
+    if (!document.undo() || document.selectedName() != name || !document.dirty() ||
         !document.redo() || document.selectedName() != savedName || document.dirty()) {
-        qCritical("Save shortcut did not save the pending name as one undoable edit");
+        qCritical("The saved rename did not round-trip as one undoable edit");
         return false;
     }
     const auto nextName = QStringLiteral("Несохранённое имя");
