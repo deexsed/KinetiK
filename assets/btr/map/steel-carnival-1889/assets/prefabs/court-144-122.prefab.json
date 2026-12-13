@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "2aeda57e-dc0b-5a31-ba81-4491bc58aa1f",
+  "entities": [
+    {
+      "id": "55de2d1a-e3d5-5e46-93ea-f613e7aafa9e",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "court-144-122"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "6d414d2d-7e37-5b10-9407-2a8d6e4985e2"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            72.0,
+            0.5,
+            61.0
+          ]
+        }
+      ]
+    }
+  ]
+}

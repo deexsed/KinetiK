@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "f9bd84b4-11a5-574c-a604-b46a0b6a51b0",
+  "entities": [
+    {
+      "id": "a2ba3131-c7f7-5f80-86a5-7b6e9d7ae2cc",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "hotel"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "ad50c37a-0324-5be8-ab7c-b29919dc832c"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            9.5,
+            9.5,
+            7.5
+          ]
+        }
+      ]
+    }
+  ]
+}

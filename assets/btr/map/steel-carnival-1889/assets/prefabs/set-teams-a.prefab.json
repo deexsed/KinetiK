@@ -1,0 +1,285 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "a0fa8fbe-d596-5472-8edf-493cea31714b",
+  "entities": [
+    {
+      "id": "86a09bf3-63fb-58d8-9e11-9d4488757417",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Teams A"
+        }
+      ]
+    },
+    {
+      "id": "0ad745bb-dbe8-53bc-b598-9c0eb5b4f1ca",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "86a09bf3-63fb-58d8-9e11-9d4488757417",
+          "position": [
+            9.0,
+            0.2,
+            7.0
+          ],
+          "rotation": [
+            -0.0,
+            -0.707107,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Start A1"
+        }
+      ]
+    },
+    {
+      "id": "1218c364-fd36-57c2-85a6-1bb4d76331a0",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "86a09bf3-63fb-58d8-9e11-9d4488757417",
+          "position": [
+            3.0,
+            0.2,
+            7.0
+          ],
+          "rotation": [
+            -0.0,
+            -0.707107,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Start A2"
+        }
+      ]
+    },
+    {
+      "id": "26b45fa0-06ab-5a44-a5a8-a71fcc0e7c62",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "86a09bf3-63fb-58d8-9e11-9d4488757417",
+          "position": [
+            -3.0,
+            0.2,
+            7.0
+          ],
+          "rotation": [
+            -0.0,
+            -0.707107,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Start A3"
+        }
+      ]
+    },
+    {
+      "id": "946a11bb-615a-59c8-b708-566606e00090",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "86a09bf3-63fb-58d8-9e11-9d4488757417",
+          "position": [
+            -9.0,
+            0.2,
+            7.0
+          ],
+          "rotation": [
+            -0.0,
+            -0.707107,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Start A4"
+        }
+      ]
+    },
+    {
+      "id": "aa163f42-3f54-5b87-af8f-3addd8a0950c",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "86a09bf3-63fb-58d8-9e11-9d4488757417",
+          "position": [
+            9.0,
+            0.2,
+            -7.0
+          ],
+          "rotation": [
+            -0.0,
+            -0.707107,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Start A5"
+        }
+      ]
+    },
+    {
+      "id": "d7298b98-0008-58c7-81a7-ac65d12456ac",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "86a09bf3-63fb-58d8-9e11-9d4488757417",
+          "position": [
+            3.0,
+            0.2,
+            -7.0
+          ],
+          "rotation": [
+            -0.0,
+            -0.707107,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Start A6"
+        }
+      ]
+    },
+    {
+      "id": "726afe96-0643-5766-b6a5-8bdac3167841",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "86a09bf3-63fb-58d8-9e11-9d4488757417",
+          "position": [
+            -3.0,
+            0.2,
+            -7.0
+          ],
+          "rotation": [
+            -0.0,
+            -0.707107,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Start A7"
+        }
+      ]
+    },
+    {
+      "id": "fa1455c6-ccfb-5165-bc17-1ada72f02f04",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "86a09bf3-63fb-58d8-9e11-9d4488757417",
+          "position": [
+            -9.0,
+            0.2,
+            -7.0
+          ],
+          "rotation": [
+            -0.0,
+            -0.707107,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Start A8"
+        }
+      ]
+    }
+  ]
+}

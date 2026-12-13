@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "5ab7049b-bf76-5ff4-96f8-84f1bc9ff760",
+  "entities": [
+    {
+      "id": "c51be74a-0cb8-54a5-96e7-962dccb032cc",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "plane"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "fd6fec08-fff9-588f-b43a-2f2ac25e603a"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            0.4,
+            2.75,
+            0.4
+          ]
+        }
+      ]
+    }
+  ]
+}

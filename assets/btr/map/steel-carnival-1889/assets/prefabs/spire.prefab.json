@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "77920545-47e5-5809-a0e4-6a011040642e",
+  "entities": [
+    {
+      "id": "594e6b16-17ba-528f-9a62-30d0cc7913d6",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "spire"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "4fee0ec4-c174-53f2-85a4-f196aefda083"
+        }
+      ]
+    }
+  ]
+}

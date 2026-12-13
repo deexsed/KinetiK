@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "b4191431-ee27-5e02-b896-83eb6fa68cdc",
+  "entities": [
+    {
+      "id": "c540e07b-183f-5ba4-b04e-c0c01b7f3563",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "tower-foot"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "9275758a-8e8a-5d20-aed5-8c84e6b6de45"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            4.5,
+            4.0,
+            4.5
+          ]
+        }
+      ]
+    }
+  ]
+}

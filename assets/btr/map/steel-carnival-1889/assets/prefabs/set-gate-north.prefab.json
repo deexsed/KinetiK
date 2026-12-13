@@ -1,0 +1,254 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "ed18acdf-e8b6-5aa2-8f1f-d94343eddd10",
+  "entities": [
+    {
+      "id": "3b7a5b45-daaf-528d-ac81-9f11f229eaf1",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Gate North"
+        }
+      ]
+    },
+    {
+      "id": "09402a9c-75b5-5bfa-b165-8ab745ef77f6",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "3b7a5b45-daaf-528d-ac81-9f11f229eaf1",
+          "position": [
+            -10.0,
+            7.5,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "gate-tower 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "90f0f51a-f978-5104-a756-655ff8d1eb35"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            3.0,
+            7.5,
+            4.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d62abce6-e11b-5ca9-98d7-c9b5cd4a62de",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "3b7a5b45-daaf-528d-ac81-9f11f229eaf1",
+          "position": [
+            10.0,
+            7.5,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "gate-tower 2"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "90f0f51a-f978-5104-a756-655ff8d1eb35"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            3.0,
+            7.5,
+            4.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "4ad6769f-ddcf-51cf-8b27-9c68ba2a9ab4",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "3b7a5b45-daaf-528d-ac81-9f11f229eaf1",
+          "position": [
+            0.0,
+            4.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "gate 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "3f6d69ba-5b91-5cb0-bbce-cafe64a1a3ac"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            7.0,
+            4.0,
+            0.375
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 150,
+          "debrisCount": 4
+        }
+      ]
+    },
+    {
+      "id": "8ce0ebad-3873-56f7-80d7-9c05beac16d0",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "3b7a5b45-daaf-528d-ac81-9f11f229eaf1",
+          "position": [
+            0.0,
+            10.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "lintel 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "3fa08da2-d24d-5a04-867b-c8b837254568"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            7.0,
+            2.0,
+            3.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "5078c972-a9ff-5e99-8906-e3a4a91bae6a",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "3b7a5b45-daaf-528d-ac81-9f11f229eaf1",
+          "position": [
+            0.0,
+            0.2,
+            -0.0
+          ],
+          "rotation": [
+            -0.0,
+            -1.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Raid North"
+        }
+      ]
+    }
+  ]
+}

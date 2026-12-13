@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "c305074f-b7ea-56cf-b2c9-4e2adb02c81d",
+  "entities": [
+    {
+      "id": "2d521110-b3d9-5d9b-a7d2-ba7efd838052",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Cour-1--1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "e5e30e8d-d55d-5462-a62a-c14297ddbee9"
+        }
+      ]
+    }
+  ]
+}

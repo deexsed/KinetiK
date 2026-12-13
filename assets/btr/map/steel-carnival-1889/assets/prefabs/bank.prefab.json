@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "bcc08fb9-cb12-5db4-9684-a880e7f06d13",
+  "entities": [
+    {
+      "id": "5691fdc3-f8ae-50b3-b5ad-ad5fba1f647d",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "bank"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "9617b15f-7382-5492-a0dc-c1feae014143"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            6.96,
+            1.49,
+            3.87
+          ]
+        }
+      ]
+    }
+  ]
+}

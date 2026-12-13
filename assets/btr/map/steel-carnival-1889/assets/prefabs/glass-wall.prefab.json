@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "310d7069-439d-5eb8-938d-fad131fa1173",
+  "entities": [
+    {
+      "id": "944e3f22-3b65-57df-a4bd-3e3e2b270791",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "glass-wall"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "4d457fd0-3cb6-52c5-ad23-8e97803cb97e"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            6.8,
+            4.0,
+            0.325
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 80,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}

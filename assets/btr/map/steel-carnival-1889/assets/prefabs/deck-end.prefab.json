@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "2bff9b96-6b82-5b03-a4ce-930357186927",
+  "entities": [
+    {
+      "id": "7ceea31a-d85c-5571-a532-de0f2ab10683",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "deck-end"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "cbe343f3-6646-5563-be1c-bd848127d049"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            8.0,
+            0.7,
+            7.0
+          ]
+        }
+      ]
+    }
+  ]
+}

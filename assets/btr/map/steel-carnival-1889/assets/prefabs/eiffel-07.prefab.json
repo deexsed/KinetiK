@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "806fb9e6-3655-50cf-9094-392801ee1ad9",
+  "entities": [
+    {
+      "id": "58c7436e-acd7-5f2d-8fa1-1b690bb41c5d",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "eiffel-07"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "672be827-129f-59e0-a35d-b05607150bec"
+        }
+      ]
+    }
+  ]
+}

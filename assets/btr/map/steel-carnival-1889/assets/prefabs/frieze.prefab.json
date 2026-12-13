@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "43f85c0d-57de-5f41-9c4c-38040d398a56",
+  "entities": [
+    {
+      "id": "5ed2dea7-a236-5ab6-8b13-99a921146910",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "frieze"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "494d1596-57cc-5ab4-bfce-9413ae9c1f22"
+        }
+      ]
+    }
+  ]
+}

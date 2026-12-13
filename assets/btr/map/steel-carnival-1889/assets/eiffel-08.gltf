@@ -1,0 +1,319 @@
+{
+  "asset": {
+    "version": "2.0"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0
+    }
+  ],
+  "meshes": [
+    {
+      "name": "eiffel-08",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2,
+            "TANGENT": 3
+          },
+          "indices": 4,
+          "material": 0
+        },
+        {
+          "attributes": {
+            "POSITION": 5,
+            "NORMAL": 6,
+            "TEXCOORD_0": 7,
+            "TANGENT": 8
+          },
+          "indices": 9,
+          "material": 1
+        }
+      ]
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "eiffel-08.bin",
+      "byteLength": 471312
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 10368,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 10368,
+      "byteLength": 10368,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 20736,
+      "byteLength": 6912,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 27648,
+      "byteLength": 13824,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 41472,
+      "byteLength": 5472,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 46944,
+      "byteLength": 93888,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 140832,
+      "byteLength": 93888,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 234720,
+      "byteLength": 62592,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 297312,
+      "byteLength": 125184,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 422496,
+      "byteLength": 48816,
+      "target": 34963
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "count": 864,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        -17.2911434173584,
+        -43.004459381103516,
+        -17.402179718017578
+      ],
+      "max": [
+        17.151874542236328,
+        41.76018524169922,
+        17.482181549072266
+      ]
+    },
+    {
+      "bufferView": 1,
+      "count": 864,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        -1.0,
+        -1.0,
+        -1.0
+      ],
+      "max": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "bufferView": 2,
+      "count": 864,
+      "type": "VEC2",
+      "componentType": 5126,
+      "min": [
+        -4.370545387268066,
+        -9.440046310424805
+      ],
+      "max": [
+        4.346856117248535,
+        11.751114845275879
+      ]
+    },
+    {
+      "bufferView": 3,
+      "count": 864,
+      "type": "VEC4",
+      "componentType": 5126,
+      "min": [
+        -0.7070668935775757,
+        -0.6207922697067261,
+        -1.0,
+        -1.0
+      ],
+      "max": [
+        1.0,
+        0.652425229549408,
+        0.6720377206802368,
+        1.0
+      ]
+    },
+    {
+      "bufferView": 4,
+      "count": 1368,
+      "type": "SCALAR",
+      "componentType": 5125
+    },
+    {
+      "bufferView": 5,
+      "count": 7824,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        -17.469676971435547,
+        -43.03018569946289,
+        -17.562179565429688
+      ],
+      "max": [
+        17.469676971435547,
+        43.030189514160156,
+        17.562179565429688
+      ]
+    },
+    {
+      "bufferView": 6,
+      "count": 7824,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        -1.0,
+        -1.0,
+        -1.0
+      ],
+      "max": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "bufferView": 7,
+      "count": 7824,
+      "type": "VEC2",
+      "componentType": 5126,
+      "min": [
+        -4.390544891357422,
+        -9.757547378540039
+      ],
+      "max": [
+        4.390544891357422,
+        11.757546424865723
+      ]
+    },
+    {
+      "bufferView": 8,
+      "count": 7824,
+      "type": "VEC4",
+      "componentType": 5126,
+      "min": [
+        -0.7069342732429504,
+        -0.636667788028717,
+        -1.0,
+        -1.0
+      ],
+      "max": [
+        1.0,
+        0.6366680860519409,
+        0.7070898413658142,
+        1.0
+      ]
+    },
+    {
+      "bufferView": 9,
+      "count": 12204,
+      "type": "SCALAR",
+      "componentType": 5125
+    }
+  ],
+  "materials": [
+    {
+      "name": "brass",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.6455552577972412,
+          0.3250369727611542,
+          0.0477757528424263,
+          1.0
+        ],
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        }
+      },
+      "normalTexture": {
+        "index": 2
+      }
+    },
+    {
+      "name": "tower",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.16364067792892456,
+          0.04943345859646797,
+          0.03155139088630676,
+          1.0
+        ],
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        }
+      },
+      "normalTexture": {
+        "index": 2
+      }
+    }
+  ],
+  "images": [
+    {
+      "uri": "surfaces/iron.png"
+    },
+    {
+      "uri": "surfaces/iron-mr.png"
+    },
+    {
+      "uri": "surfaces/iron-normal.png"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "2513d4d1-ecec-5cb1-bad8-db98224ec669",
+  "entities": [
+    {
+      "id": "e7fc354f-35cf-5001-8074-4a220d96544f",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "lamp-flag"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "2208ba61-f90d-555e-aaee-a2e4f5ea1953"
+        }
+      ]
+    }
+  ]
+}

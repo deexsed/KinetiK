@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "3a7da530-523d-5eb2-9b5a-b4596371230b",
+  "entities": [
+    {
+      "id": "840db90c-67f3-511a-bb21-9d705bde7409",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "abutment"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "d6a3e73c-9591-5db2-b426-422da380c16e"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            1.0,
+            4.3,
+            1.0
+          ]
+        }
+      ]
+    }
+  ]
+}

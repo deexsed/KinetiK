@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "9374f834-7206-565f-add4-7a58926a9c3c",
+  "entities": [
+    {
+      "id": "a943c775-771b-5e7b-851b-95cc1f09d48f",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Promenade--1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "adefa0ad-a9e9-580d-8e0d-a6d94276ce5c"
+        }
+      ]
+    }
+  ]
+}

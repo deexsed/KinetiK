@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "92864f2b-b651-55a2-a7b2-d464737f89a4",
+  "entities": [
+    {
+      "id": "41edf76e-3f1a-5775-87b8-f370570c9d82",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "pier"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "1a1ee993-3c3f-56ea-a154-06fe0df553c0"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            0.35,
+            5.5,
+            0.6
+          ]
+        }
+      ]
+    }
+  ]
+}

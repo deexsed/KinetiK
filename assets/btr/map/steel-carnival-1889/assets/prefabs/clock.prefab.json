@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "0c52a0c6-95ad-58fa-9c3b-7ce7dfc288cc",
+  "entities": [
+    {
+      "id": "21abfe84-f81a-58a4-aa21-3f9e30a4a524",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "clock"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "2a1ec1f4-38d9-594c-a478-ef54b7afff27"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            5.5,
+            11.0,
+            8.0
+          ]
+        }
+      ]
+    }
+  ]
+}

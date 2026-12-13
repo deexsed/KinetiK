@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "0ca48a89-3f56-5535-89ce-31c685a4d429",
+  "entities": [
+    {
+      "id": "62886a2e-dcc4-51d8-8429-01a6ca5813e6",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "ivy"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "cf141585-5964-5795-929c-26a0a27249c7"
+        }
+      ]
+    }
+  ]
+}

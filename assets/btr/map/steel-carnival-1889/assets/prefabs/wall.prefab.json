@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "e9ee0586-5f91-5905-ba08-b3283033a97c",
+  "entities": [
+    {
+      "id": "6d6ea4c2-35ea-54c8-8999-711b4a483cd2",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "wall"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "29375621-7cd9-535d-ab46-02166c36ef10"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            6.0,
+            1.25,
+            1.0
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 90,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}

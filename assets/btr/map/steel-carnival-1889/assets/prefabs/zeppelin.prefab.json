@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "b3b87078-7639-527c-ac9e-db7d9f05b9e0",
+  "entities": [
+    {
+      "id": "2b4d1287-efff-5cfd-8b8a-c10db0c7fb13",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "zeppelin"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "0c98c14d-e8bb-51fc-9f1d-09ba1b6bfefc"
+        }
+      ]
+    }
+  ]
+}

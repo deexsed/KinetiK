@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "b3e4d65b-73e5-5aa2-88ea-f45b0bc90dfb",
+  "entities": [
+    {
+      "id": "185e04fc-5272-581a-9389-7b85e160715b",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Rocade--1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "8d4b20af-16e7-5b92-bbb9-2e0222cf45d9"
+        }
+      ]
+    }
+  ]
+}

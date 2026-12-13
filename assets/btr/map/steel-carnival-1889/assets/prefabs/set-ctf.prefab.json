@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "54f02e6a-1d9e-5ccb-8469-71139d352aaa",
+  "entities": [
+    {
+      "id": "d04bd5bb-ec2a-59eb-b2a7-3fb561d0fa16",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "CTF"
+        }
+      ]
+    },
+    {
+      "id": "82cfa3f3-55cb-5c24-88a0-6057b4494713",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "d04bd5bb-ec2a-59eb-b2a7-3fb561d0fa16",
+          "position": [
+            -141.0,
+            0.2,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Flag A"
+        }
+      ]
+    },
+    {
+      "id": "6ed33827-0a4e-5aed-a723-6179d3791169",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "d04bd5bb-ec2a-59eb-b2a7-3fb561d0fa16",
+          "position": [
+            141.0,
+            0.2,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Flag B"
+        }
+      ]
+    }
+  ]
+}

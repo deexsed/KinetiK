@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "4cde9070-f7dc-5542-8a11-cbf3b6635202",
+  "entities": [
+    {
+      "id": "70a33c72-354d-5283-95b1-fb0ba893e0d3",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "skyline-b"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "190d626f-33ee-50a7-83d3-88957701e40a"
+        }
+      ]
+    }
+  ]
+}

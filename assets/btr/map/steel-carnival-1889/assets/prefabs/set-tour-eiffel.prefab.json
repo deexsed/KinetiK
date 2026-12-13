@@ -1,0 +1,829 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "0f282d3d-2b56-54a9-b237-53cfa9391f4a",
+  "entities": [
+    {
+      "id": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Tour Eiffel"
+        }
+      ]
+    },
+    {
+      "id": "81e60328-7553-5bec-aace-2cc768eb2141",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            -21.0,
+            4.0,
+            21.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "tower-foot 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "9275758a-8e8a-5d20-aed5-8c84e6b6de45"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            4.5,
+            4.0,
+            4.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "e680b565-c486-5530-b9c4-8c86426fbf9d",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            -21.0,
+            4.0,
+            -21.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "tower-foot 2"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "9275758a-8e8a-5d20-aed5-8c84e6b6de45"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            4.5,
+            4.0,
+            4.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "6f377311-8cb9-5efd-a8a2-a6e9251e431b",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            21.0,
+            4.0,
+            21.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "tower-foot 3"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "9275758a-8e8a-5d20-aed5-8c84e6b6de45"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            4.5,
+            4.0,
+            4.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "e57e6e67-1df6-5031-a7b1-ba313465f59a",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            21.0,
+            4.0,
+            -21.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "tower-foot 4"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "9275758a-8e8a-5d20-aed5-8c84e6b6de45"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            4.5,
+            4.0,
+            4.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "35f57e20-4252-5b00-bd2c-f13eaa0deddf",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            13.265309,
+            43.909889,
+            -13.265309
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "eiffel-00 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "6b081cf1-475a-59ae-ab9b-74997443b04c"
+        }
+      ]
+    },
+    {
+      "id": "21d32e16-0297-557a-a594-108f33a42e09",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            13.265285,
+            43.888607,
+            13.270196
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "eiffel-01 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "283e77ad-f4b2-5dfc-9f5a-743fa768e384"
+        }
+      ]
+    },
+    {
+      "id": "5788e27d-3f37-5295-98f0-965637984fee",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            -13.270196,
+            43.888607,
+            -13.265285
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "eiffel-02 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "5fa1aba6-5d37-5ad2-9d52-6cc360054f94"
+        }
+      ]
+    },
+    {
+      "id": "eae54a35-c827-5dea-9787-a6d5f355a8a9",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            -13.270103,
+            43.881275,
+            13.270103
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "eiffel-03 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "23d7cbcb-14ca-5354-960e-acecee52b681"
+        }
+      ]
+    },
+    {
+      "id": "e544493a-41e7-5921-8d61-12e5a037aac2",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            -0.007735,
+            74.420982,
+            0.007735
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "eiffel-04 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "995ff58e-f46b-5244-a7cc-8859b196591a"
+        }
+      ]
+    },
+    {
+      "id": "7958fe7d-fe4b-5b02-bb52-7c529653e9e1",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            15.88085,
+            13.490253,
+            0.001203
+          ],
+          "rotation": [
+            -0.0,
+            -0.707107,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "eiffel-05 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "e0f8d01f-107f-5f37-a109-8065723cad44"
+        }
+      ]
+    },
+    {
+      "id": "47d8abf7-06b5-5c9e-9e6c-9fc7af232cc0",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            -0.001202,
+            13.490253,
+            15.88085
+          ],
+          "rotation": [
+            -0.0,
+            -1.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "eiffel-06 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "100f7e39-03f4-5027-8c6b-17236504eafd"
+        }
+      ]
+    },
+    {
+      "id": "a6db4ec5-db59-5589-8a55-33dba401fc90",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            -15.88085,
+            13.490253,
+            -0.001203
+          ],
+          "rotation": [
+            0.0,
+            0.707107,
+            -0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "eiffel-07 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "672be827-129f-59e0-a35d-b05607150bec"
+        }
+      ]
+    },
+    {
+      "id": "2a561e5b-1fea-53b9-ad7d-bb41330531b3",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            0.001204,
+            46.939812,
+            -1.482181
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "eiffel-08 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "72e22b00-0a01-5b1e-9a7e-0a4c04670a01"
+        }
+      ]
+    },
+    {
+      "id": "73014734-ea31-577c-a3e3-c6c95a42e995",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            -14.0,
+            24.799999,
+            14.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "spire 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "4fee0ec4-c174-53f2-85a4-f196aefda083"
+        }
+      ]
+    },
+    {
+      "id": "9ed8337e-ef41-5ca2-bb77-04e1cab0efea",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            -14.0,
+            24.799999,
+            -14.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "spire 2"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "4fee0ec4-c174-53f2-85a4-f196aefda083"
+        }
+      ]
+    },
+    {
+      "id": "f3d73479-3e1f-5d1a-8844-ee297b535067",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            14.0,
+            24.799999,
+            14.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "spire 3"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "4fee0ec4-c174-53f2-85a4-f196aefda083"
+        }
+      ]
+    },
+    {
+      "id": "a0b2e41e-c9b5-5d01-9387-c4d2e87b0307",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            14.0,
+            24.799999,
+            -14.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "spire 4"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "4fee0ec4-c174-53f2-85a4-f196aefda083"
+        }
+      ]
+    },
+    {
+      "id": "f107c495-f9f6-5dc6-9124-6baf09be06e4",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            0.0,
+            22.67,
+            16.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "frieze 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "494d1596-57cc-5ab4-bfce-9413ae9c1f22"
+        }
+      ]
+    },
+    {
+      "id": "fcb7db57-ae77-56d8-94a5-38e92217c940",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            16.0,
+            22.67,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.707107,
+            -0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "frieze 2"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "494d1596-57cc-5ab4-bfce-9413ae9c1f22"
+        }
+      ]
+    },
+    {
+      "id": "b77d7563-021a-5f14-a8d4-017669d0b30a",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            0.0,
+            22.67,
+            -16.0
+          ],
+          "rotation": [
+            -0.0,
+            -1.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "frieze 3"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "494d1596-57cc-5ab4-bfce-9413ae9c1f22"
+        }
+      ]
+    },
+    {
+      "id": "421cc82b-d19e-50d2-81a4-a5866f277afa",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "f82690c1-0cad-5e06-9f26-1b3ffb7a0f83",
+          "position": [
+            -16.0,
+            22.67,
+            -0.0
+          ],
+          "rotation": [
+            -0.0,
+            -0.707107,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "frieze 4"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "494d1596-57cc-5ab4-bfce-9413ae9c1f22"
+        }
+      ]
+    }
+  ]
+}

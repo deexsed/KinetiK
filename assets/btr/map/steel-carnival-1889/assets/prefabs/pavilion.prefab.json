@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "9a83d3ac-1a3e-5f6a-ac31-f7fcbe8223ef",
+  "entities": [
+    {
+      "id": "659f5fff-8f2c-58fd-b895-afb8928499d3",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "pavilion"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "c94c1f4f-409a-57e6-8805-483749874365"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            6.0,
+            4.5,
+            6.0
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 240,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}

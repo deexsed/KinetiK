@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "44db882f-6995-55be-af12-6a0c00ca0551",
+  "entities": [
+    {
+      "id": "01426bcf-6917-52ef-b692-948a0c152f8a",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Serres--1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "c1998e4f-d91e-56d3-b211-8b9876f320c9"
+        }
+      ]
+    }
+  ]
+}

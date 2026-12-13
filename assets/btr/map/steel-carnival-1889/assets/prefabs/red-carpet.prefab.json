@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "3ee7f7ca-70b3-570f-9f1b-dcab9f92e99c",
+  "entities": [
+    {
+      "id": "f5f3d607-27ae-53d6-a2cb-f34bf27e5c1f",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "red-carpet"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "f9cdeaf1-a6b2-5286-9b47-b4bb321fd7d3"
+        }
+      ]
+    }
+  ]
+}

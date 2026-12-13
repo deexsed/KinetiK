@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "f488d443-673c-5322-b8dc-a0da47bbc360",
+  "entities": [
+    {
+      "id": "32b95c31-4c7f-57cc-98f9-9e8fed18ec32",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "basin"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "b647074c-4471-5245-a555-0d4f084b56f2"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            5.5,
+            1.15,
+            2.3
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "5dbe2d8e-3a40-5b55-8cf1-fa5c434160be",
+  "entities": [
+    {
+      "id": "80214708-4b4f-5217-b950-17f9bc8cec62",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "avenue"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "c3a2c461-484c-5963-9bdf-3d21dddfe6af"
+        }
+      ]
+    },
+    {
+      "id": "b644bd7d-246d-5162-b7fb-67f32adce3df",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "80214708-4b4f-5217-b950-17f9bc8cec62",
+          "position": [
+            0.077188,
+            4.505994,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.077421,
+            0.9969985
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Incline"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            32.388269,
+            0.5,
+            22.0
+          ]
+        }
+      ]
+    }
+  ]
+}

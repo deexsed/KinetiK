@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "dd33fc49-1d7c-5129-a22b-2900f3be0b19",
+  "entities": [
+    {
+      "id": "82794ddb-4638-5869-85d4-676206496f32",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "gate-tower"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "90f0f51a-f978-5104-a756-655ff8d1eb35"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            3.0,
+            7.5,
+            4.5
+          ]
+        }
+      ]
+    }
+  ]
+}

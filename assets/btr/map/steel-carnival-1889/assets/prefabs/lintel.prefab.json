@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "462e678a-545e-5f84-b344-4487ad4807e1",
+  "entities": [
+    {
+      "id": "a2dec413-713a-5455-9cb1-7324dc4a63e4",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "lintel"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "3fa08da2-d24d-5a04-867b-c8b837254568"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            7.0,
+            2.0,
+            3.5
+          ]
+        }
+      ]
+    }
+  ]
+}

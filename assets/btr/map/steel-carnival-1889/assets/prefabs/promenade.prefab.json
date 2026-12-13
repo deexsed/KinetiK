@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "a32f5c84-f515-5567-bf78-0ff0edc69bce",
+  "entities": [
+    {
+      "id": "4c8fdfba-f912-5b08-9465-c8ff04ac5a65",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "promenade"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "c8bd1318-a7f3-526d-91f6-1264b2cc67a7"
+        }
+      ]
+    },
+    {
+      "id": "362d06e6-1739-5d7a-8a23-1d174ea72af8",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "4c8fdfba-f912-5b08-9465-c8ff04ac5a65",
+          "position": [
+            0.077188,
+            4.505994,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.077421,
+            0.9969985
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Incline"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            32.388269,
+            0.5,
+            14.0
+          ]
+        }
+      ]
+    }
+  ]
+}

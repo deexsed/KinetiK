@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "89fa8a3e-d238-53fb-8857-1e0cfb1fe952",
+  "entities": [
+    {
+      "id": "a29f4c59-0ef7-5f9d-a5f2-60197ef963a9",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "boundary-y"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "40347e1a-9669-53d8-9aff-b8b662fa7c0a"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            64.5,
+            2.0,
+            1.0
+          ]
+        }
+      ]
+    }
+  ]
+}

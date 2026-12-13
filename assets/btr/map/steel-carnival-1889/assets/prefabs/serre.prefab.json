@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "ef35cfe1-8bea-5323-be5a-121a6601f049",
+  "entities": [
+    {
+      "id": "e40069fe-9888-5b6e-938d-a1bf7b3f34f4",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "serre"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "e574213c-3d8b-5c87-a582-621f54dc77e7"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            7.5,
+            2.5,
+            11.0
+          ]
+        }
+      ]
+    }
+  ]
+}

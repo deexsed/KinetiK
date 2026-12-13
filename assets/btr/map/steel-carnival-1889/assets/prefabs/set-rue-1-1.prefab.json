@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "08a72a0a-d96f-5782-811f-d3d9fc477c17",
+  "entities": [
+    {
+      "id": "29cffad1-c22e-5cef-b0fa-dc7d90007355",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Rue 1 1"
+        }
+      ]
+    },
+    {
+      "id": "bf83b7ee-5c98-58b6-9fbb-b13e514ef804",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "29cffad1-c22e-5cef-b0fa-dc7d90007355",
+          "position": [
+            -7.0,
+            8.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "shop 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "6b57966a-e194-5457-b20e-82807d19a351"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            3.5,
+            8.0,
+            7.0
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 180,
+          "debrisCount": 4
+        }
+      ]
+    },
+    {
+      "id": "55c94f56-9a2d-57a9-ad48-d30205932c09",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "29cffad1-c22e-5cef-b0fa-dc7d90007355",
+          "position": [
+            0.0,
+            8.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "shop 2"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "6b57966a-e194-5457-b20e-82807d19a351"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            3.5,
+            8.0,
+            7.0
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 180,
+          "debrisCount": 4
+        }
+      ]
+    },
+    {
+      "id": "486d720f-7057-5380-8201-dc97ed624bf6",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "29cffad1-c22e-5cef-b0fa-dc7d90007355",
+          "position": [
+            7.0,
+            8.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "shop 3"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "6b57966a-e194-5457-b20e-82807d19a351"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            3.5,
+            8.0,
+            7.0
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 180,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}

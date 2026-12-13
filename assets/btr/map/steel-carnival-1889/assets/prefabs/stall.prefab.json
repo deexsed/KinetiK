@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "450e3e6f-da79-5b77-a389-23d9502276f9",
+  "entities": [
+    {
+      "id": "c92bdf3a-50af-5222-8d6c-3467959c63fc",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "stall"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "65c5e1e4-2099-5d36-b02f-82b1e1a8fafb"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            2.5,
+            2.4,
+            2.0
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 50,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}

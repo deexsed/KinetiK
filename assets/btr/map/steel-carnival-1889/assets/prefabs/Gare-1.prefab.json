@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "a59ada62-384b-57ba-b4c4-2b2d64e87623",
+  "entities": [
+    {
+      "id": "c3c8749d-99a0-5963-8729-24892c39225b",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Gare-1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "39880a35-02e6-552b-8c13-c9de9ccff7f9"
+        }
+      ]
+    }
+  ]
+}

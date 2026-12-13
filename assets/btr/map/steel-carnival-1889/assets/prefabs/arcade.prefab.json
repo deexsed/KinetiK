@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "0e064b15-4340-5337-b059-401e4cab4d34",
+  "entities": [
+    {
+      "id": "ae404a17-8633-59d5-a7c7-e0bac2064388",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "arcade"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "856d9070-9edd-5ecc-9d22-bea5d93aaddc"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            5.666667,
+            5.0,
+            1.0
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "c96c71a8-1813-5e26-9172-2f6cc7a70866",
+  "entities": [
+    {
+      "id": "379683b4-8d1e-5e00-b55e-dee8a51eb1bd",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "gate"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "3f6d69ba-5b91-5cb0-bbce-cafe64a1a3ac"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            7.0,
+            4.0,
+            0.375
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 150,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}

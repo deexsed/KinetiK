@@ -1,0 +1,595 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "6d25142e-351f-50e7-bfbd-6096748230af",
+  "entities": [
+    {
+      "id": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Convoy"
+        }
+      ]
+    },
+    {
+      "id": "e2cf531c-a5c3-50d9-9445-8a3e1add5466",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            -178.0,
+            0.2,
+            2.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 00"
+        }
+      ]
+    },
+    {
+      "id": "e8aa1036-bc0d-560e-93df-7ebeeeae2573",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            -158.0,
+            0.2,
+            -5.111111
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 01"
+        }
+      ]
+    },
+    {
+      "id": "dbb6d056-e7f3-531f-ae2e-3c0ef4f6e5a9",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            -144.0,
+            0.2,
+            -3.111111
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 02"
+        }
+      ]
+    },
+    {
+      "id": "0f46dbe8-1ecb-5506-b53a-39a7a35afe6c",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            -138.0,
+            0.2,
+            6.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 03"
+        }
+      ]
+    },
+    {
+      "id": "4b0b2b95-e2f2-5ab0-8f97-fd7e307eef7b",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            -115.0,
+            0.2,
+            6.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 04"
+        }
+      ]
+    },
+    {
+      "id": "c7dfc70e-0548-577d-a303-5d733dd3d578",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            -110.0,
+            -0.1125,
+            0.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 05"
+        }
+      ]
+    },
+    {
+      "id": "543acb77-283b-51a4-8e54-6988056eff7b",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            -50.0,
+            -9.4875,
+            0.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 06"
+        }
+      ]
+    },
+    {
+      "id": "83370b0f-af11-58e2-b25e-870a1f27aeff",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            -20.0,
+            -9.8,
+            0.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 07"
+        }
+      ]
+    },
+    {
+      "id": "11929a57-0e89-577c-9332-4f2857f4710a",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            -11.0,
+            -9.8,
+            -9.111111
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 08"
+        }
+      ]
+    },
+    {
+      "id": "cc0dd94b-9aa8-50a7-a802-61e61d6624f4",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            11.0,
+            -9.8,
+            -9.111111
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 09"
+        }
+      ]
+    },
+    {
+      "id": "b7c36ca9-52fa-5fb0-bc22-cf716c054f94",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            20.0,
+            -9.8,
+            0.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 10"
+        }
+      ]
+    },
+    {
+      "id": "4f0e146f-b523-573d-8b1e-6d299fc41df8",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            50.0,
+            -9.4875,
+            0.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 11"
+        }
+      ]
+    },
+    {
+      "id": "063f3364-2b72-5920-aa1d-e471ac5d7aa6",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            110.0,
+            -0.1125,
+            0.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 12"
+        }
+      ]
+    },
+    {
+      "id": "8a188616-d965-5225-b6b5-88db6bac03de",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            115.0,
+            0.2,
+            -5.111111
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 13"
+        }
+      ]
+    },
+    {
+      "id": "9fbc7a0a-09fe-5f26-8ac5-3c0959daa9c0",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            138.0,
+            0.2,
+            -5.111111
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 14"
+        }
+      ]
+    },
+    {
+      "id": "6fcf65c8-fd57-5d10-b666-dcb5b811883c",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            144.0,
+            0.2,
+            4.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 15"
+        }
+      ]
+    },
+    {
+      "id": "a0983c5f-e7fe-5bfa-908e-d112e0be3e49",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            158.0,
+            0.2,
+            6.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 16"
+        }
+      ]
+    },
+    {
+      "id": "b7c53813-6b52-5d5d-97de-ab61da94b165",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "98c81a40-02bd-5940-847c-4faf1e4f50d7",
+          "position": [
+            178.0,
+            0.2,
+            2.888889
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Route 17"
+        }
+      ]
+    }
+  ]
+}

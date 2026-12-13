@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "a79dd591-9cd0-5573-9824-f5cb6e57a1c9",
+  "entities": [
+    {
+      "id": "a15fff53-ef7b-5c73-9e2c-5b01b5533aba",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "slipway"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "dd452a70-d02b-5ec8-9eb1-fd30604ad6f1"
+        }
+      ]
+    },
+    {
+      "id": "590d225c-b658-5cd1-93ed-d59574bd637d",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a15fff53-ef7b-5c73-9e2c-5b01b5533aba",
+          "position": [
+            0.110811,
+            2.012434,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.111506,
+            0.9937637
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Incline"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            11.280514,
+            0.5,
+            6.9
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "96948723-904b-5018-bc1c-bd920311f926",
+  "entities": [
+    {
+      "id": "98378e60-92a6-54d8-901c-77305009c4f1",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "span"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "9fea9dbe-b99d-56f2-ad8f-cdca10839057"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            8.0,
+            0.7,
+            8.0
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 200,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}

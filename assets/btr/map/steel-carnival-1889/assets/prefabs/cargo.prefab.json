@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "1269dd7b-1e6d-5ed2-ac98-74e491c2f7ca",
+  "entities": [
+    {
+      "id": "1b7c9c65-268a-5207-8b90-62b44a84f65f",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "cargo"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "7c15ff44-51aa-58b3-926f-5322d27e459f"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            6.0,
+            1.8,
+            2.5
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 90,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}

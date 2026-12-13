@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "f6a003d0-e4d3-5063-9edb-f8b7cd9c7718",
+  "entities": [
+    {
+      "id": "05966b9a-78ef-5d2f-8862-2fc2fb069c24",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "door"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "3897dea3-adec-5c9a-bbd9-f93f9b830f2d"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            8.3,
+            4.0,
+            0.325
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 130,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}

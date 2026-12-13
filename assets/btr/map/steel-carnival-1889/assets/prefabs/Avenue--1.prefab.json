@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "4aa8ca92-58c4-5c2f-8069-9bc96da9cfcd",
+  "entities": [
+    {
+      "id": "3057e29b-c023-5369-b40b-77db3ee4f3d6",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Avenue--1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "efd8d421-2a1f-53f1-a6a9-dcf01bbdcb0f"
+        }
+      ]
+    }
+  ]
+}

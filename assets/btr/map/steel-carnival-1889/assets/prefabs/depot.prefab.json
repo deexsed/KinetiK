@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "768b76ab-7888-5721-b1fe-04a5a0b102c4",
+  "entities": [
+    {
+      "id": "6cf5bbaa-aa39-578f-b6f9-ee9cb96fd21f",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "depot"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "e88222d0-d6bb-5123-866f-ceaf3dcadf2b"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            9.0,
+            3.0,
+            9.0
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "24d675ff-d2d6-551c-a399-c892c062f24a",
+  "entities": [
+    {
+      "id": "53d4baf0-db48-50eb-a68e-6cd461b5a15b",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "quay-22"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "19d3deeb-b698-5aa3-8a41-e3a8c06f9e82"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            11.0,
+            3.0,
+            1.0
+          ]
+        }
+      ]
+    }
+  ]
+}

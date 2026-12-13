@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "0811117a-fdea-5f56-8494-25b1a6564c9f",
+  "entities": [
+    {
+      "id": "d7165cca-5b50-5c21-9b61-8a44bea40d2d",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "rail"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "6372bc5e-dabd-5dde-a3c9-2605dc7fd29c"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            5.475,
+            0.7,
+            0.5
+          ]
+        }
+      ]
+    }
+  ]
+}

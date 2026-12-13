@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "1d5e7134-db0b-5b7e-9c45-6ddd30f32e2b",
+  "entities": [
+    {
+      "id": "98862627-6729-553b-b9a7-374b14261d77",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "voie"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "48fb1ca6-79f7-5c0c-942b-2bfb8fecd7e5"
+        }
+      ]
+    }
+  ]
+}

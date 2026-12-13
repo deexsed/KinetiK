@@ -1,0 +1,467 @@
+{
+  "asset": {
+    "version": "2.0"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0
+    }
+  ],
+  "meshes": [
+    {
+      "name": "Promenade-1",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2,
+            "TANGENT": 3
+          },
+          "indices": 4,
+          "material": 0
+        },
+        {
+          "attributes": {
+            "POSITION": 5,
+            "NORMAL": 6,
+            "TEXCOORD_0": 7,
+            "TANGENT": 8
+          },
+          "indices": 9,
+          "material": 1
+        },
+        {
+          "attributes": {
+            "POSITION": 10,
+            "NORMAL": 11,
+            "TEXCOORD_0": 12,
+            "TANGENT": 13
+          },
+          "indices": 14,
+          "material": 2
+        }
+      ]
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "Promenade-1.bin",
+      "byteLength": 54432
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 2640,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 2640,
+      "byteLength": 2640,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 5280,
+      "byteLength": 1760,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 7040,
+      "byteLength": 3520,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 10560,
+      "byteLength": 1344,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 11904,
+      "byteLength": 4632,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 16536,
+      "byteLength": 4632,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 21168,
+      "byteLength": 3088,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 24256,
+      "byteLength": 6176,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 30432,
+      "byteLength": 2688,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 33120,
+      "byteLength": 4656,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 37776,
+      "byteLength": 4656,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 42432,
+      "byteLength": 3104,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 45536,
+      "byteLength": 6208,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 51744,
+      "byteLength": 2688,
+      "target": 34963
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "count": 220,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        50.687660217285156,
+        10.041999816894531,
+        -101.74057006835938
+      ],
+      "max": [
+        155.02755737304688,
+        10.041999816894531,
+        -21.791776657104492
+      ]
+    },
+    {
+      "bufferView": 1,
+      "count": 220,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        -2.58796603702649e-07,
+        0.9999999403953552,
+        -0.0
+      ],
+      "max": [
+        4.0047478933047387e-07,
+        1.0,
+        -0.0
+      ]
+    },
+    {
+      "bufferView": 2,
+      "count": 220,
+      "type": "VEC2",
+      "componentType": 5126,
+      "min": [
+        12.671915054321289,
+        -24.435142517089844
+      ],
+      "max": [
+        38.75688934326172,
+        -4.447944164276123
+      ]
+    },
+    {
+      "bufferView": 3,
+      "count": 220,
+      "type": "VEC4",
+      "componentType": 5126,
+      "min": [
+        1.0,
+        -4.0047476090876444e-07,
+        -0.0,
+        -1.0
+      ],
+      "max": [
+        1.0,
+        2.58796603702649e-07,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "bufferView": 4,
+      "count": 336,
+      "type": "SCALAR",
+      "componentType": 5125
+    },
+    {
+      "bufferView": 5,
+      "count": 386,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        49.58772659301758,
+        10.055999755859375,
+        -102.22804260253906
+      ],
+      "max": [
+        156.12423706054688,
+        10.055999755859375,
+        -21.75228500366211
+      ]
+    },
+    {
+      "bufferView": 6,
+      "count": 386,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        -2.3848438104323577e-06,
+        -1.0,
+        -0.0
+      ],
+      "max": [
+        1.0415365068183746e-06,
+        1.0,
+        -0.0
+      ]
+    },
+    {
+      "bufferView": 7,
+      "count": 386,
+      "type": "VEC2",
+      "componentType": 5126,
+      "min": [
+        12.396931648254395,
+        -24.557010650634766
+      ],
+      "max": [
+        39.03105926513672,
+        -4.438071250915527
+      ]
+    },
+    {
+      "bufferView": 8,
+      "count": 386,
+      "type": "VEC4",
+      "componentType": 5126,
+      "min": [
+        1.0,
+        -2.3848438104323577e-06,
+        -0.0,
+        -1.0
+      ],
+      "max": [
+        1.0,
+        8.821142500892165e-07,
+        -0.0,
+        1.0
+      ]
+    },
+    {
+      "bufferView": 9,
+      "count": 672,
+      "type": "SCALAR",
+      "componentType": 5125
+    },
+    {
+      "bufferView": 10,
+      "count": 388,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        51.13763427734375,
+        10.055999755859375,
+        -101.57173156738281
+      ],
+      "max": [
+        154.57891845703125,
+        10.055999755859375,
+        -21.807931900024414
+      ]
+    },
+    {
+      "bufferView": 11,
+      "count": 388,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        -1.937909473781474e-05,
+        -1.0,
+        -0.0
+      ],
+      "max": [
+        6.12910343988915e-06,
+        1.0,
+        -0.0
+      ]
+    },
+    {
+      "bufferView": 12,
+      "count": 388,
+      "type": "VEC2",
+      "componentType": 5126,
+      "min": [
+        12.784408569335938,
+        -24.392932891845703
+      ],
+      "max": [
+        38.64472961425781,
+        -4.4519829750061035
+      ]
+    },
+    {
+      "bufferView": 13,
+      "count": 388,
+      "type": "VEC4",
+      "componentType": 5126,
+      "min": [
+        1.0,
+        -1.937909473781474e-05,
+        -0.0,
+        -1.0
+      ],
+      "max": [
+        1.0,
+        4.906915819447022e-06,
+        -0.0,
+        1.0
+      ]
+    },
+    {
+      "bufferView": 14,
+      "count": 672,
+      "type": "SCALAR",
+      "componentType": 5125
+    }
+  ],
+  "materials": [
+    {
+      "name": "road.001",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.3203815519809723,
+          0.25491586327552795,
+          0.1904628723859787,
+          1.0
+        ],
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        }
+      },
+      "normalTexture": {
+        "index": 2
+      }
+    },
+    {
+      "name": "limestone",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.8277257680892944,
+          0.6800203323364258,
+          0.47617727518081665,
+          1.0
+        ],
+        "baseColorTexture": {
+          "index": 3
+        },
+        "metallicRoughnessTexture": {
+          "index": 4
+        }
+      },
+      "normalTexture": {
+        "index": 5
+      }
+    },
+    {
+      "name": "shade",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.46474114060401917,
+          0.3250369727611542,
+          0.2195197194814682,
+          1.0
+        ],
+        "baseColorTexture": {
+          "index": 3
+        },
+        "metallicRoughnessTexture": {
+          "index": 4
+        }
+      },
+      "normalTexture": {
+        "index": 5
+      }
+    }
+  ],
+  "images": [
+    {
+      "uri": "surfaces/pavers.png"
+    },
+    {
+      "uri": "surfaces/pavers-mr.png"
+    },
+    {
+      "uri": "surfaces/pavers-normal.png"
+    },
+    {
+      "uri": "surfaces/limestone.png"
+    },
+    {
+      "uri": "surfaces/limestone-mr.png"
+    },
+    {
+      "uri": "surfaces/limestone-normal.png"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    },
+    {
+      "source": 3
+    },
+    {
+      "source": 4
+    },
+    {
+      "source": 5
+    }
+  ]
+}

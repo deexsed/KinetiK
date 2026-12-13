@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "8468b1b8-3d35-5dea-b925-46cfe8985bfe",
+  "entities": [
+    {
+      "id": "3ebdc9de-375a-50d9-88c7-ed712e121dfc",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Domination"
+        }
+      ]
+    },
+    {
+      "id": "e338c599-5ea8-5cf3-b03e-7a16c26f767a",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "3ebdc9de-375a-50d9-88c7-ed712e121dfc",
+          "position": [
+            0.0,
+            0.2,
+            -117.333336
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Point A"
+        }
+      ]
+    },
+    {
+      "id": "2af9da0b-a29d-5062-a255-e66c00751c4f",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "3ebdc9de-375a-50d9-88c7-ed712e121dfc",
+          "position": [
+            0.0,
+            -9.8,
+            6.666667
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Point B"
+        }
+      ]
+    },
+    {
+      "id": "e9864465-0214-5813-9438-bddbd5e14d68",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "3ebdc9de-375a-50d9-88c7-ed712e121dfc",
+          "position": [
+            0.0,
+            0.2,
+            110.666664
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Point C"
+        }
+      ]
+    }
+  ]
+}

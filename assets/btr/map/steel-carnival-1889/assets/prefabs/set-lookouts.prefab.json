@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "0f60a842-2727-5f59-ac50-eb9060afe015",
+  "entities": [
+    {
+      "id": "1f275ebb-115c-56e1-8c29-653a335fcc1e",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Lookouts"
+        }
+      ]
+    },
+    {
+      "id": "9485f20b-3e39-52d6-89f8-b3ba82acebb5",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "1f275ebb-115c-56e1-8c29-653a335fcc1e",
+          "position": [
+            -54.0,
+            0.2,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Lookout A"
+        }
+      ]
+    },
+    {
+      "id": "4acec408-2e60-5bba-8567-6394be2a027d",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "1f275ebb-115c-56e1-8c29-653a335fcc1e",
+          "position": [
+            54.0,
+            0.2,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Lookout B"
+        }
+      ]
+    }
+  ]
+}

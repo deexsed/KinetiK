@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "1bc07abd-2183-5a08-a841-27a30791cd01",
+  "entities": [
+    {
+      "id": "1d91d49d-0ac2-5a10-a4a2-0e37c9440284",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "island"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "df4c576d-825e-50c0-9825-04d40aaefda7"
+        }
+      ]
+    }
+  ]
+}

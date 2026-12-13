@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "9bb6df1e-2eb9-5482-bfa8-3fc138d78f46",
+  "entities": [
+    {
+      "id": "ae13c678-5235-5fc2-baf7-b8afd70e2840",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "shop"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "6b57966a-e194-5457-b20e-82807d19a351"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            3.5,
+            8.0,
+            7.0
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 180,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}

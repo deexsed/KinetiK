@@ -1,0 +1,337 @@
+{
+  "asset": {
+    "version": "2.0"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0
+    }
+  ],
+  "meshes": [
+    {
+      "name": "Cour-1--1",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2,
+            "TANGENT": 3
+          },
+          "indices": 4,
+          "material": 0
+        },
+        {
+          "attributes": {
+            "POSITION": 5,
+            "NORMAL": 6,
+            "TEXCOORD_0": 7,
+            "TANGENT": 8
+          },
+          "indices": 9,
+          "material": 1
+        }
+      ]
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "Cour-1--1.bin",
+      "byteLength": 39552
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 1824,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 1824,
+      "byteLength": 1824,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 3648,
+      "byteLength": 1216,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 4864,
+      "byteLength": 2432,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 7296,
+      "byteLength": 960,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 8256,
+      "byteLength": 6864,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 15120,
+      "byteLength": 6864,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 21984,
+      "byteLength": 4576,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 26560,
+      "byteLength": 9152,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 35712,
+      "byteLength": 3840,
+      "target": 34963
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "count": 152,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        0.5138857364654541,
+        0.050999999046325684,
+        -0.9495196342468262
+      ],
+      "max": [
+        47.06743621826172,
+        0.050999999046325684,
+        40.07842254638672
+      ]
+    },
+    {
+      "bufferView": 1,
+      "count": 152,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        -2.8446887068156457e-09,
+        0.9999999403953552,
+        -0.0
+      ],
+      "max": [
+        4.595856140099386e-09,
+        1.0,
+        -0.0
+      ]
+    },
+    {
+      "bufferView": 2,
+      "count": 152,
+      "type": "VEC2",
+      "componentType": 5126,
+      "min": [
+        0.12847143411636353,
+        0.7626200914382935
+      ],
+      "max": [
+        11.76685905456543,
+        11.01960563659668
+      ]
+    },
+    {
+      "bufferView": 3,
+      "count": 152,
+      "type": "VEC4",
+      "componentType": 5126,
+      "min": [
+        1.0,
+        -4.595856140099386e-09,
+        -0.0,
+        -1.0
+      ],
+      "max": [
+        1.0,
+        2.8446887068156457e-09,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "bufferView": 4,
+      "count": 240,
+      "type": "SCALAR",
+      "componentType": 5125
+    },
+    {
+      "bufferView": 5,
+      "count": 572,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        -0.5860800743103027,
+        0.06499999761581421,
+        -2.049494743347168
+      ],
+      "max": [
+        47.09121322631836,
+        0.06499999761581421,
+        40.10607147216797
+      ]
+    },
+    {
+      "bufferView": 6,
+      "count": 572,
+      "type": "VEC3",
+      "componentType": 5126,
+      "min": [
+        -3.85908727196238e-08,
+        0.9999999403953552,
+        -0.0
+      ],
+      "max": [
+        3.4388293101983436e-08,
+        1.0,
+        -0.0
+      ]
+    },
+    {
+      "bufferView": 7,
+      "count": 572,
+      "type": "VEC2",
+      "componentType": 5126,
+      "min": [
+        -0.14652001857757568,
+        0.487626314163208
+      ],
+      "max": [
+        11.77280330657959,
+        11.026517868041992
+      ]
+    },
+    {
+      "bufferView": 8,
+      "count": 572,
+      "type": "VEC4",
+      "componentType": 5126,
+      "min": [
+        1.0,
+        -3.4388293101983436e-08,
+        -0.0,
+        -1.0
+      ],
+      "max": [
+        1.0,
+        3.85908727196238e-08,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "bufferView": 9,
+      "count": 960,
+      "type": "SCALAR",
+      "componentType": 5125
+    }
+  ],
+  "materials": [
+    {
+      "name": "floor",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.43134021759033203,
+          0.32972902059555054,
+          0.2233104109764099,
+          1.0
+        ],
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        }
+      },
+      "normalTexture": {
+        "index": 2
+      }
+    },
+    {
+      "name": "shade",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.46474114060401917,
+          0.3250369727611542,
+          0.2195197194814682,
+          1.0
+        ],
+        "baseColorTexture": {
+          "index": 3
+        },
+        "metallicRoughnessTexture": {
+          "index": 4
+        }
+      },
+      "normalTexture": {
+        "index": 5
+      }
+    }
+  ],
+  "images": [
+    {
+      "uri": "surfaces/pavers.png"
+    },
+    {
+      "uri": "surfaces/pavers-mr.png"
+    },
+    {
+      "uri": "surfaces/pavers-normal.png"
+    },
+    {
+      "uri": "surfaces/limestone.png"
+    },
+    {
+      "uri": "surfaces/limestone-mr.png"
+    },
+    {
+      "uri": "surfaces/limestone-normal.png"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    },
+    {
+      "source": 3
+    },
+    {
+      "source": 4
+    },
+    {
+      "source": 5
+    }
+  ]
+}

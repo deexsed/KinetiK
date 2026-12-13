@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "60ea4e2e-f1e3-50c2-8922-7e220df52db3",
+  "entities": [
+    {
+      "id": "b064e236-714b-5e7c-9fd1-2d718c54c144",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "pont"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "abd95ee9-00e1-5896-a859-798e54d54a0e"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            8.0,
+            0.5,
+            7.0
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 140,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}

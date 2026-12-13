@@ -12,6 +12,7 @@
 | [hulls](hulls/README.md) | Лёгкий, средний и тяжёлый корпуса |
 | [chassis](chassis/README.md) | 4×4, 8×8, быстрые и тяжёлые гусеницы |
 | [paints](paints/README.md) | Палитры, библиотека материалов и примеры сборок |
+| [map/steel-carnival-1889](map/steel-carnival-1889/README.md) | «Стальной карнавал», террасы Парижа, проект Studio и повторы Jolt |
 
 ## Сборка в Studio
 

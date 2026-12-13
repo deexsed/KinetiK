@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "96045837-035b-515a-8d36-626060d790d6",
+  "entities": [
+    {
+      "id": "9517d3f2-910b-572b-aa66-01ccbf8072d5",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "mill"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "ffc1366a-110d-5eec-9bc2-f0b4c507fe06"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            14.0,
+            8.0,
+            8.5
+          ]
+        }
+      ]
+    }
+  ]
+}

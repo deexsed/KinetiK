@@ -1,0 +1,646 @@
+{
+  "schemaVersion": 1,
+  "prefabId": "7486aef4-d33c-5725-b347-45556f165443",
+  "entities": [
+    {
+      "id": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": null,
+          "position": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "Orangerie 1"
+        }
+      ]
+    },
+    {
+      "id": "20838141-a727-5ca2-a85e-0275c3699c7a",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            -11.700001,
+            10.5,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "serre 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "e574213c-3d8b-5c87-a582-621f54dc77e7"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            7.5,
+            2.5,
+            11.0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "eecdeaa7-b9e1-5fc8-99d2-d170f467b847",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            -18.85,
+            5.5,
+            10.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "pier 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "1a1ee993-3c3f-56ea-a154-06fe0df553c0"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            0.35,
+            5.5,
+            0.6
+          ]
+        }
+      ]
+    },
+    {
+      "id": "234cd2f5-eecb-5039-86dc-ced9e2f9c2a3",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            -11.700001,
+            4.0,
+            10.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "glass-wall 1"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "4d457fd0-3cb6-52c5-ad23-8e97803cb97e"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            6.8,
+            4.0,
+            0.325
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 80,
+          "debrisCount": 4
+        }
+      ]
+    },
+    {
+      "id": "9e208201-fc09-51eb-9a7f-237982a68072",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            -18.85,
+            5.5,
+            -10.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "pier 2"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "1a1ee993-3c3f-56ea-a154-06fe0df553c0"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            0.35,
+            5.5,
+            0.6
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dda9f3d7-648d-52f5-98b3-2f38d8080694",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            -11.700001,
+            4.0,
+            -10.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "glass-wall 2"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "4d457fd0-3cb6-52c5-ad23-8e97803cb97e"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            6.8,
+            4.0,
+            0.325
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 80,
+          "debrisCount": 4
+        }
+      ]
+    },
+    {
+      "id": "280edc6c-432e-5bb9-97c7-be46c3f68d5b",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            3.299999,
+            10.5,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "serre 2"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "e574213c-3d8b-5c87-a582-621f54dc77e7"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            7.5,
+            2.5,
+            11.0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cfb2486a-48f7-5abb-af98-231dab7d1425",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            -3.850002,
+            5.5,
+            10.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "pier 3"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "1a1ee993-3c3f-56ea-a154-06fe0df553c0"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            0.35,
+            5.5,
+            0.6
+          ]
+        }
+      ]
+    },
+    {
+      "id": "0f6e2660-84ac-582c-8da1-d999c5d2c3fe",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            -3.850002,
+            5.5,
+            -10.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "pier 4"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "1a1ee993-3c3f-56ea-a154-06fe0df553c0"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            0.35,
+            5.5,
+            0.6
+          ]
+        }
+      ]
+    },
+    {
+      "id": "e05f7b86-954f-52d2-914f-9351fbb162b3",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            18.299999,
+            10.5,
+            -0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "serre 3"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "e574213c-3d8b-5c87-a582-621f54dc77e7"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            7.5,
+            2.5,
+            11.0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "e7bc3c0d-bb72-5c6b-9275-e830db69e884",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            11.149998,
+            5.5,
+            10.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "pier 5"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "1a1ee993-3c3f-56ea-a154-06fe0df553c0"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            0.35,
+            5.5,
+            0.6
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ef65c064-5c2c-51a8-90ce-734a11571ae4",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            18.299999,
+            4.0,
+            10.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "glass-wall 3"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "4d457fd0-3cb6-52c5-ad23-8e97803cb97e"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            6.8,
+            4.0,
+            0.325
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 80,
+          "debrisCount": 4
+        }
+      ]
+    },
+    {
+      "id": "c88d0447-f54f-574b-a55a-7db50efd2484",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            11.149998,
+            5.5,
+            -10.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "pier 6"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "1a1ee993-3c3f-56ea-a154-06fe0df553c0"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            0.35,
+            5.5,
+            0.6
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f6dd87fd-56da-5b54-9202-47fdc94f3c05",
+      "components": [
+        {
+          "type": "kinetik.transform",
+          "version": 1,
+          "parent": "a93b34c5-c35a-53b6-a608-c080f361f1ab",
+          "position": [
+            18.299999,
+            4.0,
+            -10.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            -0.0,
+            1.0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "type": "kinetik.name",
+          "version": 1,
+          "name": "glass-wall 4"
+        },
+        {
+          "type": "kinetik.mesh",
+          "version": 1,
+          "asset": "4d457fd0-3cb6-52c5-ad23-8e97803cb97e"
+        },
+        {
+          "type": "kinetik.box_collider",
+          "version": 1,
+          "halfExtents": [
+            6.8,
+            4.0,
+            0.325
+          ]
+        },
+        {
+          "type": "kinetik.destructible_segment",
+          "version": 1,
+          "health": 80,
+          "debrisCount": 4
+        }
+      ]
+    }
+  ]
+}
