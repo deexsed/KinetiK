@@ -73,6 +73,8 @@ Controls.ApplicationWindow {
     }
 
     function requestAction(action: string) {
+        if (!entityNameField.commitName())
+            return
         if (document.dirty) {
             pendingAction = action
             discardDialog.open()
@@ -87,6 +89,8 @@ Controls.ApplicationWindow {
     }
 
     function requestSave(action: string, chooseFile: bool) {
+        if (!entityNameField.commitName())
+            return
         if (chooseFile || document.url.toString().length === 0) {
             saveDialog.followingAction = action
             if (assets.mapsFolder.toString().length)
@@ -148,9 +152,13 @@ Controls.ApplicationWindow {
             event.accepted = false
             return
         }
-        if (document.dirty && !allowClose) {
-            event.accepted = false
-            requestAction("close")
+        if (!allowClose) {
+            if (!entityNameField.commitName()) {
+                event.accepted = false
+            } else if (document.dirty) {
+                event.accepted = false
+                requestAction("close")
+            }
         }
     }
     onPlayingChanged: {
@@ -822,13 +830,17 @@ Controls.ApplicationWindow {
                         inputMethodHints: Qt.ImhNoAutoUppercase
                         maximumLength: 256
                         onTextEdited: editedEntity = studio.document.selectedId
-                        onEditingFinished: {
-                            if (editedEntity.length && editedEntity === studio.document.selectedId) {
-                                studio.document.renameSelected(editedEntity, text)
-                                text = Qt.binding(() => studio.document.selectedName)
-                            }
+                        function commitName(): bool {
+                            if (!editedEntity.length)
+                                return true
+                            const entity = editedEntity
                             editedEntity = ""
+                            const accepted = entity !== studio.document.selectedId
+                                          || studio.document.renameSelected(entity, text)
+                            text = Qt.binding(() => studio.document.selectedName)
+                            return accepted
                         }
+                        onEditingFinished: commitName()
                         Keys.onEscapePressed: {
                             editedEntity = ""
                             text = Qt.binding(() => studio.document.selectedName)

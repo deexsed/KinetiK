@@ -184,12 +184,45 @@ bool exerciseDocument(QQuickWindow& window, StudioDocument& document)
     }
     const QTemporaryDir directory;
     const auto file = QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка сцены.json")));
-    if (!directory.isValid() || !document.saveScene(file) || document.dirty() || !document.openScene(file)) {
+    if (!directory.isValid() || !document.saveScene(file) || document.dirty()) {
+        return false;
+    }
+    const auto typeName = [&](const QString& value) {
+        nameField->forceActiveFocus();
+        QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
+        QInputMethodEvent edit;
+        edit.setCommitString(value);
+        QCoreApplication::sendEvent(nameField, &edit);
+        return nameField->hasActiveFocus() && nameField->property("text").toString() == value;
+    };
+    const auto savedName = QStringLiteral("Новый барьер 東");
+    if (!typeName(savedName) || document.selectedName() != name || document.dirty()) {
+        qCritical("The name field did not hold a pending rename before the save shortcut");
+        return false;
+    }
+    QTest::keyClick(&window, Qt::Key_S, Qt::ControlModifier);
+    if (document.selectedName() != savedName || document.dirty() ||
+        !document.undo() || document.selectedName() != name || !document.dirty() ||
+        !document.redo() || document.selectedName() != savedName || document.dirty()) {
+        qCritical("Save shortcut did not save the pending name as one undoable edit");
+        return false;
+    }
+    const auto nextName = QStringLiteral("Несохранённое имя");
+    auto* discard = window.findChild<QObject*>(QStringLiteral("discardSceneDialog"));
+    if (!discard || !typeName(nextName) || document.dirty()) {
+        return false;
+    }
+    QTest::keyClick(&window, Qt::Key_N, Qt::ControlModifier);
+    if (!discard->property("visible").toBool() || document.rowCount() != 2 || document.selectedId() != child ||
+        document.selectedName() != nextName || !document.dirty() ||
+        !QMetaObject::invokeMethod(discard, "reject") || !document.undo() || document.dirty() ||
+        document.selectedName() != savedName || !document.openScene(file)) {
+        qCritical("New Scene shortcut did not protect the pending rename as unsaved work");
         return false;
     }
     document.setSelectedId(child);
     const bool passed = document.rowCount() == 2 && document.selectedParentId() == parent &&
-                        document.selectedName() == name &&
+                        document.selectedName() == savedName &&
                         document.selectedPosition().x() == 1.25f && document.selectedWorldPosition().has_value();
     qInfo("document_create_edit_undo_save_open=%d", passed);
     return passed;
