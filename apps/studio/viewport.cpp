@@ -31,6 +31,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <functional>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -194,10 +195,22 @@ public:
         }
     }
     void setLighting(kinetik::world::Lighting lighting) { renderer_.setLighting(lighting); }
+    [[nodiscard]] bool hasPreview() const noexcept { return static_cast<bool>(preview_); }
+    [[nodiscard]] bool previewUploadFailed() const noexcept { return !previewUploadError_.isEmpty(); }
+    [[nodiscard]] bool sceneUploadFailed() const noexcept { return !sceneUploadError_.isEmpty(); }
+
+    // Called during scene graph sync. Retry an oversized frame only after an item update.
+    void beginSync() { frameError_.clear(); }
+    std::function<void(QString)> reportError;
 
     void setPreview(const std::shared_ptr<const kinetik::forge::CompiledGltfModel>& preview)
     {
         if (preview_ == preview) {
+            previewUploadError_.clear();
+            rejectedPreview_.reset();
+            return;
+        }
+        if (preview && preview == rejectedPreview_.lock()) {
             return;
         }
         if (preview_) {
@@ -205,19 +218,37 @@ public:
         }
         if (preview) {
             const kinetik::rendering::SolidMeshSource source{&preview->mesh, preview->materials, preview->textures};
-            renderer_.setSolidMesh(&source);
+            try {
+                renderer_.setSolidMesh(&source);
+            } catch (const vk::DeviceLostError&) {
+                throw;
+            } catch (const std::exception& error) {
+                qWarning("Asset preview upload: %s", error.what());
+                previewUploadError_ = Viewport::tr("Could not upload the asset preview. %1")
+                                          .arg(QString::fromUtf8(error.what()));
+                rejectedPreview_ = preview;
+                return;
+            }
             qInfo("asset_preview_uploaded vertices=%zu indices=%zu", preview->mesh.vertices.size(),
                   preview->mesh.indices.size());
         } else {
             renderer_.setSolidMesh(nullptr);
         }
+        // A different preview changes the memory available to a rejected scene.
+        rejectedSceneMeshes_.clear();
         preview_ = preview;
+        previewUploadError_.clear();
+        rejectedPreview_.reset();
     }
 
-    void setSceneVisuals(std::span<const Viewport::SceneVisual> scene, std::span<const Viewport::SceneVisual> visuals)
+    void setSceneVisuals(quint64 revision, std::span<const Viewport::SceneVisual> scene,
+                         std::span<const Viewport::SceneVisual> visuals)
     {
+        if (revision == sceneVisualsRevision_ && !rejectedSceneMeshes_.empty()) {
+            return;
+        }
         // Simulation and gizmo previews change transforms while retaining mesh bindings.
-        if (scene.empty() == sceneMeshes_.empty() && visuals.size() == sceneInstances_.size() &&
+        if (!sceneUploadFailed() && revision == sceneVisualsRevision_ && visuals.size() == sceneInstances_.size() &&
             std::ranges::equal(visuals, sceneInstances_, [this](const auto& visual, const auto& instance) {
                 return visual.model == sceneMeshes_[instance.meshIndex];
             })) {
@@ -237,6 +268,13 @@ public:
                 models.push_back(visual.model);
             }
         }
+        sceneVisualsRevision_ = revision;
+        if (sceneUploadFailed() && models.size() == rejectedSceneMeshes_.size() &&
+            std::ranges::all_of(rejectedSceneMeshes_, [&](const auto& previous) {
+                return meshIndices.contains(previous.lock().get());
+            })) {
+            return;
+        }
         for (const auto& visual : visuals) {
             instances.push_back({meshIndices.at(visual.model.get()), visual.worldFromModel, visual.finish});
         }
@@ -249,13 +287,31 @@ public:
             if (!sceneMeshes_.empty()) {
                 device_.waitIdle();
             }
-            renderer_.setSolidScene(sources);
-            sceneMeshes_ = std::move(models);
-            if (!sceneMeshes_.empty()) {
-                qInfo("scene_meshes_uploaded meshes=%zu instances=%zu", sceneMeshes_.size(), instances.size());
+            try {
+                renderer_.setSolidScene(sources);
+            } catch (const vk::DeviceLostError&) {
+                throw;
+            } catch (const std::exception& error) {
+                qWarning("Scene mesh upload: %s", error.what());
+                sceneUploadError_ = Viewport::tr("Could not upload the scene meshes. %1")
+                                         .arg(QString::fromUtf8(error.what()));
+                rejectedSceneMeshes_.assign(models.begin(), models.end());
+                return;
             }
+            sceneMeshes_ = std::move(models);
+            if (previewUploadFailed()) {
+                rejectedPreview_.reset();
+            }
+            const auto stats = renderer_.sceneMemory();
+            qInfo("scene_meshes_uploaded meshes=%zu instances=%zu bytes=%llu allocations=%zu textures=%zu "
+                  "textureBytes=%llu decodedTextureBytes=%llu", sceneMeshes_.size(), instances.size(),
+                  static_cast<unsigned long long>(stats.bytes), static_cast<std::size_t>(stats.allocations),
+                  static_cast<std::size_t>(stats.textures), static_cast<unsigned long long>(stats.textureBytes),
+                  static_cast<unsigned long long>(stats.decodedTextureBytes));
         }
         sceneInstances_ = std::move(instances);
+        sceneUploadError_.clear();
+        rejectedSceneMeshes_.clear();
     }
     void setGuides(bool enabled, std::span<const Viewport::SceneCollider> colliders,
                    std::span<const kinetik::rendering::DebrisPose> debris,
@@ -459,8 +515,27 @@ private:
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries_, query);
             const auto aspect = static_cast<float>(extent_.width) / static_cast<float>(extent_.height);
             renderer_.setShadowPivot(camera_.pivot());
-            renderer_.record(commandBuffer, target_->framebuffer, extent_, camera_.viewProjection(aspect),
-                             guides_.vertices(), sceneInstances_);
+            const auto projection = camera_.viewProjection(aspect);
+            if (frameError_.isEmpty()) {
+                try {
+                    renderer_.record(commandBuffer, target_->framebuffer, extent_, projection,
+                                     guides_.vertices(), sceneInstances_);
+                } catch (const kinetik::rendering::BlendLimitExceeded&) {
+                    frameError_ = Viewport::tr("Too many transparent surfaces in view. "
+                                               "Move the camera or reduce the number of transparent objects.");
+                }
+            }
+            if (!frameError_.isEmpty()) {
+                // The blend limit is checked before recording. A clear frame still
+                // transitions the offscreen image for Qt, including after resize.
+                renderer_.record(commandBuffer, target_->framebuffer, extent_, projection, {});
+            }
+            const auto& error = !frameError_.isEmpty() ? frameError_ :
+                                previewUploadFailed() ? previewUploadError_ : sceneUploadError_;
+            if (publishedError_ != error) {
+                publishedError_ = error;
+                reportError(error);
+            }
             commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries_, query + 1);
             activeSlot_ = slot;
         } catch (const std::exception& error) {
@@ -507,8 +582,15 @@ private:
     kinetik::rendering::DebugDraw guides_;
     EditorCamera camera_;
     std::shared_ptr<const kinetik::forge::CompiledGltfModel> preview_;
+    std::weak_ptr<const kinetik::forge::CompiledGltfModel> rejectedPreview_;
     std::vector<std::shared_ptr<const kinetik::forge::CompiledGltfModel>> sceneMeshes_;
+    std::vector<std::weak_ptr<const kinetik::forge::CompiledGltfModel>> rejectedSceneMeshes_;
     std::vector<kinetik::rendering::SolidMeshInstance> sceneInstances_;
+    quint64 sceneVisualsRevision_{};
+    QString previewUploadError_;
+    QString sceneUploadError_;
+    QString frameError_;
+    std::optional<QString> publishedError_;
     std::unique_ptr<ThumbnailRenderer> thumbnailRenderer_;
     QPointer<Viewport> thumbnailViewport_;
     quint64 thumbnailTicket_{};
@@ -983,6 +1065,7 @@ void Viewport::setSceneVisuals(std::vector<SceneVisual> visuals, bool complete)
         cancelTransform();
     }
     sceneVisuals_ = std::move(visuals);
+    ++sceneVisualsRevision_;
     visualsComplete_ = complete;
     refreshSimulationVisuals();
     if (awaitingSceneFit_ && complete && !preview_ && width() > 0 && height() > 0) {
@@ -1185,14 +1268,24 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         auto* node = static_cast<TextureNode*>(previous);
         if (!node) {
             created = std::make_unique<TextureNode>(*window(), kinetik::rendering::defaultTriangleResourceDirectory());
+            created->reportError = [owner = window(), viewport = QPointer<Viewport>{this}](QString error) {
+                QMetaObject::invokeMethod(owner, [viewport, error = std::move(error)] {
+                    if (viewport && viewport->renderError_ != error) {
+                        viewport->renderError_ = error;
+                        emit viewport->renderErrorChanged();
+                    }
+                }, Qt::QueuedConnection);
+            };
             node = created.get();
         }
         const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize();
         node->resize(pixels.expandedTo({1, 1}));
+        node->beginSync();
         node->setPreview(preview_);
-        node->setLighting(preview_ ? kinetik::world::Lighting{} : lighting_);
+        node->setLighting(node->hasPreview() ? kinetik::world::Lighting{} : lighting_);
         node->setThumbnail(this, thumbnailTicket_, thumbnailModel_, thumbnailFinish_);
-        node->setSceneVisuals(sceneVisuals_, displayedVisuals());
+        node->setSceneVisuals(sceneVisualsRevision_, sceneVisuals_, displayedVisuals());
+        if (node->previewUploadFailed()) node->setPreview(preview_);
         node->setRect(boundingRect());
         auto handles = transformDrag_ ? transformDrag_->originalHandles : translationHandles();
         const auto rings = rotationHandles();
@@ -1223,9 +1316,13 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         }
         const auto colliders = !preview_ && (debugDraw_ || playing_)
             ? std::span<const SceneCollider>{colliders_} : std::span<const SceneCollider>{};
-        node->setGuides(debugDraw_, colliders, debrisPoses_, displayedSelection(), transformTool_, handles, rings,
-                        activeAxis, spoke, activeScaleRadius);
-        node->setCamera(camera_);
+        if (!node->previewUploadFailed() && !node->sceneUploadFailed()) {
+            node->setGuides(debugDraw_, colliders, debrisPoses_, displayedSelection(), transformTool_, handles, rings,
+                            activeAxis, spoke, activeScaleRadius);
+        }
+        if (!node->previewUploadFailed()) {
+            node->setCamera(camera_);
+        }
         return created ? created.release() : previous;
     } catch (const std::exception& error) {
         reportFailure(error);

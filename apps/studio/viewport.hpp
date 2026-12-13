@@ -29,6 +29,7 @@ class Viewport : public QQuickItem {
     Q_OBJECT
     Q_PROPERTY(bool debugDraw READ debugDraw WRITE setDebugDraw NOTIFY debugDrawChanged)
     Q_PROPERTY(QString colliderError READ colliderError NOTIFY colliderErrorChanged)
+    Q_PROPERTY(QString renderError READ renderError NOTIFY renderErrorChanged)
     Q_PROPERTY(bool gridSnap READ gridSnap WRITE setGridSnap NOTIFY gridSnapChanged)
     Q_PROPERTY(StudioDocument* document READ document WRITE setDocument NOTIFY documentChanged)
     Q_PROPERTY(TransformTool transformTool READ transformTool WRITE setTransformTool NOTIFY transformToolChanged)
@@ -41,6 +42,7 @@ public:
     [[nodiscard]] bool debugDraw() const noexcept { return debugDraw_; }
     void setDebugDraw(bool enabled);
     [[nodiscard]] QString colliderError() const { return colliderError_; }
+    [[nodiscard]] QString renderError() const { return renderError_; }
     [[nodiscard]] bool gridSnap() const noexcept { return gridSnap_; }
     void setGridSnap(bool enabled);
     [[nodiscard]] TransformTool transformTool() const noexcept { return transformTool_; }
@@ -75,6 +77,7 @@ public:
 signals:
     void debugDrawChanged();
     void colliderErrorChanged();
+    void renderErrorChanged();
     void gridSnapChanged();
     void transformToolChanged();
     void documentChanged();
@@ -141,12 +144,14 @@ private:
     std::optional<kinetik::world::SurfaceFinish> thumbnailFinish_;
     std::shared_ptr<const kinetik::forge::CompiledGltfModel> thumbnailModel_;
     std::vector<SceneVisual> sceneVisuals_;
+    quint64 sceneVisualsRevision_{};
     std::vector<SceneVisual> simulationVisuals_;
     std::vector<SceneCollider> colliders_;
     std::map<QString, DebrisSource> debrisSources_;
     kinetik::rendering::CosmeticDebris debris_;
     std::span<const kinetik::rendering::DebrisPose> debrisPoses_;
     QString colliderError_;
+    QString renderError_;
     std::optional<std::vector<SceneVisual>> scalePreviewVisuals_;
     std::optional<kinetik::rendering::EditorCamera> sceneCamera_;
     QPointF lastCameraPointer_;

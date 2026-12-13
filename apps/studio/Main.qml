@@ -1044,7 +1044,8 @@ Controls.ApplicationWindow {
             PlainLabel {
                 id: errorLabel
                 Layout.fillWidth: true
-                text: studio.document.errorMessage || viewport.colliderError || studio.assets.sceneAssetError
+                text: studio.document.errorMessage || viewport.renderError || viewport.colliderError
+                      || studio.assets.sceneAssetError
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideRight
                 color: StudioTheme.textError

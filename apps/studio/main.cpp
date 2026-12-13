@@ -178,6 +178,44 @@ bool exerciseDocument(QQuickWindow& window, StudioDocument& document)
         qCritical() << "The inspector did not apply the localized X coordinate" << document.selectedPosition();
         return false;
     }
+    auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
+    if (!viewport || !viewport->renderError().isEmpty()) return false;
+    const auto editedId = document.selectedId();
+    const auto editPreserved = [&] {
+        return document.dirty() && document.selectedId() == editedId && document.selectedPosition().x() == 1.25f;
+    };
+    viewport->setPreview(std::make_shared<const kinetik::forge::CompiledGltfModel>());
+    if (!QTest::qWaitFor([&] { return !viewport->renderError().isEmpty(); }, 5000) || !editPreserved()) {
+        qCritical("Rejected mesh preview did not preserve the pending inspector edit");
+        return false;
+    }
+    viewport->setPreview({});
+    if (!QTest::qWaitFor([&] { return viewport->renderError().isEmpty(); }, 5000) || !editPreserved()) {
+        qCritical("Studio did not recover from a rejected mesh preview");
+        return false;
+    }
+    // Exceed the visible BLEND limit with a small mesh shared across instances.
+    auto layered = std::make_shared<kinetik::forge::CompiledGltfModel>();
+    layered->materials.emplace_back().alphaMode = kinetik::serialization::AlphaMode::blend;
+    for (const auto& point : std::array<std::array<float, 3>, 3>{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}}) {
+        layered->mesh.vertices.push_back({point, {}, {0, 0, 1}, {1, 0, 0, 1}});
+    }
+    for (std::uint32_t i = 0; i < 1024; ++i) {
+        layered->mesh.primitives.push_back({3 * i, 3, 0});
+        layered->mesh.indices.insert(layered->mesh.indices.end(), {0, 1, 2});
+    }
+    const Viewport::SceneVisual visual{layered, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, {}, {}};
+    viewport->setSceneVisuals(std::vector<Viewport::SceneVisual>(1025, visual), true);
+    if (!QTest::qWaitFor([&] { return viewport->renderError().contains(QStringLiteral("transparent")); }, 5000) ||
+        !editPreserved()) {
+        qCritical() << "Studio failed to report an oversized transparent frame" << viewport->renderError();
+        return false;
+    }
+    viewport->setSceneVisuals({}, true);
+    if (!QTest::qWaitFor([&] { return viewport->renderError().isEmpty(); }, 5000) || !editPreserved()) {
+        qCritical("Studio did not recover from an oversized transparent frame");
+        return false;
+    }
     if (!mouse("undoControl") || document.selectedPosition().x() != 0.0f || !mouse("redoControl") ||
         document.selectedPosition().x() != 1.25f) {
         qCritical("Inspector position Undo/Redo did not restore the tested values");
