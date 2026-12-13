@@ -894,10 +894,10 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
             return false;
         }
         if (count == 1) {
-            const auto sourceName = QFileInfo{assets.data(assets.index(0), Qt::DisplayRole).toString()}.fileName();
-            const bool verifyRedBox = sourceName == QStringLiteral("Box.gltf") || sourceName == QStringLiteral("Коробка.gltf");
-            const bool avocado = sourceName == QStringLiteral("Avocado.gltf");
-            const bool lantern = sourceName == QStringLiteral("Lantern.gltf");
+            const auto sourceName = QFileInfo{assets.data(assets.index(0), Qt::DisplayRole).toString()}.completeBaseName();
+            const bool verifyRedBox = sourceName == QStringLiteral("Box") || sourceName == QStringLiteral("Коробка");
+            const bool avocado = sourceName == QStringLiteral("Avocado");
+            const bool lantern = sourceName == QStringLiteral("Lantern");
             const bool verifyTextures = avocado || lantern;
             const auto colorPixels = [avocado](const QImage& image) {
                 int colored = 0;

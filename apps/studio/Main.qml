@@ -514,9 +514,9 @@ Controls.ApplicationWindow {
                             required property string assetId
                             required property url assetThumbnail
                             required property string assetThumbnailError
+                            required property bool assetIsModel
                             property double thumbnailSubscription: 0
-                            readonly property bool isModel: assetPath.toLowerCase().endsWith(".gltf")
-                            readonly property bool wantsThumbnail: isModel && assetList.visible &&
+                            readonly property bool wantsThumbnail: assetIsModel && assetList.visible &&
                                 y + height > assetList.contentY && y < assetList.contentY + assetList.height
                             function updateSubscription() {
                                 if (wantsThumbnail && thumbnailSubscription === 0)
@@ -533,8 +533,8 @@ Controls.ApplicationWindow {
                             }
                             onWantsThumbnailChanged: updateSubscription()
                             width: assetList.width
-                            implicitHeight: isModel ? StudioTheme.thumbnailSize + 2 * StudioTheme.compactGap
-                                                    : StudioTheme.rowHeight
+                            implicitHeight: assetIsModel ? StudioTheme.thumbnailSize + 2 * StudioTheme.compactGap
+                                                         : StudioTheme.rowHeight
                             text: assetPath
                             highlighted: ListView.isCurrentItem
                             onClicked: assetList.currentIndex = index
@@ -543,7 +543,7 @@ Controls.ApplicationWindow {
                                 Image {
                                     objectName: "assetThumbnailImage"
                                     readonly property bool thumbnailReady: status === Image.Ready
-                                    visible: assetRow.isModel && !assetRow.assetThumbnailError.length
+                                    visible: assetRow.assetIsModel && !assetRow.assetThumbnailError.length
                                     Layout.preferredWidth: StudioTheme.thumbnailSize
                                     Layout.preferredHeight: StudioTheme.thumbnailSize
                                     fillMode: Image.PreserveAspectFit
@@ -583,14 +583,14 @@ Controls.ApplicationWindow {
                         objectName: "assetPreviewControl"
                         text: qsTr("Preview")
                         enabled: !studio.assets.busy &&
-                                 (assetList.currentItem?.assetPath.toLowerCase().endsWith(".gltf") ?? false)
+                                 (assetList.currentItem?.assetIsModel ?? false)
                         onClicked: studio.assets.previewGltf(assetList.currentItem.assetId)
                     }
                     EditorButton {
                         objectName: "assignMeshControl"
                         text: qsTr("Assign mesh")
                         enabled: studio.document.hasSelectedTransform && !studio.assets.busy &&
-                                 (assetList.currentItem?.assetPath.toLowerCase().endsWith(".gltf") ?? false)
+                                 (assetList.currentItem?.assetIsModel ?? false)
                         onClicked: {
                             if (studio.document.setSelectedMeshAsset(assetList.currentItem.assetId))
                                 studio.assets.clearPreview()
@@ -1074,7 +1074,7 @@ Controls.ApplicationWindow {
         title: qsTr("Import glTF from the asset folder")
         currentFolder: studio.assets.root
         fileMode: Dialogs.FileDialog.OpenFile
-        nameFilters: [qsTr("glTF models (*.gltf)")]
+        nameFilters: [qsTr("glTF models (*.gltf *.glb)")]
         onAccepted: studio.assets.importGltf(selectedFile)
     }
     Dialogs.FolderDialog {

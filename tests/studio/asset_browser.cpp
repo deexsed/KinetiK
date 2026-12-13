@@ -11,6 +11,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
+#include <QtEndian>
 
 #include <cstdlib>
 #include <iostream>
@@ -72,6 +73,88 @@ QString providerKey(const QUrl& url)
     require(url.scheme() == QStringLiteral("image") && url.host() == QStringLiteral("kinetik-asset"),
             "Thumbnail did not expose a URL for the Studio image provider");
     return url.path().mid(1);
+}
+
+QByteArray binaryFixture(const QString& source)
+{
+    QFile fixture{source};
+    require(fixture.open(QIODevice::ReadOnly), "Cannot read the source triangle");
+    auto document = QJsonDocument::fromJson(fixture.readAll()).object();
+    auto buffer = document["buffers"].toArray().first().toObject();
+    const auto uri = buffer.take("uri").toString().toLatin1();
+    const auto prefix = QByteArrayLiteral("data:application/octet-stream;base64,");
+    require(uri.startsWith(prefix), "Triangle fixture must have an embedded buffer");
+    auto bin = QByteArray::fromBase64(uri.sliced(prefix.size()));
+    require(bin.size() == buffer["byteLength"].toInt(), "Triangle fixture has an invalid buffer length");
+    document["buffers"] = QJsonArray{buffer};
+    auto json = QJsonDocument{document}.toJson(QJsonDocument::Compact);
+    json.append((4 - json.size() % 4) % 4, ' ');
+    bin.append((4 - bin.size() % 4) % 4, '\0');
+
+    QByteArray result{"glTF"};
+    const auto appendU32 = [&result](quint32 value) {
+        const auto little = qToLittleEndian(value);
+        result.append(reinterpret_cast<const char*>(&little), sizeof(little));
+    };
+    appendU32(2);
+    appendU32(static_cast<quint32>(12 + 8 + json.size() + 8 + bin.size()));
+    appendU32(static_cast<quint32>(json.size()));
+    result.append("JSON", 4);
+    result.append(json);
+    appendU32(static_cast<quint32>(bin.size()));
+    result.append("BIN\0", 4);
+    result.append(bin);
+    return result;
+}
+
+void checkBinaryModel(const QString& source, const QString& directory)
+{
+    AssetBrowser browser;
+    const auto root = QUrl::fromLocalFile(directory);
+    const auto name = QStringLiteral("Двоичная модель.GLB");
+    const auto model = QDir{directory}.filePath(name);
+    const auto metaSuffix = QStringLiteral(".asset.meta");
+    writeFixture(model, binaryFixture(source));
+    browser.openRoot(root);
+    waitForIdle(browser);
+
+    browser.importGltf(QUrl::fromLocalFile(model));
+    require(browser.busy(), "Importing GLB did not start asynchronous work");
+    waitForIdle(browser);
+    const auto idRole = browser.roleNames().key("assetId", -1);
+    const auto modelRole = browser.roleNames().key("assetIsModel", -1);
+    const auto id = rowValue(browser, idRole);
+    require(!QUuid::fromString(id).isNull() && metadataId(model + metaSuffix) == id &&
+                rowValue(browser, browser.roleNames().key("assetPath", -1)) == name &&
+                browser.data(browser.index(0, 0), modelRole).toBool(),
+            "GLB import did not expose the UUID and model role required for preview and assignment");
+
+    browser.refresh();
+    waitForIdle(browser);
+    require(rowValue(browser, idRole) == id, "Refreshing the catalogue changed the GLB UUID");
+    browser.previewGltf(id);
+    waitForIdle(browser);
+    require(browser.previewActive(), "GLB could not be previewed");
+    const auto subscription = browser.requestThumbnail(0, id);
+    require(subscription != 0, "GLB could not subscribe to thumbnails");
+    const auto job = waitForThumbnail(browser);
+    require(job.model == browser.preview(), "GLB preview and thumbnail did not use the same compiled model");
+    browser.completeThumbnail(job.ticket, pixels(Qt::red));
+    browser.releaseThumbnail(subscription);
+
+    const auto uuid = kinetik::core::parseUuid(id.toStdString());
+    browser.resolveSceneMeshes({uuid});
+    require(QTest::qWaitFor([&] { return browser.sceneMeshes().contains(uuid); }, 10'000) &&
+                browser.sceneMeshes().at(uuid) == browser.preview(),
+            "A GLB assigned by asset UUID could not resolve its scene mesh");
+
+    const auto malformed = QDir{directory}.filePath(QStringLiteral("Повреждённая модель.glb"));
+    writeFixture(malformed, QByteArrayLiteral("glTF"));
+    browser.importGltf(QUrl::fromLocalFile(malformed));
+    waitForIdle(browser);
+    require(!browser.status().isEmpty() && !QFile::exists(malformed + metaSuffix) &&
+                rowValue(browser, idRole) == id && browser.previewActive(),
+            "Malformed GLB changed the registry or preview");
 }
 
 void checkProjects(AssetBrowser& browser, const QString& source, const QString& parent)
@@ -424,6 +507,9 @@ try {
     const auto thumbnails = temporary.filePath(QStringLiteral("Каталог миниатюр"));
     require(QDir{}.mkdir(thumbnails), "Cannot create a thumbnail fixture directory");
     checkThumbnails(browser, arguments.at(1), thumbnails);
+    const auto binaryModels = temporary.filePath(QStringLiteral("Двоичные модели"));
+    require(QDir{}.mkdir(binaryModels), "Cannot create a GLB fixture directory");
+    checkBinaryModel(arguments.at(1), binaryModels);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

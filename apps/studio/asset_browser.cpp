@@ -21,6 +21,12 @@
 
 namespace {
 
+bool isModelPath(const QString& path)
+{
+    return path.endsWith(QStringLiteral(".gltf"), Qt::CaseInsensitive) ||
+        path.endsWith(QStringLiteral(".glb"), Qt::CaseInsensitive);
+}
+
 std::filesystem::path absolutePath(const QUrl& url)
 {
     const auto local = url.toLocalFile();
@@ -162,6 +168,7 @@ QVariant AssetBrowser::data(const QModelIndex& index, int role) const
     const auto& row = rows_[static_cast<std::size_t>(index.row())];
     switch (role) {
     case AssetId: return row.id;
+    case AssetIsModel: return isModelPath(row.path);
     case AssetThumbnail: {
         const auto entry = thumbnails_.constFind(row.id);
         return entry == thumbnails_.cend() || entry->imageKey.isEmpty()
@@ -180,7 +187,8 @@ QVariant AssetBrowser::data(const QModelIndex& index, int role) const
 QHash<int, QByteArray> AssetBrowser::roleNames() const
 {
     return {{AssetId, "assetId"}, {AssetPath, "assetPath"},
-            {AssetThumbnail, "assetThumbnail"}, {AssetThumbnailError, "assetThumbnailError"}};
+            {AssetThumbnail, "assetThumbnail"}, {AssetThumbnailError, "assetThumbnailError"},
+            {AssetIsModel, "assetIsModel"}};
 }
 
 void AssetBrowser::openRoot(const QUrl& root)
@@ -236,8 +244,8 @@ void AssetBrowser::importGltf(const QUrl& source)
         setStatus(tr("Open an asset folder first."));
         return;
     }
-    if (!source.toLocalFile().endsWith(QStringLiteral(".gltf"), Qt::CaseInsensitive)) {
-        setStatus(tr("Choose a .gltf file inside the asset folder."));
+    if (!isModelPath(source.toLocalFile())) {
+        setStatus(tr("Choose a .gltf or .glb file inside the asset folder."));
         return;
     }
     start(root_, source);
@@ -272,7 +280,7 @@ AssetBrowser::Result AssetBrowser::load(ModelCache& cache, const QUrl& root, con
         const auto sourceName = QString::fromStdWString(nativeSource.generic_wstring());
         auto relative = std::filesystem::path{folder.relativeFilePath(sourceName).toStdWString()};
         relative.make_preferred();
-        const auto outside = tr("Choose a .gltf file inside the asset folder.");
+        const auto outside = tr("Choose a .gltf or .glb file inside the asset folder.");
         if (relative.empty() || relative.has_root_path() || relative == L"." || *relative.begin() == L"..") {
             return std::unexpected{outside};
         }
@@ -446,7 +454,7 @@ QVariantMap AssetBrowser::thumbnailPreview(quint64 subscription) const
 quint64 AssetBrowser::subscribeThumbnail(ThumbnailSource source)
 {
     if (thumbnailSubscriptions_.size() >= thumbnailCapacity ||
-        !rows_[static_cast<std::size_t>(source.row)].path.endsWith(QStringLiteral(".gltf"), Qt::CaseInsensitive)) {
+        !isModelPath(rows_[static_cast<std::size_t>(source.row)].path)) {
         return 0;
     }
 

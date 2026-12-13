@@ -125,7 +125,7 @@ signals:
     void thumbnailRenderRequested();
 
 private:
-    enum Roles { AssetId = Qt::UserRole + 1, AssetPath, AssetThumbnail, AssetThumbnailError };
+    enum Roles { AssetId = Qt::UserRole + 1, AssetPath, AssetThumbnail, AssetThumbnailError, AssetIsModel };
 
     struct Row {
         QString id;

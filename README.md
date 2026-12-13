@@ -64,13 +64,13 @@ New-Item -ItemType Directory -Force temp/gltf-import
 ./builds/forge/tools/forge/mesh/kinetik-forge-mesh.exe temp/gltf-models Box/Box.gltf temp/gltf-import/Box.kmesh
 ```
 
-Команда записывает геометрию, индексы и номера материалов примитивов. [Контракт импорта](docs/adr/0020-static-gltf-geometry.md)
+Вместо `Box/Box.gltf` можно передать относительный путь к двоичной модели `.glb`. Команда записывает геометрию, индексы и номера материалов примитивов. [Контракт импорта](docs/adr/0020-static-gltf-geometry.md)
 
 В Studio откройте **Assets → Folder…** и выберите корень исходных ресурсов. **Import glTF…** проверяет модель и её внешние буферы через Forge, затем создаёт метаданные ресурса рядом с исходным файлом. **Refresh** перечитывает каталог, а выбор строки показывает постоянный UUID. При запуске Studio каталог также можно указать через `--asset-root <каталог>`.
 
 На вкладке **Hierarchy** выберите сущность и нажмите **Prefab → Save selection as prefab…**, чтобы сохранить её вместе с потомками. Команда **Prefab → Place prefab…** помещает сохранённое дерево в корень текущей сцены одной операцией Undo. [Формат исходного prefab](docs/adr/0021-source-prefabs.md)
 
-Чтобы связать сущность с glTF, выберите её в **Hierarchy**, затем выберите модель в **Assets** и нажмите **Assign mesh**. Карта и prefab сохраняют UUID меша. Для отрисовки укажите в Assets каталог, где зарегистрирована модель. Studio поддерживает материалы glTF `OPAQUE`, `MASK` и `BLEND` с внешними PNG/JPEG в слотах base color, metallic-roughness, normal, emissive и occlusion. Допускается общая ORM-текстура с затенением в R, шероховатостью в G и металличностью в B. Для normal map нужны UV и авторский `TANGENT`.
+В **Assets** можно импортировать статические модели glTF 2.0 в форматах `.gltf` и `.glb`. Чтобы связать сущность с моделью, выберите её в **Hierarchy**, затем выберите модель в **Assets** и нажмите **Assign mesh**. Карта и prefab сохраняют UUID меша. Для отрисовки укажите в Assets каталог, где зарегистрирована модель. Studio поддерживает материалы glTF `OPAQUE`, `MASK` и `BLEND` с внешними или встроенными через `bufferView` изображениями PNG/JPEG в слотах base color, metallic-roughness, normal, emissive и occlusion. Допускается общая ORM-текстура с затенением в R, шероховатостью в G и металличностью в B. Для normal map нужны UV и авторский `TANGENT`.
 
 ### Vulkan Sandbox и Studio
 
@@ -138,7 +138,7 @@ ctest --preset linux-server-release
 
 Для проверки разрушений создайте отдельный проект командой `kinetik-studio-spike --exercise --exercise-project <new-directory>`. Скопируйте в его `assets/` файлы тестовой модели Box.gltf и её буфер без метаданных. Повторите запуск с тем же каталогом и параметрами `--exercise-import <absolute-path-to-Box.gltf> --exercise-map-output <new-scene.json>`. Сценарий сохраняет два статических сегмента и подвижный груз, проверяет фрагменты в кадре и восстановление после Restart.
 
-Для автоматической проверки импорта используйте отдельный каталог с моделью и зависимостями без метаданных. Команда создаёт метаданные и сохраняет сцену с двумя экземплярами. Для проверки пикселей используйте Avocado.gltf или Lantern.gltf из тестовых моделей.
+Для автоматической проверки импорта используйте отдельный каталог с моделью и зависимостями без метаданных. Команда создаёт метаданные и сохраняет сцену с двумя экземплярами. Для проверки пикселей используйте Avocado.gltf или Lantern.gltf из тестовых моделей либо их версии Avocado.glb и Lantern.glb.
 
 ```text
 kinetik-studio-spike --exercise --asset-root <directory> --exercise-import <absolute-gltf-path> --exercise-map-output <new-scene.json>
