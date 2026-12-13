@@ -165,7 +165,8 @@ ColorTexture::ColorTexture(vk::PhysicalDevice adapter, vk::Device device, vk::Qu
 
 ColorTexture::ColorTexture(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
                            std::uint32_t queueFamily, std::span<const std::byte> bytes, TextureTransfer transfer,
-                           std::size_t decodedByteBudget, std::uint32_t maxTextureEdge)
+                           std::size_t decodedByteBudget, std::uint32_t maxTextureEdge,
+                           detail::SceneMemoryBudget* budget)
 {
     const auto source = loadTexture(bytes, transfer, decodedByteBudget);
     const auto format = static_cast<vk::Format>(source->vkFormat);
@@ -177,7 +178,7 @@ ColorTexture::ColorTexture(vk::PhysicalDevice adapter, vk::Device device, vk::Qu
         std::span{offsets}.first(source->numLevels), source->dataSize, maxTextureEdge);
     decodedBytes_ = source->dataSize;
     upload(adapter, device, queue, queueFamily, format, plan.regions.front().imageExtent, plan.regions,
-           std::as_bytes(std::span{source->pData, plan.stagingBytes}));
+           std::as_bytes(std::span{source->pData, plan.stagingBytes}), budget);
 }
 
 ColorTexture::ColorTexture(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue,
@@ -191,7 +192,7 @@ ColorTexture::ColorTexture(vk::PhysicalDevice adapter, vk::Device device, vk::Qu
 
 void ColorTexture::upload(vk::PhysicalDevice adapter, vk::Device device, vk::Queue queue, std::uint32_t queueFamily,
                           vk::Format format, vk::Extent3D extent, std::span<const vk::BufferImageCopy> regions,
-                          std::span<const std::byte> bytes)
+                          std::span<const std::byte> bytes, detail::SceneMemoryBudget* budget)
 {
     const auto mipLevels = static_cast<std::uint32_t>(regions.size());
     constexpr auto sampling = vk::FormatFeatureFlagBits::eSampledImageFilterLinear |
@@ -203,8 +204,9 @@ void ColorTexture::upload(vk::PhysicalDevice adapter, vk::Device device, vk::Que
 
     image_ = device.createImageUnique({{}, vk::ImageType::e2D, format, extent, mipLevels, 1,
                                        vk::SampleCountFlagBits::e1, vk::ImageTiling::eOptimal, usage});
-    memory_ = detail::allocateMemory(adapter, device, device.getImageMemoryRequirements(*image_),
-                                     vk::MemoryPropertyFlagBits::eDeviceLocal);
+    const auto requirements = device.getImageMemoryRequirements(*image_);
+    if (budget) budget->reserve(requirements.size);
+    memory_ = detail::allocateMemory(adapter, device, requirements, vk::MemoryPropertyFlagBits::eDeviceLocal);
     device.bindImageMemory(*image_, *memory_, 0);
     const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, mipLevels, 0, 1};
     view_ = device.createImageViewUnique({{}, *image_, vk::ImageViewType::e2D, format, {}, range});

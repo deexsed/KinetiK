@@ -18,9 +18,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <numbers>
 #include <stdexcept>
@@ -283,12 +285,13 @@ vk::UniquePipeline createMeshPipeline(PipelineCache& cache, vk::RenderPass rende
 } // namespace
 
 struct detail::TriangleGeometry {
-    TriangleGeometry(vk::PhysicalDevice adapter, vk::Device device, const serialization::Mesh& mesh)
+    TriangleGeometry(vk::PhysicalDevice adapter, vk::Device device, const serialization::Mesh& mesh,
+                     SceneMemoryBudget* budget = nullptr)
         // Host-coherent writes finish before the first submission that uses either buffer.
         : vertices{adapter, device, vk::BufferUsageFlagBits::eVertexBuffer,
-                   mesh.vertices.data(), mesh.vertices.size() * sizeof(Vertex)},
+                   mesh.vertices.data(), mesh.vertices.size() * sizeof(Vertex), budget},
           indices{adapter, device, vk::BufferUsageFlagBits::eIndexBuffer,
-                  mesh.indices.data(), mesh.indices.size() * sizeof(std::uint32_t)},
+                  mesh.indices.data(), mesh.indices.size() * sizeof(std::uint32_t), budget},
           primitives{mesh.primitives}
     {
     }
@@ -306,7 +309,7 @@ struct detail::TriangleGeometry {
 
 struct detail::SolidMaterials {
     std::vector<std::shared_ptr<ColorTexture>> textures;
-    std::vector<std::unique_ptr<HostBuffer>> uniforms;
+    std::unique_ptr<HostBuffer> uniformBuffer;
     vk::UniqueDescriptorPool pool;
     std::vector<vk::DescriptorSet> sets;
 };
@@ -318,8 +321,8 @@ struct detail::SolidMesh {
     };
 
     SolidMesh(vk::PhysicalDevice adapter, vk::Device device, const serialization::Mesh& mesh,
-              std::span<const serialization::MeshMaterial> sourceMaterials)
-        : geometry{adapter, device, mesh},
+              std::span<const serialization::MeshMaterial> sourceMaterials, SceneMemoryBudget& budget)
+        : geometry{adapter, device, mesh, &budget},
           bounds{mesh.vertices[mesh.indices.front()].position, mesh.vertices[mesh.indices.front()].position}
     {
         for (const auto& material : sourceMaterials) {
@@ -439,9 +442,12 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, PipelineCache& ca
                                    std::uint32_t queueFamily,
                                    vk::Format colorFormat, FrameOutput output,
                                    const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials,
-                                   Quality quality)
+                                   Quality quality, std::optional<vk::DeviceSize> sceneByteLimit)
     : cache_{cache}, adapter_{adapter}, device_{cache.device()}, queue_{queue}, queueFamily_{queueFamily}, materials_{materials},
-      quality_{qualitySettings(quality)}, resourceDirectory_{resourceDirectory}
+      quality_{qualitySettings(quality)},
+      sceneByteLimit_{sceneByteLimit.value_or((quality == Quality::low ? 2ull : quality == Quality::medium ? 4ull : 6ull) << 30)},
+      sceneAllocationLimit_{adapter.getProperties().limits.maxMemoryAllocationCount / 2},
+      resourceDirectory_{resourceDirectory}
 {
     const auto device = cache.device();
     requireMultisampling(adapter, hdrFormat, colorUsage, samples_, "HDR color");
@@ -493,17 +499,57 @@ void TriangleRenderer::setLighting(world::Lighting light)
     lighting_ = light;
 }
 
+struct TriangleRenderer::Uploads {
+    using Asset = serialization::MeshTexture;
+    struct ByContent {
+        bool operator()(const Asset* a, const Asset* b) const noexcept
+        {
+            if (a == b) return false;
+            const bool srgb = serialization::isColorTexture(a->role);
+            if (srgb != serialization::isColorTexture(b->role)) return !srgb;
+            if (a->bytes.size() != b->bytes.size()) return a->bytes.size() < b->bytes.size();
+            return !a->bytes.empty() && std::memcmp(a->bytes.data(), b->bytes.data(), a->bytes.size()) < 0;
+        }
+    };
+
+    explicit Uploads(detail::SceneMemoryBudget capacity) : initial{capacity}, budget{capacity} {}
+
+    [[nodiscard]] SceneMemoryStats stats() const noexcept
+    {
+        return {initial.bytes - budget.bytes, initial.allocations - budget.allocations, byContent.size(),
+                textureBytes, decodeLimit - remainingTextureBytes};
+    }
+
+    static constexpr std::size_t decodeLimit = 512u << 20;
+    detail::SceneMemoryBudget initial;
+    detail::SceneMemoryBudget budget;
+    vk::DeviceSize textureBytes{};
+    std::size_t remainingTextureBytes{decodeLimit};
+    // Source pointers are borrowed only during this call. Resolve each table entry
+    // once, even when many materials refer to the same large KTX2 payload.
+    std::map<const Asset*, std::shared_ptr<ColorTexture>> textures;
+    std::map<const Asset*, std::shared_ptr<ColorTexture>, ByContent> byContent;
+};
+
+TriangleRenderer::Uploads TriangleRenderer::beginUpload() const
+{
+    return Uploads{{sceneByteLimit_ - sceneMemory_.bytes - previewMemory_.bytes,
+                    sceneAllocationLimit_ - sceneMemory_.allocations - previewMemory_.allocations}};
+}
+
 void TriangleRenderer::setSolidMesh(const SolidMeshSource* source)
 {
     if (!source) {
         solidMesh_.reset();
+        previewMemory_ = {};
         return;
     }
 
     ensureSolidPipeline();
-    Uploads uploads;
+    auto uploads = beginUpload();
     auto next = uploadSolidMesh(*source, uploads);
     solidMesh_ = std::move(next);
+    previewMemory_ = uploads.stats();
 }
 
 void TriangleRenderer::setSolidScene(std::span<const SolidMeshSource> sources)
@@ -513,11 +559,12 @@ void TriangleRenderer::setSolidScene(std::span<const SolidMeshSource> sources)
     if (!sources.empty()) {
         ensureSolidPipeline();
     }
-    Uploads uploads;
+    auto uploads = beginUpload();
     for (const auto& source : sources) {
         next.push_back(uploadSolidMesh(source, uploads));
     }
     solidScene_ = std::move(next);
+    sceneMemory_ = uploads.stats();
 }
 
 std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const SolidMeshSource& source, Uploads& uploads) const
@@ -536,7 +583,7 @@ std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const Solid
     if (source.materials.size() > serialization::maxMeshPrimitives) {
         throw std::invalid_argument{"Mesh material table exceeds the primitive limit"};
     }
-    auto result = std::make_unique<detail::SolidMesh>(adapter_, device_, mesh, source.materials);
+    auto result = std::make_unique<detail::SolidMesh>(adapter_, device_, mesh, source.materials, uploads.budget);
     result->materials = uploadMaterials(source.materials, source.textures, uploads);
     return result;
 }
@@ -556,7 +603,19 @@ detail::SolidMaterials TriangleRenderer::uploadMaterials(std::span<const seriali
     result.pool = device_.createDescriptorPoolUnique({{}, count, poolSizes});
     const std::vector<vk::DescriptorSetLayout> layouts(count, *solidMaterialLayout_);
     result.sets = device_.allocateDescriptorSets({*result.pool, layouts});
-    result.uniforms.reserve(count);
+    const auto alignment = adapter_.getProperties().limits.minUniformBufferOffsetAlignment;
+    constexpr auto materialSize = sizeof(MaterialConstants);
+    const auto stride = (materialSize + alignment - 1) & ~(alignment - 1);
+    if (stride > std::numeric_limits<std::size_t>::max() / count) {
+        throw std::length_error{"Material uniform buffer size exceeds the host address range"};
+    }
+    const auto byteCount = (count - 1) * stride + materialSize;
+    result.uniformBuffer = std::make_unique<detail::HostBuffer>(
+        adapter_, device_, vk::BufferUsageFlagBits::eUniformBuffer, byteCount, &uploads.budget);
+    const auto memory = *result.uniformBuffer->memory;
+    const auto unmap = [device = device_, memory](std::byte*) noexcept { device.unmapMemory(memory); };
+    const std::unique_ptr<std::byte, decltype(unmap)> mapped{
+        static_cast<std::byte*>(device_.mapMemory(memory, 0, byteCount)), unmap};
 
     for (std::uint32_t index = 0; index < count; ++index) {
         const auto& material = materials[index];
@@ -571,9 +630,9 @@ detail::SolidMaterials TriangleRenderer::uploadMaterials(std::span<const seriali
              material.alphaMode == AlphaMode::mask ? material.alphaCutoff : 0.0f},
             {material.occlusionStrength,
              material.textures[static_cast<std::size_t>(serialization::TextureRole::occlusion)] ? 1.0f : 0.0f}};
-        const auto& uniform = result.uniforms.emplace_back(std::make_unique<detail::HostBuffer>(
-            adapter_, device_, vk::BufferUsageFlagBits::eUniformBuffer, &factors, sizeof(factors)));
-        const vk::DescriptorBufferInfo buffer{*uniform->buffer, 0, sizeof(factors)};
+        const auto offset = index * stride;
+        std::memcpy(mapped.get() + static_cast<std::size_t>(offset), &factors, materialSize);
+        const vk::DescriptorBufferInfo buffer{*result.uniformBuffer->buffer, offset, materialSize};
         std::array<vk::DescriptorImageInfo, materialTextureCount> images{};
         std::array<vk::DescriptorImageInfo, materialTextureCount> samplers{};
         std::array<vk::WriteDescriptorSet, 1 + 2 * materialTextureCount> writes{};
@@ -590,10 +649,16 @@ detail::SolidMaterials TriangleRenderer::uploadMaterials(std::span<const seriali
                 const auto& asset = textures[*reference];
                 auto& resource = uploads.textures[&asset];
                 if (!resource) {
-                    resource = std::make_shared<ColorTexture>(adapter_, device_, queue_, queueFamily_, asset.bytes,
-                        serialization::isColorTexture(role) ? TextureTransfer::srgb : TextureTransfer::linear,
-                        uploads.remainingTextureBytes, quality_.maxTextureEdge);
-                    uploads.remainingTextureBytes -= resource->decodedBytes();
+                    auto& unique = uploads.byContent[&asset];
+                    if (!unique) {
+                        const auto before = uploads.budget.bytes;
+                        unique = std::make_shared<ColorTexture>(adapter_, device_, queue_, queueFamily_, asset.bytes,
+                            serialization::isColorTexture(role) ? TextureTransfer::srgb : TextureTransfer::linear,
+                            uploads.remainingTextureBytes, quality_.maxTextureEdge, &uploads.budget);
+                        uploads.remainingTextureBytes -= unique->decodedBytes();
+                        uploads.textureBytes += before - uploads.budget.bytes;
+                    }
+                    resource = unique;
                 }
                 result.textures.push_back(resource);
                 texture = resource.get();
@@ -634,7 +699,8 @@ void TriangleRenderer::ensureSolidPipeline()
         for (const auto finish : world::surfaceFinishes) {
             shared[static_cast<std::size_t>(finish)] = surfaceMaterial(finish);
         }
-        Uploads uploads;
+        // Built-in finishes share a single fixed buffer outside the scene budget.
+        Uploads uploads{{std::numeric_limits<vk::DeviceSize>::max(), 1}};
         sharedMaterials_ = std::make_unique<detail::SolidMaterials>(uploadMaterials(shared, {}, uploads));
         solidPipelineLayout_ = std::move(layout);
         solidPipeline_ = std::move(pipeline);
@@ -727,7 +793,7 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
         if (visible) {
             if (!finish) {
                 if (mesh.blended.size() > (1u << 20) - blendDraws.size()) {
-                    throw std::length_error{"Too many visible transparent primitives"};
+                    throw BlendLimitExceeded{};
                 }
                 const auto& m = transform.clipFromModel;
                 for (const auto& [index, centre] : mesh.blended) {

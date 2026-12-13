@@ -15,9 +15,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
-#include <map>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 namespace kinetik::serialization {
@@ -112,16 +112,36 @@ struct SolidDrawStats {
 // present uses the swapchain, sample reads in a fragment shader, transfer copies or blits.
 enum class FrameOutput { present, sample, transfer };
 
+class BlendLimitExceeded final : public std::length_error {
+public:
+    BlendLimitExceeded() : std::length_error{"Too many visible transparent primitives"} {}
+};
+
+// Persistent Vulkan allocations for the installed scene's geometry, material
+// uniforms and unique textures. Includes host-visible memory. Texture bytes
+// use device requirements after mip selection, decoded bytes include all mips.
+struct SceneMemoryStats {
+    vk::DeviceSize bytes{};
+    std::uint32_t allocations{};
+    std::size_t textures{};
+    vk::DeviceSize textureBytes{};
+    std::size_t decodedTextureBytes{};
+
+    bool operator==(const SceneMemoryStats&) const = default;
+};
+
 // All methods are render-thread only. The caller owns the pipeline cache, device, targets and
 // submission and any supplied materials, and keeps them and the renderer alive until GPU completion.
 // Recordings are submitted in order on one graphics queue. The indexed demonstration
 // mesh is loaded when materials are supplied.
 class TriangleRenderer final {
 public:
+    // The optional limit covers scene, preview and their pending replacements
+    // together. A missing value selects the quality profile's byte budget.
     TriangleRenderer(vk::PhysicalDevice adapter, PipelineCache& cache, vk::Queue queue, std::uint32_t queueFamily,
                      vk::Format colorFormat, FrameOutput output,
                      const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials = nullptr,
-                     Quality quality = Quality::high);
+                     Quality quality = Quality::high, std::optional<vk::DeviceSize> sceneByteLimit = std::nullopt);
     ~TriangleRenderer();
     TriangleRenderer(const TriangleRenderer&) = delete;
     TriangleRenderer& operator=(const TriangleRenderer&) = delete;
@@ -135,7 +155,9 @@ public:
     // Replaces the scene's GPU mesh table in source order. Inputs are borrowed only
     // during upload. Finish all recordings using the old table before calling.
     // An empty list clears the table. Failures leave the old table in place.
+    // A byte or allocation count limit throws std::length_error before allocation.
     void setSolidScene(std::span<const SolidMeshSource> sources);
+    [[nodiscard]] SceneMemoryStats sceneMemory() const noexcept { return sceneMemory_; }
 
     // Subsequent recordings copy the light into the command buffer.
     // Invalid values throw invalid_argument and preserve the current light.
@@ -148,17 +170,15 @@ public:
     void record(vk::CommandBuffer commands, const TriangleFramebuffer& target, vk::Extent2D extent,
                 std::span<const DebugVertex> debugVertices = {}) const;
     // The blend queue is bounded to 1,048,576 visible primitive instances.
-    // Exceeding this limit throws std::length_error before recording commands.
+    // Exceeding this limit throws BlendLimitExceeded before recording commands.
     SolidDrawStats record(vk::CommandBuffer commands, const TriangleFramebuffer& target, vk::Extent2D extent,
                 const std::array<float, 16>& clipFromWorld, std::span<const DebugVertex> debugVertices,
                 std::span<const SolidMeshInstance> instances = {},
                 std::span<const DebugVertex> effectVertices = {}) const;
 
 private:
-    struct Uploads {
-        std::map<const serialization::MeshTexture*, std::shared_ptr<ColorTexture>> textures;
-        std::size_t remainingTextureBytes{512 * 1024 * 1024};
-    };
+    struct Uploads;
+    [[nodiscard]] Uploads beginUpload() const;
     [[nodiscard]] std::unique_ptr<detail::SolidMesh> uploadSolidMesh(const SolidMeshSource& source, Uploads& uploads) const;
     [[nodiscard]] detail::SolidMaterials uploadMaterials(std::span<const serialization::MeshMaterial> materials,
                                                         std::span<const serialization::MeshTexture> textures,
@@ -173,6 +193,10 @@ private:
     std::uint32_t queueFamily_;
     const TriangleMaterials* materials_;
     QualitySettings quality_;
+    vk::DeviceSize sceneByteLimit_;
+    std::uint32_t sceneAllocationLimit_;
+    SceneMemoryStats sceneMemory_;
+    SceneMemoryStats previewMemory_;
     world::Lighting lighting_;
     std::array<double, 3> shadowPivot_{};
     std::unique_ptr<detail::TriangleGeometry> geometry_;

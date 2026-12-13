@@ -2,6 +2,7 @@
 
 #include <kinetik/forge/gltf_texture.hpp>
 #include <kinetik/forge/gltf_visual.hpp>
+#include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/vulkan_validation.hpp>
 #include <kinetik/world/lighting.hpp>
 
@@ -14,12 +15,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -179,7 +182,7 @@ MeshTexture dataTexture(TextureRole role, int red)
     QImage image{4, 4, QImage::Format_RGBA8888};
     image.fill(QColor{red, 255, 0});
     QBuffer png;
-    require(png.open(QIODevice::WriteOnly) && image.save(&png, "PNG"), "Could not encode AO test texture");
+    require(png.open(QIODevice::WriteOnly) && image.save(&png, "PNG"), "Could not encode test texture");
     const auto& bytes = png.data();
     return {role, kinetik::forge::compileGltfTexture(
                       std::as_bytes(std::span{bytes.constData(), static_cast<std::size_t>(bytes.size())}), role)};
@@ -225,6 +228,103 @@ void checkOcclusion(ThumbnailRenderer& renderer)
     expectPixel(draw(packedWhite, 1.0f, &separateBlack), noAmbient, "Separate black AO overrides packed white AO");
 }
 
+void checkSceneMemory(vk::PhysicalDevice adapter, kinetik::rendering::PipelineCache& cache,
+                      vk::Queue queue, std::uint32_t family, const std::filesystem::path& resources)
+{
+    using namespace kinetik::rendering;
+    constexpr auto format = vk::Format::eR8G8B8A8Srgb;
+    TriangleRenderer renderer{adapter, cache, queue, family, format, FrameOutput::transfer, resources};
+    const auto empty = renderer.sceneMemory();
+    require(empty == SceneMemoryStats{}, "Fresh renderer has nonzero scene statistics");
+
+    const auto quad = modelFor({{0.0f, AlphaMode::opaque, 1.0f, {}}});
+    const std::array baseColor{dataTexture(TextureRole::baseColor, 0)};
+    auto emissive = baseColor;
+    emissive.front().role = TextureRole::emissive;
+    require(emissive.front().bytes.data() != baseColor.front().bytes.data(), "Texture fixtures share source storage");
+    MeshMaterial baseMaterial;
+    baseMaterial.textures[static_cast<std::size_t>(TextureRole::baseColor)] = 0;
+    MeshMaterial emissiveMaterial;
+    emissiveMaterial.textures[static_cast<std::size_t>(TextureRole::emissive)] = 0;
+    std::array sources{
+        SolidMeshSource{&quad->mesh, std::span{&baseMaterial, 1}, baseColor},
+        SolidMeshSource{&quad->mesh, std::span{&emissiveMaterial, 1}, emissive}};
+    const auto oneSource = std::span{sources}.first(1);
+    renderer.setSolidScene(oneSource);
+    const auto single = renderer.sceneMemory();
+    require(single.textures == 1 && single.allocations == 4 && single.textureBytes > 0 &&
+                single.decodedTextureBytes > 0 && single.bytes > single.textureBytes,
+            "Single source must allocate two geometry buffers, one material buffer and one texture");
+
+    renderer.setSolidScene(sources);
+    const auto shared = renderer.sceneMemory();
+    require(shared.textures == 1 && shared.allocations == 7 && shared.textureBytes == single.textureBytes &&
+                shared.decodedTextureBytes == single.decodedTextureBytes && shared.bytes > single.bytes,
+            "Identical sRGB blobs must share one texture across sources and material roles");
+
+    std::array<MeshMaterial, 16> additionalMaterials;
+    additionalMaterials.fill(emissiveMaterial);
+    sources.back().materials = additionalMaterials;
+    renderer.setSolidScene(sources);
+    const auto many = renderer.sceneMemory();
+    require(many.allocations == shared.allocations && many.textures == shared.textures &&
+                many.textureBytes == shared.textureBytes && many.decodedTextureBytes == shared.decodedTextureBytes,
+            "Additional materials must share their source's uniform buffer and texture");
+
+    sources.back().materials = std::span{&emissiveMaterial, 1};
+    const std::array distinctTexture{dataTexture(TextureRole::emissive, 255)};
+    require(distinctTexture.front().bytes != baseColor.front().bytes, "Distinct texture fixture encoded identically");
+    sources.back().textures = distinctTexture;
+    renderer.setSolidScene(sources);
+    const auto distinct = renderer.sceneMemory();
+    require(distinct.textures == 2 && distinct.allocations == 8 && distinct.bytes > shared.bytes &&
+                distinct.textureBytes > shared.textureBytes && distinct.decodedTextureBytes > shared.decodedTextureBytes,
+            "Different KTX2 blobs must allocate separate textures");
+
+    auto wrongTransfer = baseColor;
+    wrongTransfer.front().role = TextureRole::metallicRoughness;
+    MeshMaterial linearMaterial;
+    linearMaterial.textures[static_cast<std::size_t>(TextureRole::metallicRoughness)] = 0;
+    sources.back() = {&quad->mesh, std::span{&linearMaterial, 1}, wrongTransfer};
+    try {
+        renderer.setSolidScene(sources);
+        throw std::logic_error{"Scene accepted an sRGB texture in a linear slot"};
+    } catch (const std::runtime_error& error) {
+        require(std::string_view{error.what()}.contains("linear DFD"), "Wrong transfer failed for an unexpected reason");
+    }
+    require(renderer.sceneMemory() == distinct, "Transfer rejection changed the active scene statistics");
+    sources.back() = {&quad->mesh, std::span{&emissiveMaterial, 1}, emissive};
+    renderer.setSolidScene(sources);
+    require(renderer.sceneMemory() == shared, "Renderer could not replace the scene after a transfer rejection");
+    renderer.setSolidScene({});
+    require(renderer.sceneMemory() == empty, "Clearing the scene retained memory statistics");
+
+    TriangleRenderer limited{adapter, cache, queue, family, format, FrameOutput::transfer, resources, nullptr,
+                             Quality::high, single.bytes};
+    const auto requireBudgetRejection = [&](std::span<const SolidMeshSource> replacement) {
+        try {
+            limited.setSolidScene(replacement);
+        } catch (const std::length_error&) {
+            return;
+        }
+        throw std::runtime_error{"Scene upload exceeded its allocation byte budget"};
+    };
+    requireBudgetRejection(sources);
+    require(limited.sceneMemory() == empty, "Failed initial upload retained memory statistics");
+    limited.setSolidScene(oneSource);
+    require(limited.sceneMemory() == single, "Renderer could not upload a scene after a budget rejection");
+    requireBudgetRejection(oneSource);
+    require(limited.sceneMemory() == single, "Budget rejection changed the active scene statistics");
+    limited.setSolidScene({});
+    require(limited.sceneMemory() == empty, "Clearing the scene did not release its byte budget");
+    limited.setSolidMesh(&oneSource.front());
+    requireBudgetRejection(oneSource);
+    require(limited.sceneMemory() == empty, "Preview memory leaked into the installed scene statistics");
+    limited.setSolidMesh(nullptr);
+    limited.setSolidScene(oneSource);
+    require(limited.sceneMemory() == single, "Renderer could not reuse the released scene budget");
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) try
@@ -244,9 +344,10 @@ int wmain(int argc, wchar_t** argv) try
         ThumbnailRenderer renderer{adapter, cache, device->getQueue(family, 0), family, argv[1]};
         checkAlpha(renderer);
         checkOcclusion(renderer);
+        checkSceneMemory(adapter, cache, device->getQueue(family, 0), family, argv[1]);
     }
     require(validation.errors() == 0, "Vulkan validation failed");
-    std::cout << "Vulkan thumbnail alpha and AO checks passed\n";
+    std::cout << "Vulkan thumbnail alpha, AO and scene memory checks passed\n";
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
