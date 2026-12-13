@@ -1,9 +1,8 @@
 #Requires -Version 7.3
-# Run build-btr-fleet.ps1 first. Supply the corresponding derived btr-source-*
-# directory and the vehicle-parts.txt produced by that same build.
+[CmdletBinding(DefaultParameterSetName = 'Fresh')]
 param(
-    [Parameter(Mandatory)] [string] $FleetSource,
-    [Parameter(Mandatory)] [string] $FleetBindings,
+    [Parameter(Mandatory, ParameterSetName = 'Existing')] [string] $FleetSource,
+    [Parameter(Mandatory, ParameterSetName = 'Existing')] [string] $FleetBindings,
     [string] $BuildDirectory = 'builds/phase10-client',
     [ValidatePattern('^[A-Za-z0-9_-]{1,64}$')] [string] $Name = 'fleet'
 )
@@ -12,6 +11,13 @@ $forge = (Resolve-Path (Join-Path $BuildDirectory 'tools/forge/map/kinetik-forge
 $destination = Join-Path $PSScriptRoot "../../temp/phase10/benchmark/$Name"
 $package = Join-Path $destination 'package'
 if (Test-Path -LiteralPath $destination) { throw 'Use a new benchmark name to preserve previous results' }
+$null = New-Item -ItemType Directory -Path $destination
+if ($PSCmdlet.ParameterSetName -eq 'Fresh') {
+    $fleet = & (Join-Path $PSScriptRoot 'build-btr-fleet.ps1') -BuildDirectory $BuildDirectory `
+        -PackageDirectory (Join-Path $destination 'fleet') -PassThru
+    $FleetSource = $fleet.FleetSource
+    $FleetBindings = $fleet.FleetBindings
+}
 $source = Get-Content -Raw -LiteralPath (Join-Path $FleetSource 'fleet.scene.json') | ConvertFrom-Json -Depth 32
 $bindings = Get-Content -LiteralPath $FleetBindings
 $templates = @{}
@@ -71,7 +77,6 @@ foreach ($index in 22..25) {
 }
 $source.sceneId = '27700a4d-6615-43c1-8649-1cfee410ef17'
 $source.entities = $entities.ToArray()
-$null = New-Item -ItemType Directory -Path $destination
 $path = Join-Path $destination 'benchmark.scene.json'
 $source | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
 & $forge $path (Join-Path $FleetSource 'assets') $package

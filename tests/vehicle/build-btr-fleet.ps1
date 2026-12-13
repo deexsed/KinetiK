@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)]
     [string] $BuildDirectory,
     [Parameter(Mandatory)]
-    [string] $PackageDirectory
+    [string] $PackageDirectory,
+    [switch] $PassThru
 )
 
 $ErrorActionPreference = 'Stop'
@@ -106,6 +107,10 @@ Set-FleetHull 0 'medium' 'sprint' 'pulse/pulse-m0'
 Set-FleetHull 1 'light' '4x4' 'shocker/shocker'
 $source = Join-Path $stage 'fleet.scene.json'
 $scene | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $source -Encoding utf8NoBOM
-& $forge $source $assets $PackageDirectory
+& $forge $source $assets $PackageDirectory | Out-Host
 if ($LASTEXITCODE) { throw "Vehicle map compilation failed ($LASTEXITCODE)" }
-$bindings | Set-Content -LiteralPath (Join-Path $PackageDirectory 'vehicle-parts.txt') -Encoding utf8NoBOM
+$bindingsPath = Join-Path $PackageDirectory 'vehicle-parts.txt'
+$bindings | Set-Content -LiteralPath $bindingsPath -Encoding utf8NoBOM
+if ($PassThru) {
+    [pscustomobject]@{ FleetSource = $stage; FleetBindings = $bindingsPath }
+}
