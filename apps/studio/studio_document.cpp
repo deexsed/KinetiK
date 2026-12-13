@@ -243,6 +243,62 @@ const kinetik::world::World& StudioDocument::displayWorld() const noexcept
     return play_ ? play_->simulation->world() : document_->world();
 }
 
+kinetik::world::Lighting StudioDocument::lighting() const noexcept
+{
+    return lightingPreview_.value_or(displayWorld().lighting());
+}
+
+bool StudioDocument::previewLighting(int field, float value)
+{
+    return attempt([&] {
+        auto light = document_->world().lighting();
+        switch (field) {
+        case SunAzimuth: light.azimuthDegrees = value; break;
+        case SunElevation: light.elevationDegrees = value; break;
+        case SunIntensity: light.intensity = value; break;
+        case AmbientLight: light.ambient = value; break;
+        case Exposure: light.exposure = value; break;
+        default: throw std::runtime_error{"Unknown lighting field"};
+        }
+        if (!kinetik::world::validLighting(light)) {
+            throw std::runtime_error{"Lighting value is outside its allowed range"};
+        }
+        if (light != lighting()) {
+            lightingPreview_ = light;
+            emit lightingChanged();
+        }
+    });
+}
+
+void StudioDocument::cancelLighting()
+{
+    if (lightingPreview_) {
+        lightingPreview_.reset();
+        emit lightingChanged();
+    }
+}
+
+bool StudioDocument::commitLighting()
+{
+    return attempt([&] {
+        if (lightingPreview_ && document_->setLighting(*lightingPreview_)) {
+            publishEdit(false);
+        } else {
+            cancelLighting();
+        }
+    });
+}
+
+bool StudioDocument::resetLighting()
+{
+    return attempt([&] {
+        cancelLighting();
+        if (document_->setLighting({})) {
+            publishEdit(false);
+        }
+    });
+}
+
 qulonglong StudioDocument::simulationTick() const noexcept
 {
     return play_ ? play_->simulation->elapsed().count() : 0;
@@ -299,6 +355,7 @@ bool StudioDocument::damageSelectedSegment(const QString& expectedId, double amo
 
 void StudioDocument::publishPlayState()
 {
+    cancelLighting();
     emit playStateChanged();
     emit documentStateChanged();
     emit selectionChanged();
@@ -743,6 +800,7 @@ bool StudioDocument::openScene(const QUrl& file)
 bool StudioDocument::saveScene(const QUrl& file)
 {
     return attempt([&] {
+        cancelLighting();
         const auto path = localFile(file);
         std::ostringstream stream;
         kinetik::serialization::saveScene(stream, document_->id(), document_->world());
@@ -1107,11 +1165,16 @@ bool StudioDocument::reparentSelected(const QString& parentId)
 
 bool StudioDocument::undo()
 {
+    if (lightingPreview_) {
+        cancelLighting();
+        return true;
+    }
     return attempt([&] { if (document_->undo()) { publishEdit(true); } });
 }
 
 bool StudioDocument::redo()
 {
+    cancelLighting();
     return attempt([&] { if (document_->redo()) { publishEdit(true); } });
 }
 
@@ -1163,6 +1226,7 @@ void StudioDocument::rebuildHierarchy()
 
 void StudioDocument::publishEdit(bool hierarchyChanged)
 {
+    lightingPreview_.reset();
     if (selected_ && !document_->world().find(*selected_)) {
         selected_.reset();
     }
@@ -1171,6 +1235,7 @@ void StudioDocument::publishEdit(bool hierarchyChanged)
     }
     emit documentStateChanged();
     emit selectionChanged();
+    emit lightingChanged();
     emit worldChanged();
 }
 

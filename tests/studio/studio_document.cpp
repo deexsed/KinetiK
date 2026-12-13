@@ -269,6 +269,39 @@ void checkInspectorTransforms(StudioDocument& document, const QTemporaryDir& fol
             "Saved inspector transform edits did not roundtrip");
 }
 
+void checkLighting(const QTemporaryDir& folder)
+{
+    StudioDocument document;
+    const auto original = document.lighting();
+    const auto file = QUrl::fromLocalFile(folder.filePath(QStringLiteral("Свет на площади.json")));
+    require(document.previewLighting(StudioDocument::SunAzimuth, 190) && document.sunAzimuth() == 190 &&
+                !document.dirty() && !document.canUndo() && document.displayWorld().lighting() == original,
+            "Lighting preview escaped into persistent state");
+    document.cancelLighting();
+    require(document.lighting() == original && !document.canUndo(), "Lighting cancel made an edit");
+    require(!document.previewLighting(-1, 1) && !document.previewLighting(StudioDocument::SunElevation, 4) &&
+                !document.previewLighting(StudioDocument::Exposure, std::numeric_limits<float>::infinity()) &&
+                document.lighting() == original && !document.dirty(), "Invalid lighting reached the viewport");
+    require(document.previewLighting(StudioDocument::Exposure, 1) &&
+                document.previewLighting(StudioDocument::Exposure, -3) && document.commitLighting() &&
+                document.dirty() && document.undo() && !document.canUndo() && !document.dirty() &&
+                document.lighting() == original && document.redo() && document.exposure() == -3,
+            "One slider drag was not one undo command");
+    const auto apply = [&](int field, float value) {
+        return document.previewLighting(field, value) && document.commitLighting();
+    };
+    const kinetik::world::Lighting expected{360, 5, 20, 2, -3};
+    require(apply(StudioDocument::SunAzimuth, 360) && apply(StudioDocument::SunElevation, 5) &&
+                apply(StudioDocument::SunIntensity, 20) && apply(StudioDocument::AmbientLight, 2) &&
+                document.lighting() == expected && document.saveScene(file) && !document.dirty(),
+            "Lighting field mapping or save failed");
+    require(document.resetLighting() && document.lighting() == original && document.undo() &&
+                document.lighting() == expected && !document.dirty(), "Lighting reset was not undoable");
+    require(document.newScene() && document.lighting() == original && document.openScene(file) &&
+                document.lighting() == expected && !document.dirty() && !document.canUndo(),
+            "Lighting did not survive reopening a scene");
+}
+
 void checkBodyEdits()
 {
     StudioDocument document;
@@ -638,6 +671,7 @@ int main(int argc, char** argv) try
     checkGizmoTransforms(document, folder);
     checkAnchoredScale();
     checkInspectorTransforms(document, folder);
+    checkLighting(folder);
     checkBodyEdits();
     checkSegmentEdits(folder);
     checkPlayInEditor(folder);

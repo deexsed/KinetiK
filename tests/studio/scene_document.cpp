@@ -105,6 +105,23 @@ void editingAndHistory()
             "Reparent did not replay both relationships");
 }
 
+void lightingHistory()
+{
+    SceneDocument scene{sceneId};
+    const auto original = scene.world().lighting();
+    const kinetik::world::Lighting changed{128, 57, 8, 0.25f, -2};
+    require(!scene.setLighting(original) && !scene.canUndo(), "Default lighting created an undo entry");
+    require(scene.setLighting(changed) && scene.dirty() && scene.world().lighting() == changed,
+            "Scene lighting edit did not reach the world");
+    scene.markSaved();
+    require(scene.undo() && scene.dirty() && scene.world().lighting() == original, "Lighting undo failed");
+    auto invalid = changed;
+    invalid.intensity = std::numeric_limits<float>::quiet_NaN();
+    rejects([&] { (void)scene.setLighting(invalid); }, "lighting values out of bounds");
+    require(scene.world().lighting() == original && scene.redo() && !scene.dirty() &&
+                scene.world().lighting() == changed, "Invalid lighting mutated the world or redo history");
+}
+
 void finishHistory()
 {
     using kinetik::world::SurfaceFinish;
@@ -275,6 +292,7 @@ void prefabSubtreeAndPlacement()
 int main() try
 {
     editingAndHistory();
+    lightingHistory();
     finishHistory();
     bodyHistory();
     segmentHistory();

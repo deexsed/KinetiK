@@ -27,6 +27,7 @@ std::string_view describe(world::WorldError error) noexcept
     case missingTransform: return "entity requires a Transform";
     case missingMesh: return "a surface finish requires a mesh";
     case invalidSurfaceFinish: return "invalid surface finish";
+    case invalidLighting: return "lighting values out of bounds";
     case invalidTransform: return "transform must be finite with a unit quaternion";
     case invalidCollider: return "box half-extents must be finite and positive";
     case missingCollider: return "a rigid body or destructible segment requires a collider";
@@ -173,6 +174,12 @@ bool SceneDocument::setSurfaceFinish(const core::Uuid& id, std::optional<world::
         return false;
     }
     return record(SetSurfaceFinish{id, previous, finish});
+}
+
+bool SceneDocument::setLighting(world::Lighting light)
+{
+    const auto previous = world_->lighting();
+    return previous != light && record(SetLighting{previous, light});
 }
 
 bool SceneDocument::setBoxCollider(const core::Uuid& id, std::optional<world::BoxHalfExtents> box)
@@ -428,6 +435,8 @@ void SceneDocument::apply(const Command& command, bool forward)
         } else if constexpr (std::is_same_v<Edit, SetSurfaceFinish>) {
             checked(world_->setSurfaceFinish(entity(edit.id), forward ? edit.next : edit.previous),
                     "Set scene surface finish");
+        } else if constexpr (std::is_same_v<Edit, SetLighting>) {
+            checked(world_->setLighting(forward ? edit.next : edit.previous), "Set scene lighting");
         } else if constexpr (std::is_same_v<Edit, SetBoxCollider>) {
             checked(world_->setBoxCollider(entity(edit.id), forward ? edit.next : edit.previous),
                     "Set scene box collider");

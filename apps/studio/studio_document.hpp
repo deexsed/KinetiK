@@ -18,6 +18,11 @@
 class StudioDocument final : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(bool playing READ playing NOTIFY playStateChanged)
+    Q_PROPERTY(float sunAzimuth READ sunAzimuth NOTIFY lightingChanged)
+    Q_PROPERTY(float sunElevation READ sunElevation NOTIFY lightingChanged)
+    Q_PROPERTY(float sunIntensity READ sunIntensity NOTIFY lightingChanged)
+    Q_PROPERTY(float ambientLight READ ambientLight NOTIFY lightingChanged)
+    Q_PROPERTY(float exposure READ exposure NOTIFY lightingChanged)
     Q_PROPERTY(bool paused READ paused NOTIFY playStateChanged)
     Q_PROPERTY(qulonglong simulationTick READ simulationTick NOTIFY simulationChanged)
     Q_PROPERTY(int contactCount READ contactCount NOTIFY simulationChanged)
@@ -67,6 +72,8 @@ public:
         KinematicBody = static_cast<int>(kinetik::world::MotionType::kinematic)
     };
     Q_ENUM(BodyMotion)
+    enum LightField { SunAzimuth, SunElevation, SunIntensity, AmbientLight, Exposure };
+    Q_ENUM(LightField)
     explicit StudioDocument(QObject* parent = nullptr);
     ~StudioDocument() override;
     [[nodiscard]] bool playing() const noexcept { return play_ != nullptr; }
@@ -77,6 +84,17 @@ public:
     [[nodiscard]] int runtimeSegmentHealth() const;
     Q_INVOKABLE bool damageSelectedSegment(const QString& expectedId, double amount);
     [[nodiscard]] const kinetik::world::World& displayWorld() const noexcept;
+    // Preview is GUI-thread state only. One committed gesture creates one history entry.
+    [[nodiscard]] kinetik::world::Lighting lighting() const noexcept;
+    [[nodiscard]] float sunAzimuth() const noexcept { return lighting().azimuthDegrees; }
+    [[nodiscard]] float sunElevation() const noexcept { return lighting().elevationDegrees; }
+    [[nodiscard]] float sunIntensity() const noexcept { return lighting().intensity; }
+    [[nodiscard]] float ambientLight() const noexcept { return lighting().ambient; }
+    [[nodiscard]] float exposure() const noexcept { return lighting().exposure; }
+    Q_INVOKABLE bool previewLighting(int field, float value);
+    Q_INVOKABLE void cancelLighting();
+    Q_INVOKABLE bool commitLighting();
+    Q_INVOKABLE bool resetLighting();
     Q_INVOKABLE bool play();
     Q_INVOKABLE bool pause();
     Q_INVOKABLE bool restart();
@@ -180,6 +198,7 @@ public:
     Q_INVOKABLE bool redo();
 
 signals:
+    void lightingChanged();
     void playStateChanged();
     void simulationChanged();
     void segmentDestroyed(const QString& id, qulonglong tick);
@@ -231,6 +250,7 @@ private:
     void setError(QString error);
 
     std::unique_ptr<SceneDocument> document_;
+    std::optional<kinetik::world::Lighting> lightingPreview_;
     std::vector<Row> rows_;
     std::optional<Uuid> selected_;
     QUrl url_;
