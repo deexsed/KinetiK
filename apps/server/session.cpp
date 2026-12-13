@@ -339,7 +339,8 @@ private:
             if (match_->phase() == game::Phase::finished) {
                 const auto [first, second] = match_->scores();
                 std::cout << "match_finished_tick=" << world_.elapsed().count()
-                          << " scores=" << first << ',' << second << std::endl;
+                          << " scores=" << first << ',' << second
+                          << " remaining_ticks=" << match_->remaining().count() << std::endl;
             }
         }
         if (!world_.segmentChanges().empty()) {

@@ -27,10 +27,22 @@ foreach ($mode in 'combat', 'draw') {
             Wait-SessionStage $first 10 'seat=1 waiting=1'
             $second = Start-SessionChild 'team-two' $client @($clientPackage, $endpoint, '2', $mode)
             Wait-SessionStage @($first, $second) 25
-            foreach ($peer in $first, $second) {
+            $observer = Start-SessionChild 'late-observer' $client @($clientPackage, $endpoint, '0', $mode)
+            Wait-SessionStage $observer 10
+            $report = Read-NetworkLog (Join-Path $logs 'server.out')
+            $final = [regex]::Matches($report, '(?m)^match_finished_tick=(\d+) scores=(\d+),(\d+) remaining_ticks=(\d+)\s*$')
+            if ($final.Count -ne 1) { throw 'Expected exactly one authoritative match result' }
+            $fields = $final[0].Groups
+            $score = "$($fields[2].Value):$($fields[3].Value)"
+            if ($score -cne $expectedScore) { throw "Unexpected server score $score" }
+            $generation = if ($mode -eq 'combat') { 1 } else { 0 }
+            $summary.FinalScore = $score
+            $summary.RemainingTicks = [int] $fields[4].Value
+            foreach ($peer in $first, $second, $observer) {
                 $result = Read-SessionOutput $peer
-                if (-not $result.Contains("score=$expectedScore ")) {
-                    throw "$($peer.Role) did not report the expected final score $expectedScore"
+                if (!$result.Contains("score=$score ") -or
+                    !$result.Contains("remaining_ticks=$($summary.RemainingTicks) generation=$generation ")) {
+                    throw "$($peer.Role) disagrees with the server result or destruction state"
                 }
             }
         }

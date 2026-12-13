@@ -28,8 +28,11 @@ function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFix
             ($entity.components | Where-Object type -eq 'kinetik.mesh').finish = 'chalk'
         }
     } else {
-        # Move both destructible gates away from the two chassis and their spawn points.
-        $scene.entities[2].components[0].position = @(-7, 1, -24)
+        # Leave 5 cm clearance on either side of the gate between the two hulls.
+        # The second gate stays outside the interaction area for the entire match.
+        $scene.entities[1].components[0].position[2] = 3.8
+        $scene.entities[2].components[0].position = @(0, 1, 5.4)
+        $scene.entities[2].components[0].scale[2] = 0.1
         $scene.entities[3].components[0].position = @(7, 1, -24)
     }
     $scene | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $source -Encoding utf8NoBOM

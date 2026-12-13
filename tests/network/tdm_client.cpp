@@ -27,15 +27,20 @@ void require(bool condition, const char* message)
     }
 }
 
-void run(const std::filesystem::path& package, const char* endpoint, NetworkId seat, bool draw)
+void run(const std::filesystem::path& package, const char* endpoint, NetworkId seat, std::string_view scenario)
 {
     const auto map = serialization::readMapPackage(package / "manifest.kmap");
+    const bool draw = scenario == "draw";
+    const bool arena = scenario != "hud";
+    const bool late = seat == 0;
+    require(!arena || map.entityIds.size() >= 4, "Missing arena gates");
     Client client{map, endpoint, seat};
     const auto deadline = Clock::now() + 20s;
     unsigned postMatchInputs{};
     std::uint64_t sequence{};
     std::optional<std::uint64_t> finishedTick;
     bool waiting{}, playing{}, damaged{}, killed{}, respawned{};
+    bool gateOpened{};
     auto nextInteract = Clock::now();
     constexpr auto second = std::chrono::duration_cast<core::SimulationTicks>(1s).count();
     const auto initialTicks = second * (draw ? 2 : 15);
@@ -65,6 +70,27 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
                     attacker.life == 0,
                 "Unexpected team assignment or health loss of the idle or attacking vehicle");
 
+        if (arena) {
+            const bool open = client.destroyed(map.entityIds[2]);
+            require(!client.destroyed(map.entityIds[3]) && client.generation() == (open ? 1u : 0u) &&
+                        frame.generation <= client.generation(), "Destruction state disagrees with the gates");
+            if (draw || match.phase == MatchPhase::waiting) {
+                require(!open, "Gate was destroyed without a playing driver");
+            }
+            if (frame.generation == 0) {
+                require(target.health == 100 && match.scores[0] == 0, "Contact bypassed the closed gate");
+            } else if (!gateOpened) {
+                if (!late) {
+                    require(match.phase == MatchPhase::playing && target.health == 100 && match.scores[0] == 0,
+                            "Opening the gate changed health or awarded a point");
+                }
+                gateOpened = true;
+            }
+        }
+        if (late) {
+            require(match.phase == MatchPhase::finished && frame.processed == 0,
+                    "Late observer missed the final state or inherited driver commands");
+        }
         if (draw) {
             require(target.health == 100 && target.respawnTicks == 0 && target.life == 0 && match.scores == expected,
                     "A passive match dealt damage or changed the score");
@@ -106,12 +132,12 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
             continue;
         }
 
-        require(match.phase == MatchPhase::finished && playing && match.scores == expected,
+        require(match.phase == MatchPhase::finished && (playing || late) && match.scores == expected,
                 "TDM ended in an unexpected state or the final score changed");
         if (draw) {
             require(match.remainingTicks == 0, "The scoreless match ended before its time limit");
         } else {
-            require(damaged && killed && respawned && match.remainingTicks > 0,
+            require((late || (damaged && killed && respawned)) && match.remainingTicks > 0 && (!arena || gateOpened),
                     "The score limit did not finish combat after damage, a kill and a respawn");
             require(target.health == 0 && target.life == 1, "The final kill changed the replicated respawn count");
         }
@@ -119,7 +145,12 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
             finishedTick = frame.tick;
         }
         if (frame.tick - *finishedTick >= second && (seat != 1 || draw || postMatchInputs >= 2)) {
-            std::cout << "seat=" << seat << " score=" << expected[0] << ':' << expected[1] << " draw=" << draw
+            const auto scores = match.scores;
+            const auto remaining = match.remainingTicks;
+            const auto generation = frame.generation;
+            require(client.leave(), "Server did not release the TDM peer");
+            std::cout << "seat=" << seat << " score=" << scores[0] << ':' << scores[1] << " draw=" << draw
+                      << " remaining_ticks=" << remaining << " generation=" << generation
                       << " damaged=" << damaged << " killed=" << killed << " respawned=" << respawned
                       << " post_match_inputs=" << postMatchInputs << " result=passed\n";
             return;
@@ -136,13 +167,14 @@ int wmain(int argc, wchar_t** argv) try
 int main(int argc, char** argv) try
 #endif
 {
-    require(argc == 5, "Usage: kinetik-tdm-client <package> <endpoint> <1|2> <combat|draw>");
+    require(argc == 5, "Usage: kinetik-tdm-client <package> <endpoint> <0|1|2> <combat|draw|hud>");
     const auto endpoint = asciiArgument(argv[2]);
     const auto role = asciiArgument(argv[3]);
     const auto scenario = asciiArgument(argv[4]);
-    require((role == "1" || role == "2") && (scenario == "combat" || scenario == "draw"),
+    require(((role == "0" || role == "1" || role == "2") && (scenario == "combat" || scenario == "draw")) ||
+                (role == "1" && scenario == "hud"),
             "Unknown TDM seat or scenario");
-    run(std::filesystem::path{argv[1]}, endpoint.c_str(), role == "1" ? 1u : 2u, scenario == "draw");
+    run(std::filesystem::path{argv[1]}, endpoint.c_str(), static_cast<NetworkId>(role.front() - '0'), scenario);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

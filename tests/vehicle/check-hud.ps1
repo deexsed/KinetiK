@@ -270,7 +270,7 @@ Invoke-NetworkSession $BuildDirectory $packages $stage $Port '' $false -ClientFi
         $options = $arguments + @('--map', $clientPackage, '--connect', $endpoint, '--vehicle', '2')
         $viewer = Start-SessionChild 'team-two' $sandbox $options
         Wait-SessionStage $viewer 30 'network_frame_ready=1'
-        $driver = Start-SessionChild 'team-one' $client @($clientPackage, $endpoint, '1', 'combat')
+        $driver = Start-SessionChild 'team-one' $client @($clientPackage, $endpoint, '1', 'hud')
         $checks = [ordered]@{
             damaged = 'Team 1 0 - 0 Team 2 .+ You: Team 2 \| HP 50$'
             respawn = 'Team 1 1 - 0 Team 2 .+ HP 0 \| Respawn in 1s$'
