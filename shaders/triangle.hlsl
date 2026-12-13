@@ -64,18 +64,10 @@ struct SolidModel
 
 [[vk::push_constant]] ConstantBuffer<SolidModel> Solid;
 
-struct SceneMaterial
-{
-    float4 BaseColor;
-    float4 EmissiveMetallic;
-    float4 RoughnessNormal;
-};
-[[vk::binding(0, 0)]] ConstantBuffer<SceneMaterial> Material;
-[[vk::binding(1, 0)]] Texture2D<float4> BaseTexture;
+#include "mesh_base.hlsli"
 [[vk::binding(2, 0)]] Texture2D<float4> MetallicRoughnessTexture;
 [[vk::binding(3, 0)]] Texture2D<float4> NormalTexture;
 [[vk::binding(4, 0)]] Texture2D<float4> EmissiveTexture;
-[[vk::binding(5, 0)]] SamplerState BaseSampler;
 [[vk::binding(6, 0)]] SamplerState MetallicRoughnessSampler;
 [[vk::binding(7, 0)]] SamplerState NormalSampler;
 [[vk::binding(8, 0)]] SamplerState EmissiveSampler;
@@ -145,9 +137,10 @@ float sunlight(float3 position)
     return lerp(visibility / 9.0, 1.0, smoothstep(0.9, 1.0, edge));
 }
 
-float4 PSSolid(SolidVertexOutput input) : SV_Target0
+float4 PSSolid(SolidVertexOutput input, out uint coverage : SV_Coverage) : SV_Target0
 {
-    const float3 base = BaseTexture.Sample(BaseSampler, input.UV).rgb * Material.BaseColor.rgb;
+    const float4 surface = sampleBase(input.UV, coverage);
+    const float3 base = surface.rgb;
     const float2 metallicRoughness = MetallicRoughnessTexture.Sample(MetallicRoughnessSampler, input.UV).bg;
     const float metallic = metallicRoughness.x * Material.EmissiveMetallic.w;
     const float roughness = max(0.08, metallicRoughness.y * Material.RoughnessNormal.x);
@@ -184,6 +177,6 @@ float4 PSSolid(SolidVertexOutput input) : SV_Target0
     const float3 specular = distribution * geometry * fresnel / max(4.0 * nDotL * nDotV, 1e-5);
     const float3 diffuse = base * (1.0 - metallic) * (1.0 - fresnel) / 3.14159265;
     const float irradiance = nDotL * Solid.Sun.w * sunlight(input.LightPosition);
-    return float4(base * Solid.TowardCamera.w + (diffuse + specular) * irradiance + emissive, 1.0);
+    return float4(base * Solid.TowardCamera.w + (diffuse + specular) * irradiance + emissive, surface.a);
 }
 #endif

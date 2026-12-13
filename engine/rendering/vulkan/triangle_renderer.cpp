@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -32,6 +33,7 @@ namespace {
 using Float4 = std::array<float, 4>;
 
 using Vertex = serialization::MeshVertex;
+using serialization::AlphaMode;
 static_assert(offsetof(Vertex, position) == 0 && offsetof(Vertex, texcoord) == 12 &&
               offsetof(Vertex, normal) == 20 && offsetof(Vertex, tangent) == 32 && sizeof(Vertex) == 48);
 
@@ -272,10 +274,14 @@ vk::UniquePipeline createTonePipeline(PipelineCache& cache, vk::RenderPass pass,
         &samples, nullptr, &blend, &dynamic, layout, pass, 1});
 }
 
+enum class MeshPass { demo, solid, blend };
+
 vk::UniquePipeline createMeshPipeline(PipelineCache& cache, vk::RenderPass renderPass, vk::PipelineLayout layout,
                                       vk::SampleCountFlagBits sampleCount,
-                                      const std::filesystem::path& resourceDirectory, bool textured)
+                                      const std::filesystem::path& resourceDirectory, MeshPass pass)
 {
+    const bool textured = pass == MeshPass::demo;
+    const bool transparent = pass == MeshPass::blend;
     const auto device = cache.device();
     const auto vertex = detail::loadShader(device, resourceDirectory,
                                           textured ? "triangle-lit.vs.spv" : "triangle-solid.vs.spv");
@@ -305,10 +311,18 @@ vk::UniquePipeline createMeshPipeline(PipelineCache& cache, vk::RenderPass rende
         {}, false, false, vk::PolygonMode::eFill, vk::CullModeFlagBits::eNone,
         vk::FrontFace::eCounterClockwise, false, 0.0f, 0.0f, 0.0f, 1.0f};
     const vk::PipelineMultisampleStateCreateInfo samples{{}, sampleCount};
-    const vk::PipelineDepthStencilStateCreateInfo depth{{}, true, true, vk::CompareOp::eLess};
+    const vk::PipelineDepthStencilStateCreateInfo depth{{}, true, !transparent, vk::CompareOp::eLess};
     vk::PipelineColorBlendAttachmentState blendAttachment{};
+    // The scene is composited over an opaque background. Keep its cleared alpha
+    // for Qt even if an OPAQUE glTF supplies zero alpha in its base texture.
     blendAttachment.colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
-                                     vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+                                     vk::ColorComponentFlagBits::eB;
+    if (transparent) {
+        blendAttachment.blendEnable = true;
+        blendAttachment.srcColorBlendFactor = vk::BlendFactor::eSrcAlpha;
+        blendAttachment.dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha;
+        blendAttachment.colorBlendOp = vk::BlendOp::eAdd;
+    }
     const vk::PipelineColorBlendStateCreateInfo blend{{}, false, vk::LogicOp::eCopy, blendAttachment};
     const std::array states{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
     const vk::PipelineDynamicStateCreateInfo dynamic{{}, states};
@@ -349,11 +363,35 @@ struct detail::SolidMaterials {
 };
 
 struct detail::SolidMesh {
-    SolidMesh(vk::PhysicalDevice adapter, vk::Device device, const serialization::Mesh& mesh)
+    struct BlendedPrimitive {
+        std::size_t index;
+        std::array<double, 3> centre;
+    };
+
+    SolidMesh(vk::PhysicalDevice adapter, vk::Device device, const serialization::Mesh& mesh,
+              std::span<const serialization::MeshMaterial> sourceMaterials)
         : geometry{adapter, device, mesh},
           bounds{mesh.vertices[mesh.indices.front()].position, mesh.vertices[mesh.indices.front()].position}
     {
-        for (const auto& primitive : mesh.primitives) {
+        for (const auto& material : sourceMaterials) {
+            modes.push_back(material.alphaMode);
+        }
+        for (std::size_t i = 0; i < mesh.primitives.size(); ++i) {
+            const auto& primitive = mesh.primitives[i];
+            const auto mode = alphaMode(primitive);
+            hasAlpha |= mode != AlphaMode::opaque;
+            if (mode == AlphaMode::blend) {
+                const auto& start = mesh.vertices[mesh.indices[primitive.firstIndex]].position;
+                MeshBounds box{start, start};
+                for (auto index : std::span{mesh.indices}.subspan(primitive.firstIndex, primitive.indexCount)) {
+                    box.include(mesh.vertices[index].position);
+                }
+                BlendedPrimitive entry{i, {}};
+                for (int axis = 0; axis < 3; ++axis) {
+                    entry.centre[axis] = std::midpoint(box.minimum[axis], box.maximum[axis]);
+                }
+                blended.push_back(entry);
+            }
             const auto& counts = primitive.lodIndexCounts;
             maxLevel = std::max(maxLevel, static_cast<unsigned>(std::ranges::count_if(
                 counts, [](auto count) { return count != 0; })));
@@ -363,9 +401,18 @@ struct detail::SolidMesh {
         }
     }
 
+    [[nodiscard]] AlphaMode alphaMode(const serialization::MeshPrimitive& primitive) const noexcept
+    {
+        return primitive.materialSlot == serialization::noMeshMaterial
+            ? AlphaMode::opaque : modes[primitive.materialSlot];
+    }
+
     TriangleGeometry geometry;
     MeshBounds bounds;
     unsigned maxLevel{};
+    bool hasAlpha{};
+    std::vector<AlphaMode> modes;
+    std::vector<BlendedPrimitive> blended;
     SolidMaterials materials;
 };
 
@@ -484,7 +531,7 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, PipelineCache& ca
     }
 
     pipelineLayout_ = device.createPipelineLayoutUnique({{}, *materialLayout_, pushConstants});
-    pipeline_ = createMeshPipeline(cache, *renderPass_, *pipelineLayout_, samples_, resourceDirectory_, true);
+    pipeline_ = createMeshPipeline(cache, *renderPass_, *pipelineLayout_, samples_, resourceDirectory_, MeshPass::demo);
 }
 
 TriangleRenderer::~TriangleRenderer() = default;
@@ -540,7 +587,7 @@ std::unique_ptr<detail::SolidMesh> TriangleRenderer::uploadSolidMesh(const Solid
     if (source.materials.size() > serialization::maxMeshPrimitives) {
         throw std::invalid_argument{"Mesh material table exceeds the primitive limit"};
     }
-    auto result = std::make_unique<detail::SolidMesh>(adapter_, device_, mesh);
+    auto result = std::make_unique<detail::SolidMesh>(adapter_, device_, mesh, source.materials);
     result->materials = uploadMaterials(source.materials, source.textures, uploads);
     return result;
 }
@@ -570,7 +617,8 @@ detail::SolidMaterials TriangleRenderer::uploadMaterials(std::span<const seriali
         const MaterialConstants factors{material.baseColor,
             {material.emissive[0], material.emissive[1], material.emissive[2], material.metallic},
             {material.roughness, material.normalScale,
-             material.textures[static_cast<std::size_t>(serialization::TextureRole::normal)] ? 1.0f : 0.0f, 0}};
+             material.textures[static_cast<std::size_t>(serialization::TextureRole::normal)] ? 1.0f : 0.0f,
+             material.alphaMode == AlphaMode::mask ? material.alphaCutoff : 0.0f}};
         const auto& uniform = result.uniforms.emplace_back(std::make_unique<detail::HostBuffer>(
             adapter_, device_, vk::BufferUsageFlagBits::eUniformBuffer, &factors, sizeof(factors)));
         const vk::DescriptorBufferInfo buffer{*uniform->buffer, 0, sizeof(factors)};
@@ -618,11 +666,13 @@ void TriangleRenderer::ensureSolidPipeline()
             bindings[1 + materialTextureCount + slot] = {1 + materialTextureCount + slot, samplerType, 1, fragmentStage};
         }
         auto materialLayout = device_.createDescriptorSetLayoutUnique({{}, bindings});
-        auto shadows = std::make_unique<detail::ShadowPass>(adapter_, cache_, resourceDirectory_, quality_.shadowResolution);
+        auto shadows = std::make_unique<detail::ShadowPass>(adapter_, cache_, resourceDirectory_,
+                                                           quality_.shadowResolution, *materialLayout);
         const std::array layouts{*materialLayout, shadows->layout()};
         const vk::PipelineLayoutCreateInfo layoutInfo{{}, layouts, solidPushConstants};
         auto layout = device_.createPipelineLayoutUnique(layoutInfo);
-        auto pipeline = createMeshPipeline(cache_, *renderPass_, *layout, samples_, resourceDirectory_, false);
+        auto pipeline = createMeshPipeline(cache_, *renderPass_, *layout, samples_, resourceDirectory_, MeshPass::solid);
+        auto blend = createMeshPipeline(cache_, *renderPass_, *layout, samples_, resourceDirectory_, MeshPass::blend);
         constexpr std::array white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
         neutralTexture_ = std::make_unique<ColorTexture>(adapter_, device_, queue_, queueFamily_, white);
         solidMaterialLayout_ = std::move(materialLayout);
@@ -636,6 +686,7 @@ void TriangleRenderer::ensureSolidPipeline()
         sharedMaterials_ = std::make_unique<detail::SolidMaterials>(uploadMaterials(shared, {}, uploads));
         solidPipelineLayout_ = std::move(layout);
         solidPipeline_ = std::move(pipeline);
+        blendPipeline_ = std::move(blend);
     }
 }
 
@@ -694,6 +745,15 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
         unsigned level;
     };
     std::vector<SolidDraw> solidDraws, shadowDraws;
+    struct BlendDraw {
+        const detail::SolidMesh* mesh;
+        std::size_t primitive;
+        std::size_t page;
+        std::uint32_t first;
+        unsigned level;
+        double depth;
+    };
+    std::vector<BlendDraw> blendDraws;
     std::vector<SolidTransform> transforms;
     const auto append = [&](const detail::SolidMesh& mesh, const SolidTransform& transform, vk::DescriptorSet finish) {
         const bool visible = !mesh.bounds.outsideFrustum(transform.clipFromModel);
@@ -711,8 +771,19 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
             }
             ++draws.back().count;
         };
-        if (caster) batch(shadowDraws, {});
+        if (caster) batch(shadowDraws, mesh.hasAlpha ? finish : vk::DescriptorSet{});
         if (visible) {
+            if (!finish) {
+                if (mesh.blended.size() > (1u << 20) - blendDraws.size()) {
+                    throw std::length_error{"Too many visible transparent primitives"};
+                }
+                const auto& m = transform.clipFromModel;
+                for (const auto& [index, centre] : mesh.blended) {
+                    // Clip Z increases with camera distance for both supported projections.
+                    const auto depth = m[2] * centre[0] + m[6] * centre[1] + m[10] * centre[2] + m[14];
+                    blendDraws.push_back({&mesh, index, page, first, level, depth});
+                }
+            }
             batch(solidDraws, finish);
             ++stats.instances;
         }
@@ -751,6 +822,8 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
         }
     }
 
+    std::stable_sort(blendDraws.begin(), blendDraws.end(),
+                     [](const auto& a, const auto& b) { return a.depth > b.depth; });
     auto remaining = std::span{transforms};
     for (std::size_t page = 0; !remaining.empty(); ++page) {
         if (page == instancePages_.size()) {
@@ -764,6 +837,7 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
 
     if (!solidDraws.empty()) {
         shadows_->begin(commands);
+        vk::DescriptorSet boundMask{};
         std::size_t bound = instancePages_.size();
         for (const auto& draw : shadowDraws) {
             if (bound != draw.page) {
@@ -773,6 +847,14 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
             const auto& geometry = draw.mesh.geometry;
             geometry.bind(commands);
             for (const auto& primitive : geometry.primitives) {
+                const auto mode = draw.finish ? AlphaMode::opaque : draw.mesh.alphaMode(primitive);
+                if (mode == AlphaMode::blend) continue;
+                const auto mask = mode == AlphaMode::mask
+                    ? draw.mesh.materials.sets[primitive.materialSlot] : vk::DescriptorSet{};
+                if (mask != boundMask) {
+                    shadows_->bindCaster(commands, mask);
+                    boundMask = mask;
+                }
                 const auto range = primitive.range(draw.level);
                 commands.drawIndexed(range.indexCount, draw.count, range.firstIndex, 0, draw.first);
                 ++stats.shadowDraws;
@@ -820,24 +902,37 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
         const auto shadowSet = shadows_->set();
         commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *solidPipelineLayout_, 1, shadowSet, {});
         std::size_t bound = instancePages_.size();
-        for (const auto& draw : solidDraws) {
-            if (bound != draw.page) {
-                bound = draw.page;
-                commands.bindVertexBuffers(1, *instancePages_[draw.page]->buffer, vk::DeviceSize{0});
+        const auto bindGeometry = [&](const auto& mesh, std::size_t page) {
+            if (bound != page) {
+                bound = page;
+                commands.bindVertexBuffers(1, *instancePages_[page]->buffer, vk::DeviceSize{0});
             }
-            const auto& geometry = draw.mesh.geometry;
-            geometry.bind(commands);
-            for (const auto& primitive : geometry.primitives) {
+            mesh.geometry.bind(commands);
+        };
+        const auto issue = [&](vk::DescriptorSet set, const auto& range, std::uint32_t count, std::uint32_t first) {
+            commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *solidPipelineLayout_, 0, set, {});
+            commands.drawIndexed(range.indexCount, count, range.firstIndex, 0, first);
+            ++stats.draws;
+            stats.triangles += std::uint64_t{range.indexCount / 3} * count;
+        };
+        for (const auto& draw : solidDraws) {
+            bindGeometry(draw.mesh, draw.page);
+            for (const auto& primitive : draw.mesh.geometry.primitives) {
                 auto set = draw.finish;
                 if (!set) {
+                    if (draw.mesh.alphaMode(primitive) == AlphaMode::blend) continue;
                     set = primitive.materialSlot == serialization::noMeshMaterial
                         ? sharedMaterials_->sets.back() : draw.mesh.materials.sets[primitive.materialSlot];
                 }
-                commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *solidPipelineLayout_, 0, set, {});
-                const auto range = primitive.range(draw.level);
-                commands.drawIndexed(range.indexCount, draw.count, range.firstIndex, 0, draw.first);
-                ++stats.draws;
-                stats.triangles += std::uint64_t{range.indexCount / 3} * draw.count;
+                issue(set, primitive.range(draw.level), draw.count, draw.first);
+            }
+        }
+        if (!blendDraws.empty()) {
+            commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *blendPipeline_);
+            for (const auto& draw : blendDraws) {
+                bindGeometry(*draw.mesh, draw.page);
+                const auto& primitive = draw.mesh->geometry.primitives[draw.primitive];
+                issue(draw.mesh->materials.sets[primitive.materialSlot], primitive.range(draw.level), 1, draw.first);
             }
         }
     }

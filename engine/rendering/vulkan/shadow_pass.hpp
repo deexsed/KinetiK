@@ -20,7 +20,7 @@ public:
     // Resolution is in texels. Throws for invalid extents, unsupported D32
     // comparison sampling, shader errors or Vulkan resource creation failures.
     ShadowPass(vk::PhysicalDevice adapter, PipelineCache& cache, const std::filesystem::path& resourceDirectory,
-               std::uint32_t resolution);
+               std::uint32_t resolution, vk::DescriptorSetLayout materialLayout);
     ShadowPass(const ShadowPass&) = delete;
     ShadowPass& operator=(const ShadowPass&) = delete;
 
@@ -31,6 +31,8 @@ public:
     // Record outside any other render pass. Between begin and end, bind
     // MeshVertex data at binding 0 and per-instance light transforms at 1.
     void begin(vk::CommandBuffer commands) const;
+    // A null descriptor selects the depth-only pipeline for opaque casters.
+    void bindCaster(vk::CommandBuffer commands, vk::DescriptorSet mask) const;
     void end(vk::CommandBuffer commands) const;
 
 private:
@@ -46,6 +48,7 @@ private:
     vk::UniqueFramebuffer framebuffer_;
     vk::UniquePipelineLayout pipelineLayout_;
     vk::UniquePipeline pipeline_;
+    vk::UniquePipeline maskedPipeline_;
 };
 
 } // namespace kinetik::rendering::detail

@@ -122,7 +122,7 @@ public:
     TriangleRenderer(const TriangleRenderer&) = delete;
     TriangleRenderer& operator=(const TriangleRenderer&) = delete;
 
-    // Uploads an opaque mesh with its material and KTX2 tables at the world origin.
+    // Uploads a mesh with its material and KTX2 tables at the world origin.
     // Passing nullptr clears the mesh. Inputs are borrowed only for this call.
     // Finish all recordings using the previous mesh before replacing or clearing it.
     // Invalid material data and GPU resource failures throw and leave the old mesh in place.
@@ -143,6 +143,8 @@ public:
     [[nodiscard]] TriangleFramebuffer framebuffer(vk::ImageView view, vk::Extent2D extent) const;
     void record(vk::CommandBuffer commands, const TriangleFramebuffer& target, vk::Extent2D extent,
                 std::span<const DebugVertex> debugVertices = {}) const;
+    // The blend queue is bounded to 1,048,576 visible primitive instances.
+    // Exceeding this limit throws std::length_error before recording commands.
     SolidDrawStats record(vk::CommandBuffer commands, const TriangleFramebuffer& target, vk::Extent2D extent,
                 const std::array<float, 16>& clipFromWorld, std::span<const DebugVertex> debugVertices,
                 std::span<const SolidMeshInstance> instances = {},
@@ -184,6 +186,7 @@ private:
     std::unique_ptr<detail::ShadowPass> shadows_;
     vk::UniquePipelineLayout solidPipelineLayout_;
     vk::UniquePipeline solidPipeline_;
+    vk::UniquePipeline blendPipeline_;
     std::unique_ptr<ColorTexture> neutralTexture_;
     std::unique_ptr<detail::SolidMaterials> sharedMaterials_;
     std::unique_ptr<detail::SolidMesh> solidMesh_;

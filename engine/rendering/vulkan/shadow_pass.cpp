@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <span>
 #include <stdexcept>
 
 namespace kinetik::rendering::detail {
@@ -60,7 +61,7 @@ vk::UniqueRenderPass createDepthPass(vk::Device device)
 } // namespace
 
 ShadowPass::ShadowPass(vk::PhysicalDevice adapter, PipelineCache& cache, const std::filesystem::path& resourceDirectory,
-                       std::uint32_t resolution)
+                       std::uint32_t resolution, vk::DescriptorSetLayout materialLayout)
     : extent_{resolution, resolution}
 {
     const auto device = cache.device();
@@ -97,19 +98,21 @@ ShadowPass::ShadowPass(vk::PhysicalDevice adapter, PipelineCache& cache, const s
 
     pass_ = createDepthPass(device);
     framebuffer_ = device.createFramebufferUnique({{}, *pass_, *view_, resolution, resolution, 1});
-    pipelineLayout_ = device.createPipelineLayoutUnique({});
+    pipelineLayout_ = device.createPipelineLayoutUnique({{}, materialLayout});
     const auto vertex = loadShader(device, resourceDirectory, "shadow.vs.spv");
     const vk::PipelineShaderStageCreateInfo stage{{}, vk::ShaderStageFlagBits::eVertex, *vertex, "VSMain"};
     using serialization::MeshVertex;
     const std::array bindings{
         vk::VertexInputBindingDescription{0, sizeof(MeshVertex), vk::VertexInputRate::eVertex},
         vk::VertexInputBindingDescription{1, instanceStride, vk::VertexInputRate::eInstance}};
-    std::array<vk::VertexInputAttributeDescription, 5> attributes{};
+    std::array<vk::VertexInputAttributeDescription, 6> attributes{};
     attributes[0] = {0, 0, vk::Format::eR32G32B32Sfloat, offsetof(MeshVertex, position)};
     for (std::uint32_t i = 0; i < 4; ++i) {
         attributes[i + 1] = {i + 1, 1, vk::Format::eR32G32B32A32Sfloat, lightMatrixOffset + i * 16};
     }
-    const vk::PipelineVertexInputStateCreateInfo input{{}, bindings, attributes};
+    attributes[5] = {5, 0, vk::Format::eR32G32Sfloat, offsetof(MeshVertex, texcoord)};
+    const auto opaqueAttributes = std::span{attributes}.first(5);
+    const vk::PipelineVertexInputStateCreateInfo input{{}, bindings, opaqueAttributes};
     const vk::PipelineInputAssemblyStateCreateInfo assembly{{}, vk::PrimitiveTopology::eTriangleList};
     const auto side = static_cast<float>(resolution);
     const vk::Viewport viewport{0, 0, side, side, 0, 1};
@@ -124,13 +127,30 @@ ShadowPass::ShadowPass(vk::PhysicalDevice adapter, PipelineCache& cache, const s
     const vk::PipelineDepthStencilStateCreateInfo depth{{}, true, true, vk::CompareOp::eLess};
     pipeline_ = cache.create({{}, stage, &input, &assembly, nullptr, &viewportState, &raster,
              &multisample, &depth, nullptr, nullptr, *pipelineLayout_, *pass_});
+    const auto maskVertex = loadShader(device, resourceDirectory, "shadow-mask.vs.spv");
+    const auto maskFragment = loadShader(device, resourceDirectory, "shadow-mask.ps.spv");
+    const std::array stages{
+        vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eVertex, *maskVertex, "VSMask"},
+        vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eFragment, *maskFragment, "PSMask"}};
+    const vk::PipelineVertexInputStateCreateInfo maskedInput{{}, bindings, attributes};
+    maskedPipeline_ = cache.create({{}, stages, &maskedInput, &assembly, nullptr, &viewportState, &raster,
+                                    &multisample, &depth, nullptr, nullptr, *pipelineLayout_, *pass_});
 }
 
 void ShadowPass::begin(vk::CommandBuffer commands) const
 {
     const vk::ClearValue clear{vk::ClearDepthStencilValue{1.0f, 0}};
     commands.beginRenderPass({*pass_, *framebuffer_, {{}, extent_}, clear}, vk::SubpassContents::eInline);
-    commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline_);
+    bindCaster(commands, {});
+}
+
+void ShadowPass::bindCaster(vk::CommandBuffer commands, vk::DescriptorSet mask) const
+{
+    constexpr auto point = vk::PipelineBindPoint::eGraphics;
+    commands.bindPipeline(point, mask ? *maskedPipeline_ : *pipeline_);
+    if (mask) {
+        commands.bindDescriptorSets(point, *pipelineLayout_, 0, mask, {});
+    }
 }
 
 void ShadowPass::end(vk::CommandBuffer commands) const
