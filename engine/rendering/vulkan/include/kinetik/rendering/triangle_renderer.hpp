@@ -95,6 +95,8 @@ struct SolidMeshInstance {
     std::array<double, 16> worldFromModel;
     // Replaces every primitive's material for this instance only. Null keeps the authored materials.
     std::optional<world::SurfaceFinish> finish = std::nullopt;
+    // Linear RGBA in [0, 1]. Alpha is the tint weight, independent of material opacity.
+    std::array<float, 4> albedoTint{};
 };
 
 // Counts for solid geometry recorded in one frame, after culling and batching.

@@ -86,6 +86,7 @@ struct SolidVertexOutput
     [[vk::location(4)]] nointerpolation float3 NormalY : TEXCOORD2;
     [[vk::location(5)]] nointerpolation float3 NormalZ : TEXCOORD3;
     [[vk::location(6)]] float3 LightPosition : TEXCOORD4;
+    [[vk::location(7)]] nointerpolation float4 AlbedoTint : TEXCOORD5;
 };
 
 SolidVertexOutput VSSolid([[vk::location(0)]] float3 position : POSITION,
@@ -102,7 +103,8 @@ SolidVertexOutput VSSolid([[vk::location(0)]] float3 position : POSITION,
                          [[vk::location(11)]] float4 lightX : TEXCOORD8,
                          [[vk::location(12)]] float4 lightY : TEXCOORD9,
                          [[vk::location(13)]] float4 lightZ : TEXCOORD10,
-                         [[vk::location(14)]] float4 lightW : TEXCOORD11)
+                         [[vk::location(14)]] float4 lightW : TEXCOORD11,
+                         [[vk::location(15)]] float4 albedoTint : TEXCOORD12)
 {
     SolidVertexOutput output;
     output.Position = clipX * position.x + clipY * position.y + clipZ * position.z + clipW;
@@ -113,6 +115,7 @@ SolidVertexOutput VSSolid([[vk::location(0)]] float3 position : POSITION,
     output.UV = uv;
     output.Normal = normal;
     output.Tangent = tangent;
+    output.AlbedoTint = albedoTint;
     return output;
 }
 
@@ -142,7 +145,10 @@ float sunlight(float3 position)
 float4 PSSolid(SolidVertexOutput input, out uint coverage : SV_Coverage) : SV_Target0
 {
     const float4 surface = sampleBase(input.UV, coverage);
-    const float3 base = surface.rgb;
+    const float luminance = dot(surface.rgb, float3(0.2126, 0.7152, 0.0722));
+    const float3 base = input.AlbedoTint.a > 0.0
+        ? lerp(surface.rgb, input.AlbedoTint.rgb * (0.5 + 0.5 * luminance), input.AlbedoTint.a)
+        : surface.rgb;
     const float3 orm = MetallicRoughnessTexture.Sample(MetallicRoughnessSampler, input.UV).rgb;
     float visibility = orm.r;
     [branch] if (Material.Occlusion.y > 0.0 && Material.Occlusion.x > 0.0)

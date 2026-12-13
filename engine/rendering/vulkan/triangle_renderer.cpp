@@ -56,10 +56,12 @@ struct SolidTransform {
     std::array<float, 16> clipFromModel;
     std::array<Float4, 3> normalFromModel;
     std::array<float, 16> lightFromModel;
+    Float4 albedoTint;
 };
 static_assert(offsetof(SolidTransform, clipFromModel) == 0);
 static_assert(offsetof(SolidTransform, normalFromModel) == 64);
 static_assert(offsetof(SolidTransform, lightFromModel) == detail::ShadowPass::lightMatrixOffset);
+static_assert(offsetof(SolidTransform, albedoTint) == 176);
 static_assert(sizeof(SolidTransform) == detail::ShadowPass::instanceStride);
 constexpr std::uint32_t pageCapacity = 512;
 
@@ -105,15 +107,20 @@ constexpr auto depthUsage = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk
 
 SolidTransform solidTransform(const std::array<float, 16>& clipFromWorld,
                               const std::array<float, 16>& lightFromWorld,
-                              const std::array<double, 16>& worldFromModel)
+                              const std::array<double, 16>& worldFromModel,
+                              const Float4& albedoTint = {})
 {
     if (!std::ranges::all_of(worldFromModel, [](double value) { return std::isfinite(value); }) ||
         worldFromModel[3] != 0.0 || worldFromModel[7] != 0.0 || worldFromModel[11] != 0.0 ||
         worldFromModel[15] != 1.0) {
         throw std::invalid_argument{"Solid mesh instance requires a finite affine transform"};
     }
+    if (!std::ranges::all_of(albedoTint, [](float channel) { return channel >= 0.0f && channel <= 1.0f; })) {
+        throw std::invalid_argument{"Solid mesh instance requires a finite albedo tint in [0, 1]"};
+    }
 
     SolidTransform result{};
+    result.albedoTint = albedoTint;
     for (std::size_t column = 0; column < 4; ++column) {
         for (std::size_t row = 0; row < 4; ++row) {
             double value = 0.0;
@@ -244,7 +251,7 @@ vk::UniquePipeline createMeshPipeline(PipelineCache& cache, vk::RenderPass rende
     const std::array bindings{
         vk::VertexInputBindingDescription{0, sizeof(Vertex), vk::VertexInputRate::eVertex},
         vk::VertexInputBindingDescription{1, sizeof(SolidTransform), vk::VertexInputRate::eInstance}};
-    std::array<vk::VertexInputAttributeDescription, 15> attributes{
+    std::array<vk::VertexInputAttributeDescription, 16> attributes{
         vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
         vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)},
         vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, texcoord)},
@@ -832,7 +839,8 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
                 }
                 finish = sharedMaterials_->sets[static_cast<std::size_t>(*instance.finish)];
             }
-            const auto transform = solidTransform(clipFromWorld, sun.clipFromWorld, instance.worldFromModel);
+            const auto transform = solidTransform(clipFromWorld, sun.clipFromWorld, instance.worldFromModel,
+                                                  instance.albedoTint);
             if (append(*solidScene_[instance.meshIndex], transform, finish) && previous != instance.meshIndex) {
                 previous = instance.meshIndex;
                 ++stats.meshes;

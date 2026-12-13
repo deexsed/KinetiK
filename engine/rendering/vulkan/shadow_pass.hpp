@@ -14,7 +14,7 @@ namespace kinetik::rendering::detail {
 // alive until those submissions complete.
 class ShadowPass final {
 public:
-    static constexpr std::uint32_t instanceStride = 176;
+    static constexpr std::uint32_t instanceStride = 192;
     static constexpr std::uint32_t lightMatrixOffset = 112;
 
     // Resolution is in texels. Throws for invalid extents, unsupported D32
