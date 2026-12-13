@@ -41,6 +41,7 @@ public:
             }
         }
         if (!target) {
+            follow_.reset();
             return false;
         }
         Position pivot{};
@@ -49,6 +50,7 @@ public:
         }
         pivot[1] += 0.72F;
         if (count > 1) {
+            follow_.reset();
             const double spread = std::hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]);
             (void)camera_.setOrbit(0.52, 0.50, 6);
             (void)camera_.frameSphere(pivot, 2.0 + spread * 0.5, aspect);
@@ -58,9 +60,15 @@ public:
         const auto back = rendering::rotateOffset(target->rotation, Position{0, 0, 1});
         const auto heading = std::atan2(back[0], back[2]);
         const double blend = 1.0 - std::exp(-8.0 * seconds);
-        const double previous = yaw_.value_or(heading);
-        yaw_ = previous + blend * std::remainder(heading - previous, 2 * std::numbers::pi);
-        const double azimuth = *yaw_ + 0.37;
+        const bool destroyed = target->participant && target->participant->health == 0;
+        // A respawn retains its network ID, but the previous life no longer
+        // owns the view heading or the obstacle clearance pitch.
+        const bool continuous = follow_ && follow_->id == target->id && follow_->seat == seat &&
+                                follow_->destroyed == destroyed;
+        const double yaw = continuous
+            ? follow_->yaw + blend * std::remainder(heading - follow_->yaw, 2 * std::numbers::pi)
+            : heading;
+        const double azimuth = yaw + 0.37;
         const double range = 6.2 / std::min(1.0, static_cast<double>(aspect));
         // Lift the sight line over nearby obstacles, relaxing gradually once
         // they move away or the authoritative segment has disappeared.
@@ -69,9 +77,10 @@ public:
         while (elevation < 1.4 && obstructed(scene, ownBox, pivot, azimuth, elevation, range)) {
             elevation += 0.10;
         }
-        pitch_ = std::max(elevation, std::lerp(pitch_, elevation, blend));
+        const auto pitch = continuous ? std::max(elevation, std::lerp(follow_->pitch, elevation, blend)) : elevation;
+        follow_ = Follow{target->id, seat, yaw, pitch, destroyed};
         (void)camera_.frame(pivot);
-        (void)camera_.setOrbit(azimuth, pitch_, range);
+        (void)camera_.setOrbit(azimuth, pitch, range);
         return true;
     }
 
@@ -81,6 +90,14 @@ public:
     }
 
 private:
+    struct Follow {
+        network::NetworkId id;
+        network::NetworkId seat;
+        double yaw;
+        double pitch;
+        bool destroyed;
+    };
+
     static bool obstructed(const NetworkScene& scene, std::optional<std::size_t> ownBox, const Position& pivot,
                            double yaw, double pitch, double range)
     {
@@ -117,8 +134,7 @@ private:
     }
 
     rendering::EditorCamera camera_;
-    std::optional<double> yaw_;
-    double pitch_{0.39};
+    std::optional<Follow> follow_;
 };
 
 } // namespace kinetik::sandbox

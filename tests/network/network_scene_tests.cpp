@@ -408,6 +408,55 @@ void vehicleScene()
     }
 }
 
+void vehicleCameraRespawn()
+{
+    constexpr float aspect = 1.7F;
+    constexpr double seconds = 1.0 / 60.0;
+    constexpr std::array<float, 4> identity{0, 0, 0, 1};
+    constexpr std::array<float, 4> opposite{0, 1, 0, 0};
+    std::array actors{
+        network::Actor{1, {0, 0, 0}, identity, {}, network::VehiclePose{physics::VehicleKind::tracked, 0},
+                       network::Participant{0, 100, 0}},
+        network::Actor{2, {-4, 0, 0}, opposite, {}, network::VehiclePose{physics::VehicleKind::wheeled, 2},
+                       network::Participant{1, 100, 0}}};
+    sandbox::NetworkScene scene;
+    scene.boxes.push_back({{}, {0, 1, 3}, {2, 2, 0.5F}, identity});
+    scene.visibleBoxes.push_back(0);
+    sandbox::VehicleCamera camera;
+    const auto expectFreshView = [&](network::NetworkId seat, const char* message) {
+        sandbox::VehicleCamera fresh;
+        require(camera.update(actors, seat, scene, aspect, seconds) &&
+                    fresh.update(actors, seat, scene, aspect, seconds) &&
+                    camera.pivot() == fresh.pivot() && camera.viewProjection(aspect) == fresh.viewProjection(aspect),
+                message);
+    };
+    expectFreshView(1, "Could not initialize the local vehicle view");
+    const auto blocked = camera.viewProjection(aspect);
+    actors[0].participant = network::Participant{0, 0, 60};
+    require(camera.update(actors, 1, scene, aspect, seconds) && camera.pivot()[0] == actors[0].position[0] &&
+                camera.viewProjection(aspect) == blocked,
+            "Vehicle camera followed the rival during the local respawn delay");
+
+    actors[0].participant = network::Participant{0, 100, 0};
+    actors[0].position = {20, 0, 0};
+    actors[0].rotation = opposite;
+    expectFreshView(1, "Camera retained the heading or obstacle clearance of the previous life");
+    require(camera.pivot()[0] == 20, "Camera did not snap to the respawned vehicle");
+
+    actors[0].rotation = identity;
+    sandbox::VehicleCamera fresh;
+    require(fresh.update(actors, 1, scene, aspect, seconds) && camera.update(actors, 1, scene, aspect, seconds) &&
+                camera.viewProjection(aspect) != fresh.viewProjection(aspect),
+            "Normal heading changes lost camera smoothing");
+    expectFreshView(2, "Changing the followed vehicle retained the previous heading");
+    require(camera.update(actors, 0, scene, aspect, seconds), "Could not switch to the spectator overview");
+    expectFreshView(1, "Switching from spectator overview retained the old vehicle view");
+    require(!camera.update(std::span<const network::Actor>{actors}.subspan(1), 1, scene, aspect, seconds),
+            "Camera switched to a rival when its assigned vehicle was missing");
+    actors[0].rotation = opposite;
+    expectFreshView(1, "Reacquiring the same vehicle retained the missing target's view");
+}
+
 } // namespace
 
 int main() try
@@ -419,6 +468,7 @@ int main() try
     partAsset();
     boundParts();
     vehicleScene();
+    vehicleCameraRespawn();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
