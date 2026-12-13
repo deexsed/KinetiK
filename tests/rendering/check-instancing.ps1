@@ -14,7 +14,7 @@ $asset = (Get-Content -Raw -LiteralPath "$assets/unit.gltf.asset.meta" | Convert
 
 function Test-InstanceScene {
     param([string] $Case, [string] $Package, [array] $Entities, [int] $Draws, [int] $Triangles,
-          [int] $ShadowDraws, [int] $ShadowTriangles)
+          [int] $ShadowDraws, [int] $ShadowTriangles, [int] $Allocations)
     $source = Join-Path $stage "$Case.scene.json"
     @{schemaVersion = 1; sceneId = '218d775f-a6fc-4b84-80d8-cd218fe74685'; entities = $entities} |
         ConvertTo-Json -Depth 10 -Compress | Set-Content -LiteralPath $source -Encoding utf8NoBOM
@@ -31,12 +31,13 @@ function Test-InstanceScene {
         $env:VK_LAYER_VALIDATE_SYNC = $previousSync
     }
     $report = Get-Content -Raw -LiteralPath $log
-    if ($report -cnotmatch "(?m)^frames=120 rendered_meshes=1 rendered_instances=$($Entities.Count) draw_calls_per_frame=$Draws triangles_per_frame=$Triangles\s*$" -or
+    if ($report -cnotmatch "(?m)^scene_memory_bytes=[1-9][0-9]* scene_allocations=$Allocations scene_textures=0 scene_texture_bytes=0 scene_decoded_texture_bytes=0\s*$" -or
+        $report -cnotmatch "(?m)^frames=120 rendered_meshes=1 rendered_instances=$($Entities.Count) draw_calls_per_frame=$Draws triangles_per_frame=$Triangles\s*$" -or
         $report -cnotmatch "(?m)^shadow_draws=$ShadowDraws shadow_triangles=$ShadowTriangles\s*$" -or
         $report -cnotmatch '(?m)^validation_errors=0\s*$') {
-        throw "Unexpected instance, draw or validation counts. See $log"
+        throw "Unexpected memory, instance, draw or validation counts. See $log"
     }
-    Get-Content -LiteralPath $log | Select-String '^(frames=|shadow_draws|validation_errors=|gpu=|gpu_ms|cpu_record_submit_ms)'
+    Get-Content -LiteralPath $log | Select-String '^(scene_memory_bytes=|frames=|shadow_draws|validation_errors=|gpu=|gpu_ms|cpu_record_submit_ms)'
 }
 
 # Interleaved finishes must batch across source order. The last 512-instance page has one instance.
@@ -52,7 +53,7 @@ $entities = foreach ($i in 0..1024) {
         )
     }
 }
-Test-InstanceScene grid windows-client $entities 5 12300 3 12300
+Test-InstanceScene grid windows-client $entities 5 12300 3 12300 2
 
 # 513 source instances span two pages. Each page batches MASK and OPAQUE while
 # BLEND requires a separate draw per instance and casts no shadow. A final
@@ -80,4 +81,4 @@ $entities = foreach ($i in 0..513) {
         )
     }
 }
-Test-InstanceScene alpha windows-client.kpak $entities 520 18504 7 12348
+Test-InstanceScene alpha windows-client.kpak $entities 520 18504 7 12348 3

@@ -241,6 +241,10 @@ struct ClientMap {
             sources.push_back({&meshes[index], manifest.meshes[index].materials, textures});
         }
         renderer.setSolidScene(sources);
+        const auto memory = renderer.sceneMemory();
+        std::println("scene_memory_bytes={} scene_allocations={} scene_textures={} scene_texture_bytes={} "
+                     "scene_decoded_texture_bytes={}", memory.bytes, memory.allocations, memory.textures,
+                     memory.textureBytes, memory.decodedTextureBytes);
     }
 };
 
