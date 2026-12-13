@@ -107,6 +107,40 @@ void verifyRevision(const MapPackage& client, const MapPackage& server)
     expectRejected([&] { static_cast<void>(computeMapRevision(server, client)); }, "swapped map targets");
 }
 
+void verifyMaterialAlpha(const MapPackage& client, const MapPackage& server)
+{
+    const auto defaults = decodeMapPackage(encodeMapPackage(client)).meshes.front().materials.front();
+    require(defaults.alphaMode == AlphaMode::opaque && defaults.alphaCutoff == 0.5f,
+            "Default material alpha settings changed during roundtrip");
+
+    auto changed = client;
+    auto& material = changed.meshes.front().materials.front();
+    material.alphaMode = AlphaMode::mask;
+    const auto maskRevision = computeMapRevision(changed, server);
+    require(maskRevision != client.revision, "Alpha mode did not affect the map revision");
+    material.alphaCutoff = 1.25f;
+    require(computeMapRevision(changed, server) != maskRevision, "Alpha cutoff did not affect the map revision");
+    require(decodeMapPackage(encodeMapPackage(changed)) == changed, "Masked material changed during roundtrip");
+
+    material.alphaMode = AlphaMode::blend;
+    require(decodeMapPackage(encodeMapPackage(changed)) == changed, "Blended material changed during roundtrip");
+
+    material.alphaMode = AlphaMode::mask;
+    material.alphaCutoff = 0.0f;
+    const auto zeroBytes = encodeMapPackage(changed);
+    material.alphaCutoff = -0.0f;
+    require(zeroBytes == encodeMapPackage(changed), "Negative zero alpha cutoff changed the encoded package");
+
+    for (const auto cutoff : {-0.1f, std::numeric_limits<float>::quiet_NaN(),
+                              std::numeric_limits<float>::infinity()}) {
+        material.alphaCutoff = cutoff;
+        expectRejected([&] { static_cast<void>(encodeMapPackage(changed)); }, "invalid alpha cutoff", "material factors");
+    }
+    material.alphaCutoff = 0.5f;
+    material.alphaMode = static_cast<AlphaMode>(255);
+    expectRejected([&] { static_cast<void>(encodeMapPackage(changed)); }, "unknown alpha mode", "material factors");
+}
+
 void verifyCollision(const std::filesystem::path& directory, MapPackage client, MapPackage server)
 {
     const std::array boxes{StaticBox{entityId, {4, 5, 6}, {1, 2, 3}, {0, 0, 0.6f, 0.8f}}};
@@ -379,6 +413,7 @@ int main(int argc, char** argv) try
                       client.bodies, client.physicsMaterials};
     client.revision = server.revision = computeMapRevision(client, server);
     verifyRevision(client, server);
+    verifyMaterialAlpha(client, server);
     verifyCollision(directory, client, server);
     verifyRoundtrip(directory / std::filesystem::path{u8"Пакет карты 🧪.kmap"}, client, server);
     verifyInvalidPackages(client, server);

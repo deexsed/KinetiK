@@ -20,7 +20,7 @@
 namespace kinetik::serialization {
 namespace {
 
-constexpr std::uint16_t packageVersion = 7;
+constexpr std::uint16_t packageVersion = 8;
 constexpr std::size_t minPackageBytes = 16;
 constexpr std::size_t maxPackageMaterials = 131'072;
 constexpr auto noTexture = std::numeric_limits<std::uint32_t>::max();
@@ -30,6 +30,9 @@ static_assert(BLAKE3_OUT_LEN == Revision{}.size());
 static_assert(std::tuple_size_v<decltype(MeshMaterial::textures)> == textureRoles.size());
 static_assert(maxMapTextures < noTexture);
 static_assert(world::maxSegmentDebris <= std::numeric_limits<std::uint8_t>::max());
+static_assert(static_cast<std::uint8_t>(AlphaMode::opaque) == static_cast<std::uint8_t>(mapfb::AlphaMode::Opaque));
+static_assert(static_cast<std::uint8_t>(AlphaMode::mask) == static_cast<std::uint8_t>(mapfb::AlphaMode::Mask));
+static_assert(static_cast<std::uint8_t>(AlphaMode::blend) == static_cast<std::uint8_t>(mapfb::AlphaMode::Blend));
 
 template<class T>
 bool canonicalIds(const auto& records, T projection)
@@ -223,7 +226,8 @@ mapfb::Material wireMaterial(const MeshMaterial& material)
                            flatbuffers::span<const float, 3>{emissive.data(), emissive.size()},
                            canonicalNumber(material.metallic), canonicalNumber(material.roughness),
                            canonicalNumber(material.normalScale),
-                           flatbuffers::span<const std::uint32_t, 4>{textures.data(), textures.size()}};
+                           flatbuffers::span<const std::uint32_t, 4>{textures.data(), textures.size()},
+                           canonicalNumber(material.alphaCutoff), static_cast<mapfb::AlphaMode>(material.alphaMode)};
 }
 
 MeshMaterial readMaterial(const mapfb::Material& material)
@@ -234,6 +238,8 @@ MeshMaterial readMaterial(const mapfb::Material& material)
     decoded.metallic = material.metallic();
     decoded.roughness = material.roughness();
     decoded.normalScale = material.normal_scale();
+    decoded.alphaMode = static_cast<AlphaMode>(material.alpha_mode());
+    decoded.alphaCutoff = material.alpha_cutoff();
     for (std::uint16_t i = 0; i < decoded.textures.size(); ++i) {
         if (const auto index = material.texture_indices()->Get(i); index != noTexture) {
             decoded.textures[i] = index;
@@ -494,7 +500,7 @@ Revision computeMapRevision(const MapPackage& client, const MapPackage& server)
     const auto clientHash = mapContentHash(writePackage(client, {}));
     const auto serverHash = mapContentHash(writePackage(server, {}));
     blake3_hasher hasher;
-    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v7");
+    blake3_hasher_init_derive_key(&hasher, "KinetiK map revision v8");
     blake3_hasher_update(&hasher, clientHash.data(), clientHash.size());
     blake3_hasher_update(&hasher, serverHash.data(), serverHash.size());
     return finishHash(hasher);

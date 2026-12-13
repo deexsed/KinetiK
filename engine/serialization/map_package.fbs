@@ -27,6 +27,12 @@ struct Texture {
   role:TextureRole;
 }
 
+enum AlphaMode : ubyte {
+  Opaque = 0,
+  Mask = 1,
+  Blend = 2
+}
+
 struct Material {
   base_color:[float:4];
   emissive:[float:3];
@@ -34,6 +40,8 @@ struct Material {
   roughness:float;
   normal_scale:float;
   texture_indices:[uint:4];
+  alpha_cutoff:float;
+  alpha_mode:AlphaMode;
 }
 
 struct Instance {

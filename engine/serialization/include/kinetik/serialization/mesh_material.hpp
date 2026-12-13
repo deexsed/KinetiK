@@ -11,6 +11,7 @@
 namespace kinetik::serialization {
 
 enum class TextureRole : std::uint8_t { baseColor, metallicRoughness, normal, emissive };
+enum class AlphaMode : std::uint8_t { opaque, mask, blend };
 inline constexpr std::size_t maxMeshTextureFileBytes = 64 * 1024 * 1024;
 
 [[nodiscard]] constexpr bool isColorTexture(TextureRole role) noexcept
@@ -26,6 +27,8 @@ struct MeshMaterial {
     float normalScale{1};
     // Slots are indexed by TextureRole. Values index the containing texture table.
     std::array<std::optional<std::uint32_t>, 4> textures{};
+    AlphaMode alphaMode{AlphaMode::opaque};
+    float alphaCutoff{0.5f}; // Applies to masked materials.
 
     bool operator==(const MeshMaterial&) const = default;
 };
@@ -36,7 +39,10 @@ struct MeshMaterial {
     return std::ranges::all_of(material.baseColor, unitInterval) &&
         std::ranges::all_of(material.emissive, unitInterval) &&
         unitInterval(material.metallic) && unitInterval(material.roughness) &&
-        std::isfinite(material.normalScale);
+        std::isfinite(material.normalScale) &&
+        (material.alphaMode == AlphaMode::opaque || material.alphaMode == AlphaMode::mask ||
+         material.alphaMode == AlphaMode::blend) &&
+        std::isfinite(material.alphaCutoff) && material.alphaCutoff >= 0.0f;
 }
 
 struct MeshTexture {
