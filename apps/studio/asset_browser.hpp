@@ -2,6 +2,7 @@
 
 #include <kinetik/core/uuid.hpp>
 #include <kinetik/serialization/project.hpp>
+#include <kinetik/world/surface_finish.hpp>
 
 #include <QAbstractListModel>
 #include <QFutureWatcher>
@@ -80,6 +81,7 @@ public:
     struct ThumbnailJob {
         quint64 ticket;
         Model model;
+        std::optional<kinetik::world::SurfaceFinish> finish;
     };
     static constexpr int thumbnailEdge = 128;
     static constexpr std::size_t thumbnailCapacity = 96;
@@ -92,6 +94,10 @@ public:
     // Subscribe while a delegate is visible. Zero indicates an invalid row,
     // a non-glTF asset or an exhausted subscription budget.
     Q_INVOKABLE quint64 requestThumbnail(int row, const QString& assetId);
+    // Same subscription lifetime as catalogue thumbnails. Index zero uses
+    // authored materials. Query the snapshot again when dataChanged is emitted.
+    Q_INVOKABLE quint64 requestMaterialThumbnail(const QString& assetId, int finishIndex);
+    Q_INVOKABLE QVariantMap thumbnailPreview(quint64 subscription) const;
     Q_INVOKABLE void releaseThumbnail(quint64 subscription);
     Q_INVOKABLE void openRoot(const QUrl& root);
     // False means another job is active. Otherwise projectOperationFinished
@@ -141,13 +147,14 @@ private:
     };
     struct ThumbnailSource {
         int row;
-        QString id;
+        QString key;
+        std::optional<kinetik::world::SurfaceFinish> finish;
     };
     struct LoadedThumbnail {
         ThumbnailSource source;
         quint64 generation;
         quint64 ticket;
-        QString imageKey;
+        QString revision;
         Model model;
         QString error;
     };
@@ -164,7 +171,8 @@ private:
     static LoadedThumbnail loadThumbnail(ModelCache& cache, const QUrl& root, const QString& path, LoadedThumbnail thumbnail);
     void startSceneMeshes();
     void finishSceneMeshes();
-    void startThumbnail();
+    quint64 subscribeThumbnail(ThumbnailSource source);
+    void startThumbnail(const LoadedThumbnail* previous = nullptr);
     void finishThumbnail();
     void publishThumbnail(const LoadedThumbnail& thumbnail, QImage image, QString error);
     void resetThumbnails();

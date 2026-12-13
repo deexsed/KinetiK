@@ -286,6 +286,43 @@ void checkThumbnails(AssetBrowser& browser, const QString& fixture, const QStrin
     require(assetUrl(2).isEmpty() && assetUrl(1) != secondSource &&
                 assets->find(providerKey(assetUrl(1))).pixelColor(0, 0) == QColor{Qt::blue},
             "A hidden request reached the renderer or changing the source did not publish a new image URL");
+
+    const auto asset = assetId(1);
+    const auto original = assetUrl(1);
+    require(!browser.requestMaterialThumbnail({}, 0) && !browser.requestMaterialThumbnail(asset, -1) &&
+                !browser.requestMaterialThumbnail(asset, 4), "Invalid material thumbnail selection was accepted");
+    const auto authored = browser.requestMaterialThumbnail(asset, 0);
+    const auto url = [&](quint64 token) { return browser.thumbnailPreview(token).value(QStringLiteral("url")).toUrl(); };
+    require(authored && url(authored) == original && !browser.thumbnailJob(),
+            "Material inspector failed to reuse the original thumbnail");
+    const auto chalk = browser.requestMaterialThumbnail(asset, 1);
+    const auto graphite = browser.requestMaterialThumbnail(asset, 3);
+    const auto firstFinish = waitForThumbnail(browser);
+    require(firstFinish.finish == kinetik::world::SurfaceFinish::chalk && url(chalk).isEmpty(),
+            "The first material thumbnail requested the wrong finish or reused the source image");
+    browser.completeThumbnail(firstFinish.ticket, pixels(Qt::white));
+    const auto secondFinish = waitForThumbnail(browser);
+    require(secondFinish.finish == kinetik::world::SurfaceFinish::graphite && firstFinish.model == secondFinish.model,
+            "Comparison thumbnails did not use the same model snapshot");
+    browser.completeThumbnail(secondFinish.ticket, pixels(Qt::gray));
+    require(url(chalk) != url(graphite) && url(authored) == original && assetUrl(1) == original &&
+                assets->find(providerKey(url(chalk))).pixelColor(0, 0) == QColor{Qt::white} &&
+                assets->find(providerKey(url(graphite))).pixelColor(0, 0) == QColor{Qt::gray} &&
+                assets->find(providerKey(original)).pixelColor(0, 0) == QColor{Qt::blue},
+            "Material previews replaced one another or the original catalogue thumbnail");
+    const auto cancelledFinish = browser.requestMaterialThumbnail(asset, 2);
+    const auto cancelledJob = waitForThumbnail(browser);
+    browser.releaseThumbnail(cancelledFinish);
+    browser.completeThumbnail(cancelledJob.ticket, pixels(Qt::red));
+    const auto retry = browser.requestMaterialThumbnail(asset, 2);
+    require(url(retry).isEmpty(), "A closed material menu published a cancelled render");
+    browser.completeThumbnail(waitForThumbnail(browser).ticket, {});
+    require(!browser.thumbnailPreview(retry).value(QStringLiteral("error")).toString().isEmpty(),
+            "Material preview failure did not provide diagnostics");
+    browser.refresh();
+    waitForIdle(browser);
+    require(url(authored).isEmpty() && url(chalk).isEmpty() && url(graphite).isEmpty() &&
+                assets->find(providerKey(original)).isNull(), "Rescan retained stale material images");
 }
 
 } // namespace

@@ -30,6 +30,7 @@
 #include <QVulkanInstance>
 #include <QWheelEvent>
 
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <cstdio>
@@ -413,13 +414,19 @@ bool exerciseRotation(QQuickWindow& window, StudioDocument& document)
     return false;
 }
 
-std::optional<std::array<int, 2>> renderedRedRows(Viewport& viewport, double logicalX)
+QImage captureViewport(Viewport& viewport)
 {
     const auto capture = viewport.grabToImage();
-    if (!capture || !QTest::qWaitFor([&] { return !capture->image().isNull(); }, 2500)) {
+    return capture && QTest::qWaitFor([&] { return !capture->image().isNull(); }, 2500)
+        ? capture->image() : QImage{};
+}
+
+std::optional<std::array<int, 2>> renderedRedRows(Viewport& viewport, double logicalX)
+{
+    const auto image = captureViewport(viewport);
+    if (image.isNull()) {
         return std::nullopt;
     }
-    const auto image = capture->image();
     const auto pixelsPerLogical = image.width() / viewport.width();
     const auto left = std::max(0, qRound((logicalX + 5.0) * pixelsPerLogical));
     const auto right = std::min(image.width(), qRound((logicalX + 13.0) * pixelsPerLogical));
@@ -635,7 +642,91 @@ bool exerciseInspector(QQuickWindow& window, StudioDocument& document)
            document.saveScene(QUrl::fromLocalFile(directory.filePath(QStringLiteral("Проверка инспектора.json"))));
 }
 
-bool authorSegment(QQuickWindow& window, StudioDocument& document)
+bool verifyMaterialPreviews(QQuickWindow& window, const AssetBrowser& assets)
+{
+    std::array<QRgb, 4> colors{};
+    const auto ready = QTest::qWaitFor([&] {
+        std::size_t found{};
+        const auto inspect = [&](auto&& visit, const QQuickItem* item) -> void {
+            if (!item->isVisible()) {
+                return;
+            }
+            if (item->objectName().startsWith(QStringLiteral("materialThumbnail")) &&
+                item->property("thumbnailReady").toBool()) {
+                const auto slot = item->objectName().back().digitValue();
+                const auto url = item->property("source").toUrl();
+                const auto image = assets.thumbnailImages()->find(url.path().mid(1));
+                if (slot >= 0 && slot < static_cast<int>(colors.size()) && !image.isNull()) {
+                    colors[slot] = image.pixel(image.width() / 2, image.height() / 2);
+                    ++found;
+                }
+            }
+            for (const auto* child : item->childItems()) {
+                visit(visit, child);
+            }
+        };
+        inspect(inspect, window.contentItem());
+        return found == colors.size();
+    }, 10000);
+    const auto [source, chalk, clay, graphite] = colors;
+    qInfo("material_previews=%d source=%08x chalk=%08x clay=%08x graphite=%08x",
+          ready, source, chalk, clay, graphite);
+    return ready && qRed(source) > 2 * qGreen(source) && qGray(chalk) > qGray(clay) &&
+           qRed(clay) > qGreen(clay) && qGreen(clay) > qBlue(clay) && qGray(clay) > qGray(graphite);
+}
+
+bool exerciseLighting(QQuickWindow& window, Viewport& viewport, StudioDocument& document)
+{
+    if (!clickControl(window, "lightingControl") || !waitForPreview(window)) {
+        return false;
+    }
+    auto* slider = window.findChild<QQuickItem*>(QStringLiteral("exposureSlider"));
+    if (!slider || !slider->isVisible() || slider->width() < 40) {
+        return false;
+    }
+    const auto original = document.lighting();
+    const auto baseline = captureViewport(viewport);
+    const auto center = slider->mapToScene({slider->width() / 2, slider->height() / 2}).toPoint();
+    const auto low = slider->mapToScene({6, slider->height() / 2}).toPoint();
+    const auto drag = [&] {
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, center);
+        QTest::mouseMove(&window, low);
+    };
+    const auto release = [&] { QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, low); };
+    drag();
+    // Qt Quick can coalesce pointer motion until the next animation frame.
+    const auto preview = waitForPreview(window) && document.exposure() < -3 &&
+                         document.displayWorld().lighting() == original ? captureViewport(viewport) : QImage{};
+    const auto liveExposure = document.exposure();
+    const auto focused = slider->hasActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Escape);
+    release();
+    const auto restored = waitForPreview(window) && document.lighting() == original
+        ? captureViewport(viewport) : QImage{};
+    qInfo("lighting_live_ev=%.2f focused=%d lighting_cancel_ev=%.2f", liveExposure, focused, document.exposure());
+    int changed = 0;
+    if (!baseline.isNull() && baseline.size() == preview.size() && baseline.size() == restored.size()) {
+        for (int y = 0; y < baseline.height(); ++y) {
+            for (int x = 0; x < baseline.width(); ++x) {
+                const auto pixel = baseline.pixel(x, y);
+                const int red = qRed(pixel);
+                changed += red > 80 && red > 2 * qGreen(pixel) && red > 2 * qBlue(pixel) &&
+                           red - qRed(preview.pixel(x, y)) > 20 &&
+                           std::abs(red - qRed(restored.pixel(x, y))) <= 2;
+            }
+        }
+    }
+    drag();
+    release();
+    const auto committed = document.displayWorld().lighting();
+    const bool history = committed.exposure < -3 && document.undo() && document.lighting() == original &&
+                         document.redo() && document.lighting() == committed && document.undo() &&
+                         document.lighting() == original;
+    qInfo("lighting_preview_restored_pixels=%d lighting_undo_redo=%d", changed, history);
+    return changed >= 32 && history && clickControl(window, "lightingControl") && waitForPreview(window);
+}
+
+bool authorSegment(QQuickWindow& window, StudioDocument& document, const AssetBrowser& assets)
 {
     auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
     if (!viewport) {
@@ -643,7 +734,9 @@ bool authorSegment(QQuickWindow& window, StudioDocument& document)
     }
     viewport->resetCamera();
     const auto red = [&] { return renderedRedRows(*viewport, viewport->width() / 2).has_value(); };
-    if (!scrollInspector(window, false) || !red() || !clickControl(window, "surfaceFinishControl")) {
+    if (!scrollInspector(window, false) || !red() || !exerciseLighting(window, *viewport, document) ||
+        !clickControl(window, "surfaceFinishControl") ||
+        !verifyMaterialPreviews(window, assets)) {
         return false;
     }
     QTest::keyClick(&window, Qt::Key_Down);
@@ -696,11 +789,10 @@ bool exerciseDestruction(QQuickWindow& window, Viewport& viewport, StudioDocumen
         return false;
     }
     const auto debrisPixels = [&] {
-        const auto capture = viewport.grabToImage();
-        if (!capture || !QTest::qWaitFor([&] { return !capture->image().isNull(); }, 2500)) {
+        const auto image = captureViewport(viewport);
+        if (image.isNull()) {
             return -1;
         }
-        const auto image = capture->image();
         int count = 0;
         for (int y = 0; y < image.height(); ++y) {
             for (int x = 0; x < image.width(); ++x) {
@@ -974,7 +1066,7 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
                 ? QUrl::fromLocalFile(directory.filePath(QStringLiteral("Карта с мешем.json"))) : mapOutput;
             if ((verifyTextures && (!document.setSelectedScale(authoredScale, authoredScale, authoredScale) ||
                                    !document.setSelectedPosition(0.0, authoredHeight, 0.0))) ||
-                !(verifyRedBox ? authorSegment(window, document)
+                !(verifyRedBox ? authorSegment(window, document, assets)
                               : document.setSelectedBoxCollider(boxExtents[0], boxExtents[1], boxExtents[2])) ||
                 !document.savePrefab(prefab) ||
                 !document.placePrefab(prefab) || document.selectedMeshAsset() != asset ||
@@ -1110,11 +1202,10 @@ bool exercisePlay(QQuickWindow& window, StudioDocument& document, const QString&
             const auto rows = renderedRedRows(*viewport, viewport->width() / 2);
             return rows ? ((*rows)[0] + (*rows)[1]) * 0.5 : -1;
         }
-        const auto frame = viewport->grabToImage();
-        if (!frame || !QTest::qWaitFor([&] { return !frame->image().isNull(); }, 2500)) {
+        const auto image = captureViewport(*viewport);
+        if (image.isNull()) {
             return -1;
         }
-        const auto image = frame->image();
         double sum = 0;
         int count = 0;
         for (int y = 0; y < image.height(); ++y) {
@@ -1329,13 +1420,16 @@ int main(int argc, char** argv) try
         QQmlApplicationEngine engine;
         engine.addImageProvider(QStringLiteral("kinetik-asset"), new AssetThumbnailProvider(assets.thumbnailImages()));
         constexpr auto minimum = kinetik::studio::minimumWorkspaceWindowSize;
-        QVariantList finishColors;
+        QVariantList finishProperties;
         for (const auto finish : kinetik::world::surfaceFinishes) {
             const auto rgb = kinetik::rendering::surfaceColorSrgb(finish);
-            finishColors.append(QColor{rgb[0], rgb[1], rgb[2]});
+            const auto material = kinetik::rendering::surfaceMaterial(finish);
+            finishProperties.append(QVariantMap{{QStringLiteral("color"), QColor{rgb[0], rgb[1], rgb[2]}},
+                                               {QStringLiteral("metallic"), material.metallic},
+                                               {QStringLiteral("roughness"), material.roughness}});
         }
         engine.setInitialProperties({{QStringLiteral("width"), workspace.windowSize.width()},
-                                     {QStringLiteral("finishColors"), finishColors},
+                                     {QStringLiteral("finishProperties"), finishProperties},
                                      {QStringLiteral("height"), workspace.windowSize.height()},
                                      {QStringLiteral("minimumWidth"), minimum.width()},
                                      {QStringLiteral("minimumHeight"), minimum.height()},
@@ -1352,7 +1446,7 @@ int main(int argc, char** argv) try
         if (auto* viewport = window->findChild<Viewport*>(QStringLiteral("vulkanViewport"))) {
             const auto renderThumbnail = [viewport, &assets] {
                 if (const auto job = assets.thumbnailJob()) {
-                    viewport->renderThumbnail(job->ticket, job->model);
+                    viewport->renderThumbnail(job->ticket, job->model, job->finish);
                 }
             };
             QObject::connect(&assets, &AssetBrowser::thumbnailRenderRequested, viewport, renderThumbnail);

@@ -124,11 +124,15 @@ struct ThumbnailRenderer::Impl {
         }
     }
 
-    void submit(const kinetik::forge::CompiledGltfModel& model)
+    void submit(const std::shared_ptr<const kinetik::forge::CompiledGltfModel>& model,
+                std::optional<kinetik::world::SurfaceFinish> finish)
     {
-        const std::array instances{SolidMeshInstance{0, normalizedModel(model.mesh)}};
-        const std::array meshes{SolidMeshSource{&model.mesh, model.materials, model.textures}};
-        renderer.setSolidScene(meshes);
+        const std::array instances{SolidMeshInstance{0, normalizedModel(model->mesh), finish}};
+        if (uploaded.lock() != model) {
+            const std::array meshes{SolidMeshSource{&model->mesh, model->materials, model->textures}};
+            renderer.setSolidScene(meshes);
+            uploaded = model;
+        }
         EditorCamera camera;
         static_cast<void>(camera.orbit(100.0, 45.0));
         static_cast<void>(camera.frameSphere({0.0f, 0.0f, 0.0f}, 1.0, 1.0));
@@ -181,6 +185,7 @@ struct ThumbnailRenderer::Impl {
     vk::Device device;
     vk::Queue queue;
     TriangleRenderer renderer;
+    std::weak_ptr<const kinetik::forge::CompiledGltfModel> uploaded;
     vk::UniqueDeviceMemory imageMemory;
     vk::UniqueImage image;
     vk::UniqueImageView view;
@@ -201,13 +206,14 @@ ThumbnailRenderer::ThumbnailRenderer(vk::PhysicalDevice adapter, vk::Device devi
 
 ThumbnailRenderer::~ThumbnailRenderer() = default;
 
-bool ThumbnailRenderer::start(const kinetik::forge::CompiledGltfModel& model) noexcept
+bool ThumbnailRenderer::start(const std::shared_ptr<const kinetik::forge::CompiledGltfModel>& model,
+                              std::optional<kinetik::world::SurfaceFinish> finish) noexcept
 {
-    if (busy()) {
+    if (busy() || !model) {
         return false;
     }
     try {
-        impl_->submit(model);
+        impl_->submit(model, finish);
         return true;
     } catch (const std::exception&) {
         return false;

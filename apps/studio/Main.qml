@@ -11,7 +11,7 @@ Controls.ApplicationWindow {
 
     required property StudioDocument document
     required property AssetBrowser assets
-    required property list<color> finishColors
+    required property var finishProperties
     property alias debugDraw: viewport.debugDraw
     property alias gridSnap: viewport.gridSnap
     property string pendingAction: ""
@@ -24,6 +24,7 @@ Controls.ApplicationWindow {
     readonly property bool editingField: axisX.activeFocus || axisY.activeFocus || axisZ.activeFocus
                                          || boxX.activeFocus || boxY.activeFocus || boxZ.activeFocus
                                          || bodyInspector.editing || segmentInspector.editing || entityNameField.activeFocus
+                                         || lightingInspector.editing
     readonly property bool documentModalOpen: discardDialog.visible || openDialog.visible || saveDialog.visible
                                                || projects.modalOpen
                                                || assetFolderDialog.visible || importAssetDialog.visible
@@ -73,7 +74,7 @@ Controls.ApplicationWindow {
     }
 
     function requestAction(action: string) {
-        if (!entityNameField.commitName())
+        if (!entityNameField.commitName() || !lightingInspector.commitPending())
             return
         if (document.dirty) {
             pendingAction = action
@@ -89,7 +90,7 @@ Controls.ApplicationWindow {
     }
 
     function requestSave(action: string, chooseFile: bool) {
-        if (!entityNameField.commitName())
+        if (!entityNameField.commitName() || !lightingInspector.commitPending())
             return
         if (chooseFile || document.url.toString().length === 0) {
             saveDialog.followingAction = action
@@ -812,7 +813,22 @@ Controls.ApplicationWindow {
                 ColumnLayout {
                     width: inspector.availableWidth
                     spacing: 7
-                    PanelTitle { text: qsTr("Inspector") }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        PanelTitle { Layout.fillWidth: true; text: qsTr("Inspector") }
+                        EditorButton {
+                            id: lightingControl
+                            objectName: "lightingControl"
+                            checkable: true
+                            text: qsTr("Scene lighting")
+                        }
+                    }
+                    LightingInspector {
+                        id: lightingInspector
+                        Layout.fillWidth: true
+                        visible: lightingControl.checked
+                        document: studio.document
+                    }
                     Controls.Label {
                         visible: !studio.document.hasSelection
                         text: qsTr("Select an entity")
@@ -858,31 +874,12 @@ Controls.ApplicationWindow {
                         Controls.ToolTip.text: studio.document.selectedMeshAsset
                         HoverHandler { id: meshHover }
                     }
-                    ColumnLayout {
+                    MaterialInspector {
                         visible: studio.document.selectedMeshAsset.length > 0
                         Layout.fillWidth: true
-                        spacing: StudioTheme.compactGap
-                        Controls.Label { text: qsTr("Visual material") }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Controls.ComboBox {
-                                id: finishChoice
-                                objectName: "surfaceFinishControl"
-                                Accessible.name: qsTr("Visual material")
-                                Layout.fillWidth: true
-                                model: [qsTr("From model"), qsTr("Chalk"), qsTr("Clay"), qsTr("Graphite")]
-                                currentIndex: studio.document.selectedSurfaceFinish
-                                onActivated: index => studio.document.setSelectedSurfaceFinish(studio.document.selectedId, index)
-                            }
-                            Rectangle {
-                                visible: finishChoice.currentIndex > 0
-                                Layout.preferredWidth: StudioTheme.iconSize
-                                Layout.preferredHeight: StudioTheme.iconSize
-                                radius: StudioTheme.controlRadius
-                                color: visible ? studio.finishColors[finishChoice.currentIndex - 1] : StudioTheme.panelBackground
-                                border.color: StudioTheme.controlBorder
-                            }
-                        }
+                        document: studio.document
+                        assets: studio.assets
+                        finishes: studio.finishProperties
                     }
                     EditorButton {
                         visible: studio.document.selectedMeshAsset.length > 0

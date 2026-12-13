@@ -1,5 +1,7 @@
 #pragma once
 
+#include <kinetik/world/surface_finish.hpp>
+
 #include <QImage>
 #include <vulkan/vulkan.hpp>
 
@@ -24,9 +26,11 @@ public:
     ThumbnailRenderer(const ThumbnailRenderer&) = delete;
     ThumbnailRenderer& operator=(const ThumbnailRenderer&) = delete;
 
-    // Uploads a mesh, borrows model only for the call, and submits one job.
+    // Submits one job. A weak reference identifies reusable GPU geometry
+    // between consecutive material variants without retaining the CPU model.
     // False means no submission was made. Start only when busy() is false.
-    [[nodiscard]] bool start(const kinetik::forge::CompiledGltfModel& model) noexcept;
+    [[nodiscard]] bool start(const std::shared_ptr<const kinetik::forge::CompiledGltfModel>& model,
+                             std::optional<kinetik::world::SurfaceFinish> finish) noexcept;
     [[nodiscard]] bool busy() const noexcept;
 
     // Never waits. No value means idle or pending. A null image means failure.

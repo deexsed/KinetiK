@@ -48,7 +48,8 @@ public:
     [[nodiscard]] StudioDocument* document() const noexcept;
     void setDocument(StudioDocument* document);
     void setPreview(std::shared_ptr<const kinetik::forge::CompiledGltfModel> model);
-    void renderThumbnail(quint64 ticket, std::shared_ptr<const kinetik::forge::CompiledGltfModel> model);
+    void renderThumbnail(quint64 ticket, std::shared_ptr<const kinetik::forge::CompiledGltfModel> model,
+                         std::optional<kinetik::world::SurfaceFinish> finish);
     void finishThumbnail(quint64 ticket, QImage image);
     struct SceneVisual {
         std::shared_ptr<const kinetik::forge::CompiledGltfModel> model;
@@ -127,12 +128,14 @@ private:
     bool gridSnap_{};
     bool translationAvailable_{};
     QPointer<StudioDocument> document_;
+    kinetik::world::Lighting lighting_;
     std::optional<QVector3D> selectionOrigin_;
     std::optional<kinetik::studio::GizmoAxes> localAxes_;
     std::optional<TransformDrag> transformDrag_;
     kinetik::rendering::EditorCamera camera_;
     std::shared_ptr<const kinetik::forge::CompiledGltfModel> preview_;
     quint64 thumbnailTicket_{};
+    std::optional<kinetik::world::SurfaceFinish> thumbnailFinish_;
     std::shared_ptr<const kinetik::forge::CompiledGltfModel> thumbnailModel_;
     std::vector<SceneVisual> sceneVisuals_;
     std::vector<SceneVisual> simulationVisuals_;

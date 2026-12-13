@@ -406,19 +406,54 @@ void AssetBrowser::finishSceneMeshes()
 
 quint64 AssetBrowser::requestThumbnail(int row, const QString& assetId)
 {
-    if (row < 0 || row >= rowCount() || thumbnailSubscriptions_.size() >= thumbnailCapacity) {
+    if (row < 0 || row >= rowCount() || rows_[static_cast<std::size_t>(row)].id != assetId) {
         return 0;
     }
-    const auto& item = rows_[static_cast<std::size_t>(row)];
-    if (item.id != assetId || !item.path.endsWith(QStringLiteral(".gltf"), Qt::CaseInsensitive)) {
+    return subscribeThumbnail({row, assetId, std::nullopt});
+}
+
+quint64 AssetBrowser::requestMaterialThumbnail(const QString& assetId, int finishIndex)
+{
+    const auto item = std::ranges::find(rows_, assetId, &Row::id);
+    if (item == rows_.end() || finishIndex < 0 || finishIndex > static_cast<int>(kinetik::world::surfaceFinishes.size())) {
+        return 0;
+    }
+    const auto row = static_cast<int>(item - rows_.begin());
+    if (!finishIndex) {
+        return requestThumbnail(row, assetId);
+    }
+    return subscribeThumbnail({row, assetId + QLatin1Char('/') + QString::number(finishIndex),
+                               kinetik::world::surfaceFinishes[static_cast<std::size_t>(finishIndex - 1)]});
+}
+
+QVariantMap AssetBrowser::thumbnailPreview(quint64 subscription) const
+{
+    const auto source = thumbnailSubscriptions_.find(subscription);
+    if (source == thumbnailSubscriptions_.end()) {
+        return {{QStringLiteral("error"), tr("Model unavailable.")}};
+    }
+    const auto entry = thumbnails_.constFind(source->second.key);
+    if (entry == thumbnails_.cend()) {
+        return {};
+    }
+    if (!entry->error.isEmpty()) {
+        return {{QStringLiteral("error"), entry->error}};
+    }
+    return {{QStringLiteral("url"), QUrl{QStringLiteral("image://kinetik-asset/") + entry->imageKey}}};
+}
+
+quint64 AssetBrowser::subscribeThumbnail(ThumbnailSource source)
+{
+    if (thumbnailSubscriptions_.size() >= thumbnailCapacity ||
+        !rows_[static_cast<std::size_t>(source.row)].path.endsWith(QStringLiteral(".gltf"), Qt::CaseInsensitive)) {
         return 0;
     }
 
     const auto subscription = ++thumbnailSerial_;
-    thumbnailSubscriptions_.emplace(subscription, ThumbnailSource{row, assetId});
-    if (auto entry = thumbnails_.find(assetId); entry != thumbnails_.end()) {
+    if (auto entry = thumbnails_.find(source.key); entry != thumbnails_.end()) {
         entry->lastUsed = subscription;
     }
+    thumbnailSubscriptions_.emplace(subscription, std::move(source));
     startThumbnail();
     return subscription;
 }
@@ -431,7 +466,7 @@ void AssetBrowser::releaseThumbnail(quint64 subscription)
 bool AssetBrowser::isThumbnailSubscribed(const QString& assetId) const
 {
     return std::ranges::any_of(thumbnailSubscriptions_, [&assetId](const auto& entry) {
-        return entry.second.id == assetId;
+        return entry.second.key == assetId;
     });
 }
 
@@ -440,7 +475,7 @@ AssetBrowser::LoadedThumbnail AssetBrowser::loadThumbnail(ModelCache& cache, con
 {
     try {
         auto visual = cache.resolve(localPath(root), std::filesystem::path{path.toStdWString()});
-        thumbnail.imageKey = thumbnail.source.id + QLatin1Char('/') + visual.revision;
+        thumbnail.revision = std::move(visual.revision);
         thumbnail.model = std::move(visual.model);
     } catch (const std::exception& error) {
         thumbnail.error = QString::fromUtf8(error.what());
@@ -448,13 +483,13 @@ AssetBrowser::LoadedThumbnail AssetBrowser::loadThumbnail(ModelCache& cache, con
     return thumbnail;
 }
 
-void AssetBrowser::startThumbnail()
+void AssetBrowser::startThumbnail(const LoadedThumbnail* previous)
 {
     if (busy_ || sceneJobRunning_ || thumbnailLoading_ || renderingThumbnail_ || root_.isEmpty()) {
         return;
     }
     const auto next = std::ranges::find_if(thumbnailSubscriptions_, [this](const auto& requested) {
-        return !thumbnails_.contains(requested.second.id);
+        return !thumbnails_.contains(requested.second.key);
     });
     if (next == thumbnailSubscriptions_.end()) {
         return;
@@ -463,6 +498,15 @@ void AssetBrowser::startThumbnail()
     const auto& source = next->second;
     const auto& path = rows_[static_cast<std::size_t>(source.row)].path;
     LoadedThumbnail thumbnail{source, thumbnailGeneration_, ++thumbnailSerial_, {}, {}, {}};
+    // The open material list compares the same immutable snapshot. Avoid
+    // reading and hashing the complete model for each adjacent swatch.
+    if (previous && previous->generation == thumbnailGeneration_ && previous->source.row == source.row) {
+        thumbnail.revision = previous->revision;
+        thumbnail.model = previous->model;
+        renderingThumbnail_ = std::move(thumbnail);
+        emit thumbnailRenderRequested();
+        return;
+    }
     thumbnailLoading_ = true;
     QPromise<LoadedThumbnail> promise;
     thumbnailWatcher_.setFuture(promise.future());
@@ -480,7 +524,7 @@ void AssetBrowser::finishThumbnail()
     auto future = thumbnailWatcher_.future();
     if (future.resultCount() != 0) {
         auto thumbnail = future.takeResult();
-        if (thumbnail.generation == thumbnailGeneration_ && isThumbnailSubscribed(thumbnail.source.id)) {
+        if (thumbnail.generation == thumbnailGeneration_ && isThumbnailSubscribed(thumbnail.source.key)) {
             if (thumbnail.model) {
                 renderingThumbnail_ = std::move(thumbnail);
                 emit thumbnailRenderRequested();
@@ -497,7 +541,7 @@ std::optional<AssetBrowser::ThumbnailJob> AssetBrowser::thumbnailJob() const
     if (!renderingThumbnail_) {
         return std::nullopt;
     }
-    return ThumbnailJob{renderingThumbnail_->ticket, renderingThumbnail_->model};
+    return ThumbnailJob{renderingThumbnail_->ticket, renderingThumbnail_->model, renderingThumbnail_->source.finish};
 }
 
 void AssetBrowser::completeThumbnail(quint64 ticket, QImage image)
@@ -507,7 +551,7 @@ void AssetBrowser::completeThumbnail(quint64 ticket, QImage image)
     }
     const auto thumbnail = std::move(*renderingThumbnail_);
     renderingThumbnail_.reset();
-    if (thumbnail.generation == thumbnailGeneration_ && isThumbnailSubscribed(thumbnail.source.id)) {
+    if (thumbnail.generation == thumbnailGeneration_ && isThumbnailSubscribed(thumbnail.source.key)) {
         if (image.width() <= thumbnailEdge && image.height() <= thumbnailEdge) {
             image = image.convertToFormat(QImage::Format_RGBA8888);
             if (image.sizeInBytes() > thumbnailEdge * thumbnailEdge * 4) {
@@ -519,7 +563,7 @@ void AssetBrowser::completeThumbnail(quint64 ticket, QImage image)
         const auto error = image.isNull() ? tr("Could not render an asset thumbnail.") : QString{};
         publishThumbnail(thumbnail, std::move(image), error);
     }
-    startThumbnail();
+    startThumbnail(&thumbnail);
 }
 
 void AssetBrowser::publishThumbnail(const LoadedThumbnail& thumbnail, QImage image, QString error)
@@ -551,10 +595,10 @@ void AssetBrowser::publishThumbnail(const LoadedThumbnail& thumbnail, QImage ima
 
     QString imageKey;
     if (!image.isNull()) {
-        imageKey = thumbnail.imageKey;
+        imageKey = thumbnail.source.key + QLatin1Char('/') + thumbnail.revision;
         thumbnailImages_->insert(imageKey, std::move(image));
     }
-    thumbnails_.insert(thumbnail.source.id, ThumbnailEntry{std::move(imageKey), std::move(error), ++thumbnailSerial_});
+    thumbnails_.insert(thumbnail.source.key, ThumbnailEntry{std::move(imageKey), std::move(error), ++thumbnailSerial_});
     if (evicted) {
         emit dataChanged(*evicted, *evicted, {AssetThumbnail, AssetThumbnailError});
     }

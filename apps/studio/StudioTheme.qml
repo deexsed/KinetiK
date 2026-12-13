@@ -9,10 +9,15 @@ QtObject {
     readonly property int sectionWeight: Font.DemiBold
 
     readonly property int controlHeight: 29
+    readonly property int lightingValueWidth: 84
+    readonly property int sliderTrackHeight: 4
+    readonly property int sliderHandleSize: 15
     readonly property int controlRadius: 4
     readonly property int rowHeight: 28
     readonly property int iconSize: 15
     readonly property int thumbnailSize: 48
+    readonly property int materialMenuWidth: 298
+    readonly property int materialPreviewSize: 62
     readonly property int compactGap: 4
     readonly property int gap: 6
     readonly property int panelPadding: 8

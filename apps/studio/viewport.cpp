@@ -182,14 +182,18 @@ public:
     void setRect(const QRectF& bounds) { imageNode_->setRect(bounds); }
     void setCamera(const EditorCamera& camera) { camera_ = camera; }
     void setThumbnail(QPointer<Viewport> viewport, quint64 ticket,
-                      const std::shared_ptr<const kinetik::forge::CompiledGltfModel>& model)
+                      const std::shared_ptr<const kinetik::forge::CompiledGltfModel>& model,
+                      std::optional<kinetik::world::SurfaceFinish> finish)
     {
         if (model && !thumbnailModel_ && ticket != lastThumbnail_) {
             thumbnailViewport_ = std::move(viewport);
             thumbnailTicket_ = ticket;
+            thumbnailFinish_ = finish;
             thumbnailModel_ = model;
         }
     }
+    void setLighting(kinetik::world::Lighting lighting) { renderer_.setLighting(lighting); }
+
     void setPreview(const std::shared_ptr<const kinetik::forge::CompiledGltfModel>& preview)
     {
         if (preview_ == preview) {
@@ -418,7 +422,7 @@ private:
                     thumbnailRenderer_ = std::make_unique<ThumbnailRenderer>(
                         adapter_, device_, queue_, queueFamily_, resourceDirectory_);
                 }
-                if (!thumbnailRenderer_->start(*thumbnailModel_)) {
+                if (!thumbnailRenderer_->start(thumbnailModel_, thumbnailFinish_)) {
                     complete({});
                     return;
                 }
@@ -506,6 +510,7 @@ private:
     QPointer<Viewport> thumbnailViewport_;
     quint64 thumbnailTicket_{};
     quint64 lastThumbnail_{};
+    std::optional<kinetik::world::SurfaceFinish> thumbnailFinish_;
     std::shared_ptr<const kinetik::forge::CompiledGltfModel> thumbnailModel_;
     QMetaObject::Connection connection_;
     QMetaObject::Connection finishConnection_;
@@ -519,9 +524,11 @@ Viewport::Viewport(QQuickItem* parent) : QQuickItem{parent}
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
 }
 
-void Viewport::renderThumbnail(quint64 ticket, std::shared_ptr<const kinetik::forge::CompiledGltfModel> model)
+void Viewport::renderThumbnail(quint64 ticket, std::shared_ptr<const kinetik::forge::CompiledGltfModel> model,
+                               std::optional<kinetik::world::SurfaceFinish> finish)
 {
     thumbnailTicket_ = ticket;
+    thumbnailFinish_ = finish;
     thumbnailModel_ = std::move(model);
     update();
 }
@@ -576,8 +583,13 @@ void Viewport::setDocument(StudioDocument* document)
         disconnect(document_, nullptr, this, nullptr);
     }
     document_ = document;
+    lighting_ = document ? document->lighting() : kinetik::world::Lighting{};
     playing_ = false;
     if (document_) {
+        connect(document_, &StudioDocument::lightingChanged, this, [this] {
+            lighting_ = document_->lighting();
+            update();
+        });
         connect(document_, &StudioDocument::selectionChanged, this, &Viewport::refreshSelection);
         connect(document_, &StudioDocument::simulationChanged, this, &Viewport::refreshSimulation);
         connect(document_, &StudioDocument::segmentDestroyed, this, [this](const QString& id, qulonglong tick) {
@@ -589,6 +601,7 @@ void Viewport::setDocument(StudioDocument* document)
         });
         connect(document_, &StudioDocument::worldChanged, this, [this] { refreshColliders(); });
         connect(document_, &QObject::destroyed, this, [this] {
+            lighting_ = {};
             refreshSimulation();
             emit documentChanged();
         });
@@ -1148,7 +1161,8 @@ QSGNode* Viewport::updatePaintNode(QSGNode* previous, UpdatePaintNodeData*)
         const auto pixels = (size() * window()->effectiveDevicePixelRatio()).toSize();
         node->resize(pixels.expandedTo({1, 1}));
         node->setPreview(preview_);
-        node->setThumbnail(this, thumbnailTicket_, thumbnailModel_);
+        node->setLighting(preview_ ? kinetik::world::Lighting{} : lighting_);
+        node->setThumbnail(this, thumbnailTicket_, thumbnailModel_, thumbnailFinish_);
         node->setSceneVisuals(sceneVisuals_, displayedVisuals());
         node->setRect(boundingRect());
         auto handles = transformDrag_ ? transformDrag_->originalHandles : translationHandles();
