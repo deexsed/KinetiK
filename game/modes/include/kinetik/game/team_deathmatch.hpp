@@ -27,6 +27,7 @@ struct Player {
     std::uint8_t team{};
     std::uint8_t health{100};
     core::SimulationTicks respawnIn{};
+    std::uint16_t life{}; // Number of successful respawns in this match.
 };
 
 // Single authoritative simulation thread. The roster is copied in canonical seat
@@ -60,7 +61,10 @@ public:
             if (player.respawnIn > core::simulationStep) {
                 --player.respawnIn;
             } else if (respawn(id)) {
-                player = Player{player.team};
+                player.health = Player{}.health;
+                player.respawnIn = {};
+                // The maximum match duration and minimum respawn delay bound this count.
+                ++player.life;
             }
         }
     }
