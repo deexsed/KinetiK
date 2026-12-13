@@ -229,15 +229,17 @@ vk::UniqueRenderPass createRenderPass(vk::Device device, vk::Format format,
     constexpr auto attachmentAccess = attachmentWrites | vk::AccessFlagBits::eDepthStencilAttachmentRead;
     constexpr auto fragment = vk::PipelineStageFlagBits::eFragmentShader;
     constexpr auto inputRead = vk::AccessFlagBits::eInputAttachmentRead;
+    const bool transfer = finalLayout == vk::ImageLayout::eTransferSrcOptimal;
+    const auto consumer = transfer ? vk::PipelineStageFlagBits::eTransfer : fragment;
+    const auto read = transfer ? vk::AccessFlagBits::eTransferRead : vk::AccessFlagBits::eShaderRead;
     const std::array dependencies{
         vk::SubpassDependency{VK_SUBPASS_EXTERNAL, 0, attachmentStages | fragment, attachmentStages,
                               attachmentWrites | inputRead, attachmentAccess},
         // The resolve transition must precede both subpass loads and the attachment's final store.
         vk::SubpassDependency{0, 1, colorStage, fragment | colorStage, colorWrite, inputRead | colorWrite,
                               vk::DependencyFlagBits::eByRegion},
-        vk::SubpassDependency{VK_SUBPASS_EXTERNAL, 1, fragment | colorStage, colorStage,
-                              vk::AccessFlagBits::eShaderRead | colorWrite, colorWrite},
-        vk::SubpassDependency{1, VK_SUBPASS_EXTERNAL, colorStage, fragment, colorWrite, vk::AccessFlagBits::eShaderRead}};
+        vk::SubpassDependency{VK_SUBPASS_EXTERNAL, 1, consumer | colorStage, colorStage, read | colorWrite, colorWrite},
+        vk::SubpassDependency{1, VK_SUBPASS_EXTERNAL, colorStage, consumer, colorWrite, read}};
     if (finalLayout == vk::ImageLayout::ePresentSrcKHR) {
         const auto presentDependencies = std::span{dependencies}.first(3);
         return device.createRenderPassUnique({{}, attachments, passes, presentDependencies});

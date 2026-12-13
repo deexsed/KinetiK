@@ -7,6 +7,7 @@
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
 #include <kinetik/rendering/vulkan_validation.hpp>
+#include "presentation_target.hpp"
 #include <kinetik/serialization/destruction_state.hpp>
 #include <kinetik/serialization/map_package.hpp>
 #include <kinetik/serialization/mesh.hpp>
@@ -63,6 +64,7 @@ struct SandboxOptions {
     unsigned frames = 0;
     int width = 960;
     int height = 540;
+    unsigned renderPercent = 100;
     bool exercise = false;
     bool debugDraw = false;
     std::filesystem::path resourceDirectory;
@@ -82,7 +84,7 @@ struct SandboxOptions {
 SandboxOptions parseOptions(int argc, char** argv)
 {
     constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] [--music <wav>] "
-                           "[--quality low|medium|high|ultra] [--size WIDTHxHEIGHT] "
+                           "[--quality low|medium|high|ultra] [--size WIDTHxHEIGHT] [--render-scale 50..100] "
                            "[--resources <directory>] [--map <windows-client directory or .kpak> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
                            " [--connect <ip:port> [--driver | --vehicle <network-id>]"
@@ -92,6 +94,7 @@ SandboxOptions parseOptions(int argc, char** argv)
     SandboxOptions options;
     bool hasQuality = false;
     bool hasSize = false;
+    bool hasScale = false;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument{argv[index]};
         const auto readValue = [&](bool duplicate) {
@@ -111,6 +114,14 @@ SandboxOptions parseOptions(int argc, char** argv)
         };
         if (argument == "--resources") {
             readPath(options.resourceDirectory);
+        } else if (argument == "--render-scale") {
+            const auto text = readValue(hasScale);
+            const auto end = text.data() + text.size();
+            const auto [last, error] = std::from_chars(text.data(), end, options.renderPercent);
+            if (error != std::errc{} || last != end || options.renderPercent < 50 || options.renderPercent > 100) {
+                throw std::runtime_error{usage};
+            }
+            hasScale = true;
         } else if (argument == "--size") {
             const auto text = readValue(hasSize);
             const auto separator = text.find('x');
@@ -439,22 +450,18 @@ Adapter selectAdapter(vk::Instance instance, vk::SurfaceKHR surface)
 }
 
 struct Swapchain {
-    struct Image {
-        vk::UniqueImageView view;
-        kinetik::rendering::TriangleFramebuffer framebuffer;
-        vk::UniqueSemaphore rendered;
-    };
-
     vk::Extent2D extent;
+    vk::Extent2D output;
     vk::UniqueSwapchainKHR handle;
     std::unique_ptr<TriangleRenderer> renderer;
-    std::vector<Image> images;
+    std::vector<kinetik::sandbox::PresentationTarget> images;
 };
 
 Swapchain createSwapchain(const Adapter& adapter, PipelineCache& cache, vk::Queue queue, vk::SurfaceKHR surface,
                           vk::Extent2D requested, vk::SwapchainKHR previous,
                           const std::filesystem::path& resourceDirectory,
-                          const kinetik::rendering::TriangleMaterials* materials, kinetik::rendering::Quality quality)
+                          const kinetik::rendering::TriangleMaterials* materials, kinetik::rendering::Quality quality,
+                          unsigned percent)
 {
     const auto device = cache.device();
     const auto capabilities = adapter.device.getSurfaceCapabilitiesKHR(surface);
@@ -492,20 +499,32 @@ Swapchain createSwapchain(const Adapter& adapter, PipelineCache& cache, vk::Queu
         throw std::runtime_error{"Surface reports no composite alpha mode"};
     }
     Swapchain result{};
-    result.extent = extent;
+    result.output = extent;
+    const auto scale = [percent](std::uint32_t value) {
+        return std::max(1u, static_cast<std::uint32_t>((std::uint64_t{value} * percent + 50) / 100));
+    };
+    result.extent = vk::Extent2D{scale(extent.width), scale(extent.height)};
+    const bool scaled = result.extent != extent;
+    if (scaled) {
+        constexpr auto blit = vk::FormatFeatureFlagBits::eBlitSrc | vk::FormatFeatureFlagBits::eBlitDst |
+                              vk::FormatFeatureFlagBits::eSampledImageFilterLinear;
+        if (!(capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eTransferDst) ||
+            (adapter.device.getFormatProperties(format.format).optimalTilingFeatures & blit) != blit) {
+            throw std::runtime_error{"The presentation surface does not support filtered render scaling"};
+        }
+    }
+    const auto usage = scaled ? vk::ImageUsageFlagBits::eTransferDst : vk::ImageUsageFlagBits::eColorAttachment;
     result.handle = device.createSwapchainKHRUnique(
         {{}, surface, imageCount, format.format, format.colorSpace, extent, 1,
-         vk::ImageUsageFlagBits::eColorAttachment, vk::SharingMode::eExclusive, {},
+         usage, vk::SharingMode::eExclusive, {},
          capabilities.currentTransform, *alpha, vk::PresentModeKHR::eFifo, true, previous});
+    const auto layout = scaled ? vk::ImageLayout::eTransferSrcOptimal : vk::ImageLayout::ePresentSrcKHR;
     result.renderer = std::make_unique<TriangleRenderer>(adapter.device, cache, queue, adapter.queueFamily, format.format,
-                                                         vk::ImageLayout::ePresentSrcKHR, resourceDirectory, materials, quality);
+                                                         layout, resourceDirectory, materials, quality);
     for (const auto image : device.getSwapchainImagesKHR(*result.handle)) {
-        auto view = device.createImageViewUnique(
-            {{}, image, vk::ImageViewType::e2D, format.format, {},
-             {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}});
-        auto framebuffer = result.renderer->framebuffer(*view, extent);
-        result.images.push_back({std::move(view), std::move(framebuffer), device.createSemaphoreUnique({})});
+        result.images.emplace_back(adapter.device, device, image, format.format, result.extent, scaled, *result.renderer);
     }
+    std::println("render_extent={}x{}", result.extent.width, result.extent.height);
     std::cout << "swapchain=" << extent.width << 'x' << extent.height << " images=" << result.images.size()
               << " format=" << vk::to_string(format.format) << " present=FIFO samples=4\n";
     return result;
@@ -725,7 +744,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             auto next = createSwapchain(adapter, pipelineCache, queue, surface,
                 {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
                 swapchain ? *swapchain->handle : vk::SwapchainKHR{}, resourceDirectory,
-                materials ? &*materials : nullptr, options.quality);
+                materials ? &*materials : nullptr, options.quality, options.renderPercent);
             if (map) {
                 map->upload(*next.renderer);
                 const auto aspect = static_cast<float>(next.extent.width) / static_cast<float>(next.extent.height);
@@ -795,10 +814,12 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         } else {
             swapchain->renderer->record(commands, target.framebuffer, swapchain->extent, guides);
         }
+        target.resolve(commands, swapchain->extent, swapchain->output);
         commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries, 1);
         commands.end();
-        const vk::PipelineStageFlags color = vk::PipelineStageFlagBits::eColorAttachmentOutput;
-        queue.submit(vk::SubmitInfo{*acquired, color, commands, *target.rendered}, *fence);
+        const vk::PipelineStageFlags waitStage = target.scaled ? vk::PipelineStageFlagBits::eTransfer
+                                                               : vk::PipelineStageFlagBits::eColorAttachmentOutput;
+        queue.submit(vk::SubmitInfo{*acquired, waitStage, commands, *target.rendered}, *fence);
         const auto submit = Clock::now();
         const bool exerciseShutdown = exercise && rendered + 1 == frameLimit;
         if (exerciseShutdown) {
