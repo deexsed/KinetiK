@@ -282,6 +282,32 @@ void boundParts()
     NetworkScene scene;
     scene.synchronize(map, boxes, meshes, 0, [](const auto&) { return false; }, parts);
     scene.apply(actors);
+    actors[0].participant = network::Participant{0, 100, 0};
+    scene.apply(actors);
+    const auto live = vehiclePaint(actors[0].participant);
+    require(scene.instances[1].albedoTint == live && scene.instances[3].albedoTint == live &&
+                scene.instances[5].albedoTint == live && scene.instances[2].albedoTint == TeamColor{} &&
+                scene.instances[0].albedoTint == TeamColor{} && scene.instances[4].albedoTint == TeamColor{},
+            "Team paint escaped the authored hull, top or frame");
+    actors[0].participant = network::Participant{0, 0, 60};
+    actors[1].participant = network::Participant{1, 100, 0};
+    rejects([&] { scene.apply(actors); });
+    require(scene.instances[1].albedoTint == live, "Invalid participant partially updated the scene");
+    actors[1].participant.reset();
+    scene.apply(actors);
+    for (const auto i : {1, 2, 3, 5}) {
+        require(scene.instances[i].albedoTint == disabledPaint, "Disabled component retained team paint");
+    }
+    actors[0].participant = network::Participant{2, 100, 0};
+    rejects([&] { scene.apply(actors); });
+    actors[0].participant = network::Participant{0, 100, 0};
+    scene.apply(actors);
+    require(scene.instances[1].albedoTint == live && scene.instances[2].albedoTint == TeamColor{},
+            "Respawn failed to restore the original wheel and team finish");
+    actors[0].participant.reset();
+    scene.apply(actors);
+    require(std::ranges::all_of(scene.instances, [](const auto& part) { return part.albedoTint == TeamColor{}; }),
+            "Team paint persisted outside a match");
     const auto rest = scene.instances[2].worldFromModel;
     const auto near = [](double a, double b) { return std::abs(a - b) < 1e-5; };
     require(near(rest[12], 5) && near(rest[13], 6) && near(rest[14], 6) && near(rest[5], -3),
@@ -355,6 +381,24 @@ void vehicleScene()
                     return part.meshIndex == 2;
                 }), "The hull was copied instead of the dedicated parts mesh");
     const auto detailedCount = scene.instances.size();
+    actors[0].participant = network::Participant{0, 100, 0};
+    actors[1].participant = network::Participant{1, 50, 0};
+    scene.apply(actors, 2);
+    const auto cyan = sandbox::vehiclePaint(actors[0].participant);
+    const auto orange = sandbox::vehiclePaint(actors[1].participant);
+    const auto hasPaint = [&](const auto& color) {
+        return std::ranges::any_of(std::span{scene.instances}.subspan(2),
+                                   [&](const auto& part) { return part.albedoTint == color; });
+    };
+    require(scene.instances.size() == detailedCount && cyan != orange && hasPaint(cyan) && hasPaint(orange) &&
+                hasPaint(sandbox::TeamColor{}) && scene.instances[0].albedoTint == cyan &&
+                scene.instances[1].albedoTint == orange, "Procedural parts lost team or neutral colors");
+    for (auto& actor : actors) actor.participant = network::Participant{actor.participant->team, 0, 60};
+    scene.apply(actors, 2);
+    require(scene.instances.size() == detailedCount && std::ranges::all_of(scene.instances, [](const auto& part) {
+        return part.albedoTint == sandbox::disabledPaint;
+    }), "Disabled vehicle left live procedural parts");
+    for (auto& actor : actors) actor.participant.reset();
     scene.apply(actors, 0);
     const auto initial = scene.instances;
     require(initial.size() > detailedCount, "Decorative hull panels were applied to the authored model");

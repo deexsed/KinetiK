@@ -1,5 +1,6 @@
 #include "match_hud.hpp"
 #include "hud_font.hpp"
+#include "team_colors.hpp"
 
 #include <cmath>
 #include <string_view>
@@ -13,7 +14,6 @@ constexpr Color inset{0.03f, 0.05f, 0.08f, 0.96f};
 constexpr Color white{0.95f, 0.97f, 1, 1};
 constexpr Color muted{0.52f, 0.65f, 0.77f, 1};
 constexpr Color danger{1, 0.16f, 0.1f, 1};
-constexpr Color teams[]{{0.04f, 0.77f, 1, 1}, {1, 0.39f, 0.075f, 1}};
 
 struct Canvas {
     std::vector<rendering::DebugVertex> vertices;
@@ -73,8 +73,8 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
         // Preserve readable one-pixel strokes even in the smallest supported window.
         if (w >= 64 && h >= 64) {
             canvas.rect(center - 31, 2, 62, 21, panel);
-            canvas.text(center - 15, 4, 1, std::to_string(view.scores[0]), teams[0]);
-            canvas.text(center + 15, 4, 1, std::to_string(view.scores[1]), teams[1]);
+            canvas.text(center - 15, 4, 1, std::to_string(view.scores[0]), teamColors[0]);
+            canvas.text(center + 15, 4, 1, std::to_string(view.scores[1]), teamColors[1]);
             canvas.text(center, 14, 1, clockText(view.seconds), white);
             auto status = matchResult(view, true);
             if (view.phase == MatchPhase::waiting) status = "WAIT";
@@ -95,10 +95,10 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
     for (unsigned i = 0; i < 2; ++i) {
         const auto x = center + (i ? 61 : -61) * u;
         const auto mine = view.team && *view.team == i;
-        canvas.rect(x - 27 * u, top, 54 * u, u, teams[i]);
-        canvas.text(x, top + 3 * u, u, std::format("TEAM {}", i + 1), teams[i]);
+        canvas.rect(x - 27 * u, top, 54 * u, u, teamColors[i]);
+        canvas.text(x, top + 3 * u, u, std::format("TEAM {}", i + 1), teamColors[i]);
         canvas.text(x, top + 12 * u, 2 * u, std::to_string(view.scores[i]), white);
-        if (mine) canvas.rect(x - 9 * u, top + 28 * u, 18 * u, u, teams[i]);
+        if (mine) canvas.rect(x - 9 * u, top + 28 * u, 18 * u, u, teamColors[i]);
     }
     canvas.text(center, top + 3 * u, 2 * u, clockText(view.seconds),
                 view.seconds <= 10 && view.phase == MatchPhase::playing ? danger : white);
@@ -123,9 +123,9 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
     } else {
         const int x = center - 52 * u;
         const int y = h - 26 * u;
-        const auto color = view.health <= 25 ? danger : teams[*view.team];
+        const auto color = view.health <= 25 ? danger : teamColors[*view.team];
         canvas.rect(x, y, 104 * u, 20 * u, panel);
-        canvas.text(x + 22 * u, y + 3 * u, u, std::format("TEAM {}", *view.team + 1), teams[*view.team]);
+        canvas.text(x + 22 * u, y + 3 * u, u, std::format("TEAM {}", *view.team + 1), teamColors[*view.team]);
         canvas.text(x + 81 * u, y + 3 * u, u, std::format("{} HP", view.health), white);
         canvas.rect(x + 4 * u, y + 13 * u, 96 * u, 4 * u, inset);
         canvas.rect(x + 4 * u, y + 13 * u, (96 * u * static_cast<int>(view.health) + 50) / 100, 4 * u, color);

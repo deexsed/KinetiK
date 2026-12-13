@@ -1,5 +1,7 @@
 #pragma once
 
+#include "team_colors.hpp"
+
 #include <kinetik/network/protocol.hpp>
 #include <kinetik/rendering/debug_draw.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
@@ -10,6 +12,7 @@
 #include <bit>
 #include <cmath>
 #include <numbers>
+#include <span>
 #include <vector>
 
 namespace kinetik::sandbox {
@@ -124,6 +127,7 @@ public:
         if (!tracked) {
             tuning.axles = pose.axles;
         }
+        const auto first = parts_.size();
         const Finish paint = tracked ? clay : chalk;
         const Finish accent = tracked ? chalk : clay;
         // Raised, asymmetric inspection pod. Its forward face and contrasting
@@ -178,6 +182,12 @@ public:
             }
             if (tracked) {
                 belt(mount, tuning.wheelbase, radius - linkThickness / 2, width, angle);
+            }
+        }
+        if (actor.participant) {
+            const auto tint = vehiclePaint(actor.participant);
+            for (auto& part : std::span{parts_}.subspan(first)) {
+                if (!actor.participant->health || part.finish == paint) part.albedoTint = tint;
             }
         }
     }

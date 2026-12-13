@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vehicle_parts.hpp"
+#include "team_colors.hpp"
 #include "vehicle_visual.hpp"
 
 #include <kinetik/network/replication.hpp>
@@ -146,6 +147,10 @@ struct NetworkScene {
         }
         for (std::size_t i = 0; i < actors.size(); ++i) {
             const auto& pose = actors[i].vehicle;
+            const auto& participant = actors[i].participant;
+            if (participant && (!pose || participant->team >= teamColors.size())) {
+                throw std::runtime_error{"Invalid team vehicle in the live scene"};
+            }
             for (const auto& part : bindings_[i].parts) {
                 if (partsMesh || !pose || !compatiblePart(part.binding.role, pose->kind)) {
                     throw std::runtime_error{"Vehicle part does not match the authoritative drive layout"};
@@ -157,7 +162,10 @@ struct NetworkScene {
             const auto& actor = actors[i];
             const auto& binding = bindings_[i];
             auto& box = boxes[binding.box];
+            const auto paint = vehiclePaint(actor.participant);
+            const bool disabled = actor.participant && !actor.participant->health;
             if (binding.mesh) {
+                instances[*binding.mesh].albedoTint = paint;
                 instances[*binding.mesh].worldFromModel = posedMesh(binding.initial, binding.originalBox, actor);
                 if (actor.vehicle && partsMesh) {
                     const bool simpleHull = instances[*binding.mesh].meshIndex == *partsMesh;
@@ -166,6 +174,8 @@ struct NetworkScene {
             }
             for (const auto& part : binding.parts) {
                 const auto motion = partMotion(part.binding, *actor.vehicle, rotations_[part.index]);
+                const bool painted = part.binding.role == PartRole::fixed || part.binding.role == PartRole::top;
+                instances[part.mesh].albedoTint = disabled || painted ? paint : TeamColor{};
                 instances[part.mesh].worldFromModel = posedMesh(part.initial, binding.originalBox, actor, motion);
             }
             box.center = actor.position;
