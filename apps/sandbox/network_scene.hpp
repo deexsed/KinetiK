@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -121,7 +122,7 @@ struct NetworkScene {
                                  mesh ? instances[*mesh].worldFromModel : world::AffineMatrix{}, {}});
         }
         // The immutable part list keeps its order across visibility rebuilds.
-        rotations_.resize(parts.size());
+        partHistory_.resize(parts.size());
         for (std::size_t i = 0; i < parts.size(); ++i) {
             const auto& part = parts[i];
             const auto owner = std::ranges::find(bindings_, part.body, &Binding::box);
@@ -164,6 +165,7 @@ struct NetworkScene {
             auto& box = boxes[binding.box];
             const auto paint = vehiclePaint(actor.participant);
             const bool disabled = actor.participant && !actor.participant->health;
+            const auto life = actor.participant ? std::optional{actor.participant->life} : std::nullopt;
             if (binding.mesh) {
                 instances[*binding.mesh].albedoTint = paint;
                 instances[*binding.mesh].worldFromModel = posedMesh(binding.initial, binding.originalBox, actor);
@@ -173,7 +175,11 @@ struct NetworkScene {
                 }
             }
             for (const auto& part : binding.parts) {
-                const auto motion = partMotion(part.binding, *actor.vehicle, rotations_[part.index]);
+                auto& history = partHistory_[part.index];
+                if (history.life != life) {
+                    history = {{}, life};
+                }
+                const auto motion = partMotion(part.binding, *actor.vehicle, history.rotation);
                 const bool painted = part.binding.role == PartRole::fixed || part.binding.role == PartRole::top;
                 instances[part.mesh].albedoTint = disabled || painted ? paint : TeamColor{};
                 instances[part.mesh].worldFromModel = posedMesh(part.initial, binding.originalBox, actor, motion);
@@ -199,8 +205,12 @@ private:
         world::AffineMatrix initial;
         std::vector<Part> parts;
     };
+    struct PartHistory {
+        WheelRotation rotation;
+        std::optional<std::uint16_t> life;
+    };
     std::vector<Binding> bindings_;
-    std::vector<WheelRotation> rotations_;
+    std::vector<PartHistory> partHistory_;
     std::size_t baseCount_{};
 };
 

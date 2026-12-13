@@ -352,6 +352,29 @@ void boundParts()
     require(near(roller.rotation[0], -half) && near(roller.lift, 0.22) && near(side.lift, 0.22) &&
                 side.rotation == identity && partMotion({0, 0, leftRoller, 0.15F}, current, leftSpin).rotation == identity,
             "Track suspension or independent left and right rollers lost synchronization");
+
+    current = pose;
+    actors[0].participant = network::Participant{0, 100, 0, 0};
+    scene.apply(actors);
+    const auto spawnWheel = scene.instances[1].worldFromModel;
+    // Complete one revolution at the source. The authored wheel has a
+    // different rolling radius, so its accumulated angle is still nonzero.
+    for (const float angle : {edge, -edge, 0.0F}) {
+        current.rightWheelAngle = angle;
+        scene.apply(actors);
+    }
+    const auto rolledWheel = scene.instances[1].worldFromModel;
+    require(rolledWheel != spawnWheel, "Fixture did not accumulate a distinct authored wheel rotation");
+    actors[0].participant->health = 75;
+    scene.apply(actors);
+    require(scene.instances[1].worldFromModel == rolledWheel, "Damage reset wheel history within one life");
+    actors[0].participant->health = 100;
+    scene.apply(actors);
+    // Both snapshots are alive. Only the authoritative life number changes.
+    actors[0].participant->life = 1;
+    scene.synchronize(map, boxes, meshes, 2, [&](const auto& id) { return id == wall; }, parts);
+    scene.apply(actors);
+    require(scene.instances[1].worldFromModel == spawnWheel, "Wheel retained travel from an unobserved death");
 }
 
 void vehicleScene()
@@ -481,7 +504,7 @@ void vehicleCameraRespawn()
                 camera.viewProjection(aspect) == blocked,
             "Vehicle camera followed the rival during the local respawn delay");
 
-    actors[0].participant = network::Participant{0, 100, 0};
+    actors[0].participant = network::Participant{0, 100, 0, 1};
     actors[0].position = {20, 0, 0};
     actors[0].rotation = opposite;
     expectFreshView(1, "Camera retained the heading or obstacle clearance of the previous life");
@@ -492,6 +515,8 @@ void vehicleCameraRespawn()
     require(fresh.update(actors, 1, scene, aspect, seconds) && camera.update(actors, 1, scene, aspect, seconds) &&
                 camera.viewProjection(aspect) != fresh.viewProjection(aspect),
             "Normal heading changes lost camera smoothing");
+    actors[0].participant->life = 2;
+    expectFreshView(1, "Camera retained the view from a life whose death snapshot was skipped");
     expectFreshView(2, "Changing the followed vehicle retained the previous heading");
     require(camera.update(actors, 0, scene, aspect, seconds), "Could not switch to the spectator overview");
     expectFreshView(1, "Switching from spectator overview retained the old vehicle view");

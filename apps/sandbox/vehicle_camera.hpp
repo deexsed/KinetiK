@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 #include <optional>
 
@@ -61,10 +62,11 @@ public:
         const auto heading = std::atan2(back[0], back[2]);
         const double blend = 1.0 - std::exp(-8.0 * seconds);
         const bool destroyed = target->participant && target->participant->health == 0;
+        const auto life = target->participant ? std::optional{target->participant->life} : std::nullopt;
         // A respawn retains its network ID, but the previous life no longer
         // owns the view heading or the obstacle clearance pitch.
         const bool continuous = follow_ && follow_->id == target->id && follow_->seat == seat &&
-                                follow_->destroyed == destroyed;
+                                follow_->destroyed == destroyed && follow_->life == life;
         const double yaw = continuous
             ? follow_->yaw + blend * std::remainder(heading - follow_->yaw, 2 * std::numbers::pi)
             : heading;
@@ -78,7 +80,7 @@ public:
             elevation += 0.10;
         }
         const auto pitch = continuous ? std::max(elevation, std::lerp(follow_->pitch, elevation, blend)) : elevation;
-        follow_ = Follow{target->id, seat, yaw, pitch, destroyed};
+        follow_ = Follow{target->id, seat, yaw, pitch, destroyed, life};
         (void)camera_.frame(pivot);
         (void)camera_.setOrbit(azimuth, pitch, range);
         return true;
@@ -96,6 +98,7 @@ private:
         double yaw;
         double pitch;
         bool destroyed;
+        std::optional<std::uint16_t> life;
     };
 
     static bool obstructed(const NetworkScene& scene, std::optional<std::size_t> ownBox, const Position& pivot,
