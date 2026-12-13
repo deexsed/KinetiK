@@ -33,7 +33,7 @@ $pkg = "$PWD/temp/phase11/Полигон"
 & "$b/tools/forge/map/kinetik-forge-map.exe" tests/vehicle/fleet.scene.json tests/vehicle/assets $pkg
 & "$b/apps/server/kinetik-game-server.exe" --map "$pkg/linux-server.kpak" --listen-test 127.0.0.1:28832 `
     --tracked 9d7417d0-9ce3-4793-83be-000000000001 --wheeled 9d7417d0-9ce3-4793-83be-000000000002 `
-    --tdm 300,10,5
+    --tdm 300,10,5 --result-db "$PWD/temp/phase11/Итоги.sqlite"
 & "$b/apps/sandbox/kinetik-sandbox-vulkan.exe" --map "$pkg/windows-client.kpak" --connect 127.0.0.1:28832 --vehicle 1
 & "$b/apps/sandbox/kinetik-sandbox-vulkan.exe" --map "$pkg/windows-client.kpak" --connect 127.0.0.1:28832 --vehicle 2
 ```
@@ -52,6 +52,16 @@ $env:VK_LAYER_VALIDATE_SYNC = '1'
 ```
 
 Проверка HUD использует один исходный материал на обеих машинах. На кадре второго клиента скрипт проверяет голубой и оранжевый корпуса при 50 HP, а во время ожидания возрождения проверяет графитовый корпус на светлом полу. Обе машины и пол используют одну геометрию и один материал. На втором клиенте скрипт проверяет, что все три экземпляра рисуются одним вызовом основного прохода.
+
+## Сохранённый итог
+
+Для TDM параметр `--result-db` обязателен. В примере используется временный каталог полигона. Для постоянного хранения выберите локальный том, доступный серверу после перезапуска. Каждый завершённый матч добавляет одну запись в [очередь](../adr/0037-match-results.md). Следующая команда показывает старейшую запись без удаления.
+
+```powershell
+& "$b/apps/server/kinetik-game-server.exe" --pending-result "$PWD/temp/phase11/Итоги.sqlite"
+```
+
+На Windows `check-tdm.ps1` дважды открывает базу отдельным процессом и сравнивает итог, карту, ревизию, тик завершения и статистику с матчем. Тест CTest `server.results` проверяет повторную запись, конфликт UUID, чтение из другого соединения, перезапуск и подтверждение точного результата.
 
 ## Границы проверки
 

@@ -9,6 +9,7 @@
 #include <kinetik/serialization/kpak.hpp>
 #ifdef KINETIK_NETWORK_RUNTIME
 #include "session.hpp"
+#include "result_queue.hpp"
 #include <kinetik/network/endpoint_argument.hpp>
 #endif
 
@@ -28,6 +29,14 @@ int main(int argc, char** argv) try
 #endif
 {
     using namespace kinetik::core;
+#ifdef KINETIK_NETWORK_RUNTIME
+    if (argc == 3 && std::filesystem::path{argv[1]} == "--pending-result") {
+        using namespace kinetik::server;
+        const ResultQueue queue{argv[2], ResultQueue::Access::readOnly};
+        if (const auto pending = queue.next()) std::cout << encodeResult(*pending) << '\n';
+        return std::cout ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+#endif
     if (!writeLog(*stdout, LogLevel::info, std::format("KinetiK Dedicated Server {}", version()))) {
         return EXIT_FAILURE;
     }
@@ -36,6 +45,7 @@ int main(int argc, char** argv) try
         const std::filesystem::path option{argv[1]};
         std::filesystem::path snapshot;
 #ifdef KINETIK_NETWORK_RUNTIME
+        std::filesystem::path resultDatabase;
         std::string endpoint;
         VehicleAssignments vehicles;
         std::optional<kinetik::game::MatchConfig> mode;
@@ -53,6 +63,8 @@ int main(int argc, char** argv) try
 #ifdef KINETIK_NETWORK_RUNTIME
             } else if (flag == "--listen-test" && endpoint.empty()) {
                 endpoint = kinetik::network::asciiArgument(argv[i + 1]);
+            } else if (flag == "--result-db" && resultDatabase.empty()) {
+                resultDatabase = argv[i + 1];
             } else if (flag == "--tdm" && !mode) {
                 mode = kinetik::game::MatchConfig::parse(kinetik::network::asciiArgument(argv[i + 1]));
             } else if (flag == "--tracked" || flag == "--wheeled" ||
@@ -74,6 +86,9 @@ int main(int argc, char** argv) try
             }
         }
 #ifdef KINETIK_NETWORK_RUNTIME
+        if (mode.has_value() == resultDatabase.empty()) {
+            throw std::invalid_argument{"Specify --tdm and --result-db <local database path> together"};
+        }
         if (mode && vehicles.size() < 2) {
             throw std::invalid_argument{"--tdm requires at least two vehicle assignments"};
         }
@@ -114,7 +129,7 @@ int main(int argc, char** argv) try
             }
 #ifdef KINETIK_NETWORK_RUNTIME
             if (!endpoint.empty()) {
-                serve(endpoint.c_str(), map, collision, simulation, vehicles, mode);
+                serve(endpoint.c_str(), map, collision, simulation, vehicles, mode, resultDatabase);
             }
 #endif
         } else if (option == "--collision") {

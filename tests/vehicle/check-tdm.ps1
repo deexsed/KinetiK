@@ -36,6 +36,24 @@ foreach ($mode in 'combat', 'draw') {
             $score = "$($fields[2].Value):$($fields[3].Value)"
             if ($score -cne $expectedScore) { throw "Unexpected server score $score" }
             $generation = if ($mode -eq 'combat') { 1 } else { 0 }
+            # Reopen from a separate process twice. A missing acknowledgement must
+            # preserve the exact result, even after every player has disconnected.
+            $pending = & $server --pending-result $resultDatabase
+            if ($LASTEXITCODE -or !$pending) { throw 'Missing persisted result' }
+            $retry = & $server --pending-result $resultDatabase
+            if ($LASTEXITCODE -or $retry -cne $pending) { throw 'Result changed before acknowledgement' }
+            $record = $pending | ConvertFrom-Json
+            $expectedKills = if ($mode -eq 'combat') { 2 } else { 0 }
+            $cause = if ($mode -eq 'combat') { 'scoreLimit' } else { 'timeLimit' }
+            if (!$report.Contains("match_id=$($record.matchId)") -or
+                !$report.Contains("map=$($record.mapId) revision=$($record.revision)") -or
+                $record.finishTick -ne [long] $fields[1].Value -or $record.remainingTicks -ne [int] $fields[4].Value -or
+                ($record.scores -join ':') -cne $score -or $record.endReason -cne $cause -or
+                $record.players.Count -ne 2 -or $record.players[0].kills -ne $expectedKills -or
+                $record.players[1].deaths -ne $expectedKills -or $record.players[0].damageDealt -ne (100 * $expectedKills)) {
+                throw 'Persisted result does not match the completed session'
+            }
+            $summary.MatchId = $record.matchId
             $summary.FinalScore = $score
             $summary.RemainingTicks = [int] $fields[4].Value
             foreach ($peer in $first, $second, $observer) {

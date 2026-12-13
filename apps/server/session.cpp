@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "result_queue.hpp"
 
 #include <kinetik/network/replication.hpp>
 #include <kinetik/network/transport.hpp>
@@ -8,7 +9,9 @@
 #include <chrono>
 #include <cmath>
 #include <csignal>
+#include <future>
 #include <iostream>
+#include <utility>
 #include <map>
 #include <optional>
 #include <thread>
@@ -40,7 +43,8 @@ struct Seat {
 class Session {
 public:
     Session(const serialization::MapPackage& map, const serialization::CollisionAsset& collision,
-            physics::SimulationWorld& simulation, const VehicleAssignments& vehicles, std::optional<kinetik::game::MatchConfig> mode)
+            physics::SimulationWorld& simulation, const VehicleAssignments& vehicles,
+            std::optional<game::MatchConfig> mode, const std::filesystem::path& resultDatabase)
         : map_{map}, roster_{map}, world_{simulation}
     {
         const auto addSeat = [&](NetworkId id, std::optional<physics::VehicleTuning> tuning) {
@@ -69,6 +73,9 @@ public:
             std::vector<NetworkId> ids;
             for (const auto& [seat, _] : seats_) ids.push_back(seat);
             match_.emplace(*mode, ids);
+            results_.emplace(resultDatabase);
+            matchId_ = server::newMatchId();
+            std::cout << "match_id=" << core::uuidString(matchId_) << std::endl;
         }
     }
 
@@ -98,6 +105,7 @@ public:
             }
             std::this_thread::sleep_until(std::min(next, now + 2ms));
         }
+        if (commit_.valid()) announceResult();
         diagnostics();
     }
 
@@ -107,6 +115,9 @@ private:
     physics::SimulationWorld& world_;
     std::map<NetworkId, Seat> seats_;
     std::optional<game::TeamDeathmatch> match_;
+    std::optional<server::ResultQueue> results_;
+    core::Uuid matchId_{};
+    std::future<std::uint64_t> commit_;
     Transport transport_;
     std::map<Connection, Peer> peers_;
     std::uint64_t generation_{}, sequence_{}, rejected_{}, overruns_{};
@@ -315,6 +326,14 @@ private:
         }
     }
 
+    void announceResult()
+    {
+        const auto tick = commit_.get();
+        const auto [first, second] = match_->scores();
+        std::cout << "match_finished_tick=" << tick << " scores=" << first << ',' << second
+                  << " remaining_ticks=" << match_->remaining().count() << std::endl;
+    }
+
     void step()
     {
         if (match_ && match_->phase() == game::Phase::waiting) {
@@ -352,10 +371,15 @@ private:
                 return true;
             });
             if (match_->phase() == game::Phase::finished) {
-                const auto [first, second] = match_->scores();
-                std::cout << "match_finished_tick=" << world_.elapsed().count()
-                          << " scores=" << first << ',' << second
-                          << " remaining_ticks=" << match_->remaining().count() << std::endl;
+                // Transfer sole ownership of the database and a frozen result. A slow
+                // sync must not stall transport pumping or batch up incoming commands.
+                server::MatchResult result{matchId_, map_.mapId, map_.revision, world_.elapsed().count(),
+                    match_->config(), match_->remaining(), match_->scores(), match_->players()};
+                commit_ = std::async(std::launch::async, [queue = std::move(*results_), result = std::move(result)]() mutable {
+                    static_cast<void>(queue.enqueue(result));
+                    return result.finishTick;
+                });
+                results_.reset();
             }
         }
         if (!world_.segmentChanges().empty()) {
@@ -366,6 +390,10 @@ private:
                 }
             }
             std::cout << "destruction_tick=" << world_.elapsed().count() << " generation=" << generation_ << std::endl;
+        }
+        if (commit_.valid()) {
+            if (commit_.wait_for(0ms) != std::future_status::ready) return;
+            announceResult();
         }
         if (world_.elapsed().count() % 3 || peers_.empty()) {
             return;
@@ -420,9 +448,10 @@ private:
 
 void serve(const char* endpoint, const serialization::MapPackage& map,
            const serialization::CollisionAsset& collision, physics::SimulationWorld& simulation,
-           const VehicleAssignments& vehicles, std::optional<kinetik::game::MatchConfig> mode)
+           const VehicleAssignments& vehicles, std::optional<kinetik::game::MatchConfig> mode,
+           const std::filesystem::path& resultDatabase)
 {
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
-    Session{map, collision, simulation, vehicles, mode}.run(endpoint);
+    Session{map, collision, simulation, vehicles, mode, resultDatabase}.run(endpoint);
 }

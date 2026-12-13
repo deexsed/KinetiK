@@ -156,6 +156,10 @@ function Invoke-NetworkSession(
     Write-Host "Session logs in $logs"
     try {
         if (-not $RemoteServer) {
+            if ($ServerOptions -contains '--tdm') {
+                $resultDatabase = Join-Path $logs 'Итоги матчей.sqlite'
+                $ServerOptions += @('--result-db', $resultDatabase)
+            }
             $localServer = Start-SessionChild 'server' $server (@('--map', $serverPackage, '--listen-test', $endpoint) + $ServerOptions)
             Wait-SessionStage $localServer 10 "listening_udp=$endpoint test_session=1"
         }
