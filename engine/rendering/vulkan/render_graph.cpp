@@ -13,7 +13,7 @@ using Store = vk::AttachmentStoreOp;
 using Load = vk::AttachmentLoadOp;
 
 enum class Write { color, resolve, depth };
-enum class Read { discard, input, sampled, transfer, present };
+enum class Read { discard, input, sampled, transfer, present, overlay };
 
 struct Image {
     std::uint32_t producer;
@@ -28,6 +28,7 @@ struct Image {
 Read outputRead(FrameOutput output)
 {
     switch (output) {
+    case FrameOutput::overlay: return Read::overlay;
     case FrameOutput::present: return Read::present;
     case FrameOutput::sample: return Read::sampled;
     case FrameOutput::transfer: return Read::transfer;
@@ -79,6 +80,11 @@ RenderGraph compile(std::uint32_t passCount, std::initializer_list<Image> images
         switch (image.read) {
         case Read::discard:
             store = Store::eDontCare;
+            break;
+        case Read::overlay:
+            final = Layout::eColorAttachmentOptimal;
+            reader = Stage::eColorAttachmentOutput;
+            read = Access::eColorAttachmentRead | Access::eColorAttachmentWrite;
             break;
         case Read::present:
             // Acquisition and presentation are synchronized by the swapchain semaphores.

@@ -110,7 +110,7 @@ struct SolidDrawStats {
 
 // The next consumer of the output image determines its layout and synchronization.
 // present uses the swapchain, sample reads in a fragment shader, transfer copies or blits.
-enum class FrameOutput { present, sample, transfer };
+enum class FrameOutput { present, sample, transfer, overlay };
 
 class BlendLimitExceeded final : public std::length_error {
 public:

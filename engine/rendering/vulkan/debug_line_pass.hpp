@@ -19,7 +19,7 @@ namespace kinetik::rendering::detail {
 // keeps this pass, its render pass, and the device alive until pending work completes.
 class ColorPass final {
 public:
-    enum class Mode { guides, effects };
+    enum class Mode { guides, effects, overlay };
     ColorPass(vk::PhysicalDevice adapter, PipelineCache& cache, vk::RenderPass renderPass,
               vk::SampleCountFlagBits samples, const std::filesystem::path& resourceDirectory, Mode mode);
     ColorPass(const ColorPass&) = delete;

@@ -153,6 +153,8 @@ void checkInvalidOutput()
 
 int main() try
 {
+    checkScene(FrameOutput::overlay, vk::ImageLayout::eColorAttachmentOptimal, Stage::eColorAttachmentOutput,
+               Access::eColorAttachmentRead | Access::eColorAttachmentWrite);
     checkScene(FrameOutput::present, vk::ImageLayout::ePresentSrcKHR);
     checkScene(FrameOutput::sample, vk::ImageLayout::eShaderReadOnlyOptimal, Stage::eFragmentShader,
                Access::eShaderRead);

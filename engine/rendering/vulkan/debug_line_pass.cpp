@@ -2,6 +2,7 @@
 
 #include "shader_module.hpp"
 #include <kinetik/rendering/quality.hpp>
+#include <kinetik/rendering/overlay_pass.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -17,7 +18,8 @@ static_assert(sizeof(DebugVertex) % 4 == 0);
 ColorPass::ColorPass(vk::PhysicalDevice adapter, PipelineCache& cache, vk::RenderPass renderPass,
                      vk::SampleCountFlagBits samples, const std::filesystem::path& resourceDirectory, Mode mode)
     : primitiveSize_{mode == Mode::guides ? 2u : 3u},
-      vertices_{adapter, cache.device(), (mode == Mode::guides ? maxDebugVertices : maxEffectVertices) * sizeof(DebugVertex)}
+      vertices_{adapter, cache.device(), sizeof(DebugVertex) *
+          (mode == Mode::guides ? maxDebugVertices : mode == Mode::overlay ? maxOverlayVertices : maxEffectVertices)}
 {
     const auto device = cache.device();
     const vk::PushConstantRange constants{vk::ShaderStageFlagBits::eVertex, 0, sizeof(std::array<float, 16>)};
@@ -39,7 +41,7 @@ ColorPass::ColorPass(vk::PhysicalDevice adapter, PipelineCache& cache, vk::Rende
     vk::PipelineRasterizationStateCreateInfo rasterization{};
     rasterization.lineWidth = 1.0f;
     const vk::PipelineMultisampleStateCreateInfo multisample{{}, samples};
-    const vk::PipelineDepthStencilStateCreateInfo depth{{}, true, false, vk::CompareOp::eLessOrEqual};
+    const vk::PipelineDepthStencilStateCreateInfo depth{{}, mode != Mode::overlay, false, vk::CompareOp::eLessOrEqual};
     const vk::PipelineColorBlendAttachmentState blendAttachment{
         true, vk::BlendFactor::eSrcAlpha, vk::BlendFactor::eOneMinusSrcAlpha, vk::BlendOp::eAdd,
         vk::BlendFactor::eOne, vk::BlendFactor::eOneMinusSrcAlpha, vk::BlendOp::eAdd,

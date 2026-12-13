@@ -50,7 +50,7 @@ kinetik_compile_scene_shader(shadow-mask shadow.hlsl vs VSMask)
 kinetik_compile_scene_shader(shadow-mask shadow.hlsl ps PSMask)
 
 add_custom_target(kinetik-triangle-shaders DEPENDS ${shader_outputs})
-add_library(kinetik-vulkan STATIC color_texture.cpp debug_line_pass.cpp render_graph.cpp shadow_pass.cpp triangle_renderer.cpp vulkan_validation.cpp)
+add_library(kinetik-vulkan STATIC color_texture.cpp debug_line_pass.cpp overlay_pass.cpp render_graph.cpp shadow_pass.cpp triangle_renderer.cpp vulkan_validation.cpp)
 target_include_directories(kinetik-vulkan PUBLIC include)
 target_link_libraries(kinetik-vulkan PUBLIC Vulkan::Vulkan kinetik-rendering-debug-draw kinetik-rendering-surface-material
     PRIVATE kinetik-core kinetik-rendering-camera kinetik-visual-material ktx)
