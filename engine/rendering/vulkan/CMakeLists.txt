@@ -50,7 +50,7 @@ kinetik_compile_scene_shader(shadow-mask shadow.hlsl vs VSMask)
 kinetik_compile_scene_shader(shadow-mask shadow.hlsl ps PSMask)
 
 add_custom_target(kinetik-triangle-shaders DEPENDS ${shader_outputs})
-add_library(kinetik-vulkan STATIC color_texture.cpp debug_line_pass.cpp shadow_pass.cpp triangle_renderer.cpp vulkan_validation.cpp)
+add_library(kinetik-vulkan STATIC color_texture.cpp debug_line_pass.cpp render_graph.cpp shadow_pass.cpp triangle_renderer.cpp vulkan_validation.cpp)
 target_include_directories(kinetik-vulkan PUBLIC include)
 target_link_libraries(kinetik-vulkan PUBLIC Vulkan::Vulkan kinetik-rendering-debug-draw kinetik-rendering-surface-material
     PRIVATE kinetik-core kinetik-rendering-camera kinetik-visual-material ktx)
@@ -59,6 +59,11 @@ target_compile_definitions(kinetik-vulkan PRIVATE
 add_dependencies(kinetik-vulkan kinetik-triangle-shaders kinetik-triangle-mesh kinetik-triangle-albedo kinetik-triangle-materials)
 
 if(BUILD_TESTING)
+    add_executable(kinetik-render-graph-tests "${PROJECT_SOURCE_DIR}/tests/rendering/render_graph.cpp")
+    target_include_directories(kinetik-render-graph-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(kinetik-render-graph-tests PRIVATE kinetik-vulkan)
+    add_test(NAME rendering.render-graph COMMAND kinetik-render-graph-tests)
+
     add_executable(kinetik-texture-mip-tests "${PROJECT_SOURCE_DIR}/tests/rendering/texture_mips.cpp")
     target_link_libraries(kinetik-texture-mip-tests PRIVATE kinetik-vulkan)
     add_test(NAME rendering.texture-mips COMMAND kinetik-texture-mip-tests)

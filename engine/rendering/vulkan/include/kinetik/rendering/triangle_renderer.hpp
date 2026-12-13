@@ -108,6 +108,10 @@ struct SolidDrawStats {
     std::uint64_t shadowTriangles{};
 };
 
+// The next consumer of the output image determines its layout and synchronization.
+// present uses the swapchain, sample reads in a fragment shader, transfer copies or blits.
+enum class FrameOutput { present, sample, transfer };
+
 // All methods are render-thread only. The caller owns the pipeline cache, device, targets and
 // submission and any supplied materials, and keeps them and the renderer alive until GPU completion.
 // Recordings are submitted in order on one graphics queue. The indexed demonstration
@@ -115,7 +119,7 @@ struct SolidDrawStats {
 class TriangleRenderer final {
 public:
     TriangleRenderer(vk::PhysicalDevice adapter, PipelineCache& cache, vk::Queue queue, std::uint32_t queueFamily,
-                     vk::Format colorFormat, vk::ImageLayout finalLayout,
+                     vk::Format colorFormat, FrameOutput output,
                      const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials = nullptr,
                      Quality quality = Quality::high);
     ~TriangleRenderer();

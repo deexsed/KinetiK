@@ -113,7 +113,7 @@ public:
           queue_{graphicsQueue(window, device_, queueFamily_)},
           resourceDirectory_{resourceDirectory},
           pipelineCache_{device_},
-          renderer_{adapter_, pipelineCache_, queue_, queueFamily_, colorFormat, sampleLayout, resourceDirectory},
+          renderer_{adapter_, pipelineCache_, queue_, queueFamily_, colorFormat, kinetik::rendering::FrameOutput::sample, resourceDirectory},
           imageNode_{window.createImageNode()}
     {
         if (adapter_.getProperties().apiVersion < VK_API_VERSION_1_3) {

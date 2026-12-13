@@ -25,7 +25,6 @@ using kinetik::rendering::TriangleFramebuffer;
 using kinetik::rendering::TriangleRenderer;
 
 constexpr auto format = vk::Format::eR8G8B8A8Srgb;
-constexpr auto renderLayout = vk::ImageLayout::eColorAttachmentOptimal;
 constexpr vk::Extent2D extent{ThumbnailRenderer::edge, ThumbnailRenderer::edge};
 constexpr vk::DeviceSize pixelBytes = extent.width * extent.height * 4;
 constexpr vk::ImageSubresourceRange colorRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
@@ -91,7 +90,7 @@ struct ThumbnailRenderer::Impl {
     Impl(vk::PhysicalDevice adapter, kinetik::rendering::PipelineCache& cache, vk::Queue graphicsQueue,
          std::uint32_t queueFamily, const std::filesystem::path& resourceDirectory)
         : device{cache.device()}, queue{graphicsQueue},
-          renderer{adapter, cache, queue, queueFamily, format, renderLayout, resourceDirectory}
+          renderer{adapter, cache, queue, queueFamily, format, kinetik::rendering::FrameOutput::transfer, resourceDirectory}
     {
         constexpr auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc;
         image = device.createImageUnique({{}, vk::ImageType::e2D, format, {extent.width, extent.height, 1}, 1, 1,
@@ -139,16 +138,7 @@ struct ThumbnailRenderer::Impl {
 
         device.resetCommandPool(*pool);
         commands->begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-        // On reuse, finish the previous copy's image read before discarding it.
-        const vk::MemoryBarrier reuseImage{vk::AccessFlagBits::eTransferRead, vk::AccessFlagBits::eColorAttachmentWrite};
-        commands->pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eColorAttachmentOutput,
-                                  {}, reuseImage, {}, {});
         renderer.record(*commands, target, extent, camera.viewProjection(1.0f), {}, instances);
-        const vk::ImageMemoryBarrier copyImage{vk::AccessFlagBits::eColorAttachmentWrite, vk::AccessFlagBits::eTransferRead,
-            renderLayout, vk::ImageLayout::eTransferSrcOptimal, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
-            *image, colorRange};
-        commands->pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput, vk::PipelineStageFlagBits::eTransfer,
-                                  {}, {}, {}, copyImage);
         const vk::BufferImageCopy copy{0, 0, 0, {vk::ImageAspectFlagBits::eColor, 0, 0, 1}, {},
                                        {extent.width, extent.height, 1}};
         commands->copyImageToBuffer(*image, vk::ImageLayout::eTransferSrcOptimal, *pixels, copy);

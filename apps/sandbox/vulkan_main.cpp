@@ -518,9 +518,10 @@ Swapchain createSwapchain(const Adapter& adapter, PipelineCache& cache, vk::Queu
         {{}, surface, imageCount, format.format, format.colorSpace, extent, 1,
          usage, vk::SharingMode::eExclusive, {},
          capabilities.currentTransform, *alpha, vk::PresentModeKHR::eFifo, true, previous});
-    const auto layout = scaled ? vk::ImageLayout::eTransferSrcOptimal : vk::ImageLayout::ePresentSrcKHR;
+    using kinetik::rendering::FrameOutput;
+    const auto output = scaled ? FrameOutput::transfer : FrameOutput::present;
     result.renderer = std::make_unique<TriangleRenderer>(adapter.device, cache, queue, adapter.queueFamily, format.format,
-                                                         layout, resourceDirectory, materials, quality);
+                                                         output, resourceDirectory, materials, quality);
     for (const auto image : device.getSwapchainImagesKHR(*result.handle)) {
         result.images.emplace_back(adapter.device, device, image, format.format, result.extent, scaled, *result.renderer);
     }

@@ -1,4 +1,5 @@
 #include "shadow_pass.hpp"
+#include "render_graph.hpp"
 
 #include "host_buffer.hpp"
 #include "shader_module.hpp"
@@ -14,7 +15,7 @@
 namespace kinetik::rendering::detail {
 namespace {
 
-constexpr auto format = vk::Format::eD32Sfloat;
+constexpr auto format = depthFormat;
 constexpr auto samples = vk::SampleCountFlagBits::e1;
 constexpr auto readLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
 constexpr auto usage = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled;
@@ -34,28 +35,6 @@ void checkSupport(vk::PhysicalDevice adapter, std::uint32_t resolution)
     if (!resolution || resolution > maximum) {
         throw std::invalid_argument{"Invalid shadow map resolution"};
     }
-}
-
-vk::UniqueRenderPass createDepthPass(vk::Device device)
-{
-    const vk::AttachmentDescription depth{{}, format, samples, vk::AttachmentLoadOp::eClear,
-        vk::AttachmentStoreOp::eStore, vk::AttachmentLoadOp::eDontCare, vk::AttachmentStoreOp::eDontCare,
-        vk::ImageLayout::eUndefined, readLayout};
-    const vk::AttachmentReference reference{0, vk::ImageLayout::eDepthStencilAttachmentOptimal};
-    vk::SubpassDescription subpass{};
-    subpass.pipelineBindPoint = vk::PipelineBindPoint::eGraphics;
-    subpass.pDepthStencilAttachment = &reference;
-    constexpr auto tests = vk::PipelineStageFlagBits::eEarlyFragmentTests | vk::PipelineStageFlagBits::eLateFragmentTests;
-    constexpr auto shader = vk::PipelineStageFlagBits::eFragmentShader;
-    constexpr auto read = vk::AccessFlagBits::eShaderRead;
-    constexpr auto write = vk::AccessFlagBits::eDepthStencilAttachmentWrite;
-    // Global dependencies: a receiver may sample any shadow texel. The next
-    // clear also waits for the previous store if no receiver was visible.
-    const std::array dependencies{
-        vk::SubpassDependency{VK_SUBPASS_EXTERNAL, 0, shader | tests, tests, read | write,
-                              write | vk::AccessFlagBits::eDepthStencilAttachmentRead},
-        vk::SubpassDependency{0, VK_SUBPASS_EXTERNAL, tests, shader, write, read}};
-    return device.createRenderPassUnique({{}, depth, subpass, dependencies});
 }
 
 } // namespace
@@ -96,7 +75,7 @@ ShadowPass::ShadowPass(vk::PhysicalDevice adapter, PipelineCache& cache, const s
                             vk::WriteDescriptorSet{set_, 1, 0, 1, comparison, &depthSampler}};
     device.updateDescriptorSets(writes, {});
 
-    pass_ = createDepthPass(device);
+    pass_ = shadowGraph().create(device);
     framebuffer_ = device.createFramebufferUnique({{}, *pass_, *view_, resolution, resolution, 1});
     pipelineLayout_ = device.createPipelineLayoutUnique({{}, materialLayout});
     const auto vertex = loadShader(device, resourceDirectory, "shadow.vs.spv");

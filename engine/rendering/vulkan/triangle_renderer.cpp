@@ -11,6 +11,7 @@
 #include "host_buffer.hpp"
 #include "shader_module.hpp"
 #include "shadow_pass.hpp"
+#include "render_graph.hpp"
 
 #include <algorithm>
 #include <array>
@@ -76,8 +77,8 @@ constexpr std::array<double, 16> identity{
     0.0, 0.0, 1.0, 0.0,
     0.0, 0.0, 0.0, 1.0,
 };
-constexpr auto depthFormat = vk::Format::eD32Sfloat;
-constexpr auto hdrFormat = vk::Format::eR16G16B16A16Sfloat;
+using detail::depthFormat;
+using detail::hdrFormat;
 constexpr auto inputType = vk::DescriptorType::eInputAttachment;
 constexpr auto shaderStages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
 constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
@@ -193,60 +194,6 @@ serialization::Mesh loadDemoMesh(const std::filesystem::path& resourceDirectory)
         throw std::runtime_error{"Cannot open triangle.kmesh in the resource directory"};
     }
     return serialization::readMesh(file);
-}
-
-vk::UniqueRenderPass createRenderPass(vk::Device device, vk::Format format,
-                                      vk::SampleCountFlagBits samples, vk::ImageLayout finalLayout)
-{
-    const std::array attachments{
-        vk::AttachmentDescription{{}, hdrFormat, samples, vk::AttachmentLoadOp::eClear,
-                                  vk::AttachmentStoreOp::eDontCare, vk::AttachmentLoadOp::eDontCare,
-                                  vk::AttachmentStoreOp::eDontCare, vk::ImageLayout::eUndefined,
-                                  vk::ImageLayout::eColorAttachmentOptimal},
-        vk::AttachmentDescription{{}, hdrFormat, vk::SampleCountFlagBits::e1, vk::AttachmentLoadOp::eDontCare,
-                                  vk::AttachmentStoreOp::eNone, vk::AttachmentLoadOp::eDontCare,
-                                  vk::AttachmentStoreOp::eDontCare, vk::ImageLayout::eUndefined,
-                                  vk::ImageLayout::eShaderReadOnlyOptimal},
-        vk::AttachmentDescription{{}, depthFormat, samples, vk::AttachmentLoadOp::eClear,
-                                  vk::AttachmentStoreOp::eDontCare, vk::AttachmentLoadOp::eDontCare,
-                                  vk::AttachmentStoreOp::eDontCare, vk::ImageLayout::eUndefined,
-                                  vk::ImageLayout::eDepthStencilAttachmentOptimal},
-        vk::AttachmentDescription{{}, format, vk::SampleCountFlagBits::e1, vk::AttachmentLoadOp::eDontCare,
-                                  vk::AttachmentStoreOp::eStore, vk::AttachmentLoadOp::eDontCare,
-                                  vk::AttachmentStoreOp::eDontCare, vk::ImageLayout::eUndefined, finalLayout}};
-    const vk::AttachmentReference colorReference{0, vk::ImageLayout::eColorAttachmentOptimal};
-    const vk::AttachmentReference resolveReference{1, vk::ImageLayout::eColorAttachmentOptimal};
-    const vk::AttachmentReference depthReference{2, vk::ImageLayout::eDepthStencilAttachmentOptimal};
-    const vk::AttachmentReference scene{1, vk::ImageLayout::eShaderReadOnlyOptimal};
-    const vk::AttachmentReference output{3, vk::ImageLayout::eColorAttachmentOptimal};
-    const std::array passes{
-        vk::SubpassDescription{{}, vk::PipelineBindPoint::eGraphics, {}, colorReference, resolveReference, &depthReference},
-        vk::SubpassDescription{{}, vk::PipelineBindPoint::eGraphics, scene, output}};
-
-    constexpr auto colorStage = vk::PipelineStageFlagBits::eColorAttachmentOutput;
-    constexpr auto colorWrite = vk::AccessFlagBits::eColorAttachmentWrite;
-    constexpr auto attachmentStages = colorStage | vk::PipelineStageFlagBits::eEarlyFragmentTests |
-                                      vk::PipelineStageFlagBits::eLateFragmentTests;
-    constexpr auto attachmentWrites = colorWrite | vk::AccessFlagBits::eDepthStencilAttachmentWrite;
-    constexpr auto attachmentAccess = attachmentWrites | vk::AccessFlagBits::eDepthStencilAttachmentRead;
-    constexpr auto fragment = vk::PipelineStageFlagBits::eFragmentShader;
-    constexpr auto inputRead = vk::AccessFlagBits::eInputAttachmentRead;
-    const bool transfer = finalLayout == vk::ImageLayout::eTransferSrcOptimal;
-    const auto consumer = transfer ? vk::PipelineStageFlagBits::eTransfer : fragment;
-    const auto read = transfer ? vk::AccessFlagBits::eTransferRead : vk::AccessFlagBits::eShaderRead;
-    const std::array dependencies{
-        vk::SubpassDependency{VK_SUBPASS_EXTERNAL, 0, attachmentStages | fragment, attachmentStages,
-                              attachmentWrites | inputRead, attachmentAccess},
-        // The resolve transition must precede both subpass loads and the attachment's final store.
-        vk::SubpassDependency{0, 1, colorStage, fragment | colorStage, colorWrite, inputRead | colorWrite,
-                              vk::DependencyFlagBits::eByRegion},
-        vk::SubpassDependency{VK_SUBPASS_EXTERNAL, 1, consumer | colorStage, colorStage, read | colorWrite, colorWrite},
-        vk::SubpassDependency{1, VK_SUBPASS_EXTERNAL, colorStage, consumer, colorWrite, read}};
-    if (finalLayout == vk::ImageLayout::ePresentSrcKHR) {
-        const auto presentDependencies = std::span{dependencies}.first(3);
-        return device.createRenderPassUnique({{}, attachments, passes, presentDependencies});
-    }
-    return device.createRenderPassUnique({{}, attachments, passes, dependencies});
 }
 
 vk::UniquePipeline createTonePipeline(PipelineCache& cache, vk::RenderPass pass, vk::PipelineLayout layout,
@@ -488,7 +435,7 @@ TriangleFramebuffer& TriangleFramebuffer::operator=(TriangleFramebuffer&& other)
 
 TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, PipelineCache& cache, vk::Queue queue,
                                    std::uint32_t queueFamily,
-                                   vk::Format colorFormat, vk::ImageLayout finalLayout,
+                                   vk::Format colorFormat, FrameOutput output,
                                    const std::filesystem::path& resourceDirectory, const TriangleMaterials* materials,
                                    Quality quality)
     : cache_{cache}, adapter_{adapter}, device_{cache.device()}, queue_{queue}, queueFamily_{queueFamily}, materials_{materials},
@@ -497,7 +444,7 @@ TriangleRenderer::TriangleRenderer(vk::PhysicalDevice adapter, PipelineCache& ca
     const auto device = cache.device();
     requireMultisampling(adapter, hdrFormat, colorUsage, samples_, "HDR color");
     requireMultisampling(adapter, depthFormat, depthUsage, samples_, "depth");
-    renderPass_ = createRenderPass(device, colorFormat, samples_, finalLayout);
+    renderPass_ = detail::sceneGraph(colorFormat, samples_, output).create(device);
     const vk::DescriptorSetLayoutBinding sceneBinding{0, inputType, 1, fragmentStage};
     sceneLayout_ = device.createDescriptorSetLayoutUnique({{}, sceneBinding});
     toneLayout_ = device.createPipelineLayoutUnique({{}, *sceneLayout_, toneConstants});
