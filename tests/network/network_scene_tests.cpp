@@ -1,5 +1,6 @@
 #include "network_scene.hpp"
 #include "vehicle_camera.hpp"
+#include <kinetik/rendering/effects.hpp>
 
 #include <algorithm>
 #include <array>
@@ -39,6 +40,8 @@ void posedScene()
     const std::array poses{network::Actor{3, {4, 5, 6}}, network::Actor{4, {0, 1, 0}, {0, 1, 0, 0}}};
     sandbox::NetworkScene scene;
     scene.synchronize(map, boxes, meshes, 0, [](const auto&) { return false; });
+    require(scene.newlyDestroyed.empty() && scene.decalReceivers.empty(),
+            "Baseline emitted destruction or used a moving or destructible surface for decals");
     scene.apply(poses);
     constexpr world::AffineMatrix expected{2, 0, 0, 0, 0, -3, 0, 0, 0, 0, 4, 0, 5, 5, 6, 1};
     const auto matches = [&](const auto& matrix) {
@@ -53,12 +56,16 @@ void posedScene()
     require(matches(scene.instances.back().worldFromModel), "Repeated presentation accumulated a transform");
     const auto destroyed = [&](const auto& id) { return id == wall; };
     scene.synchronize(map, boxes, meshes, 1, destroyed);
+    require(scene.newlyDestroyed == std::vector<std::size_t>{0}, "Missing destruction effect event");
+    scene.synchronize(map, boxes, meshes, 1, destroyed);
+    require(scene.newlyDestroyed.empty(), "Repeated generation duplicated a destruction effect");
     scene.apply(poses);
     require(scene.visibleBoxes == std::vector<std::size_t>{1, 2} && scene.instances.size() == 1 &&
                 scene.instances.front().meshIndex == 1 && scene.instances.front().finish == world::SurfaceFinish::chalk &&
                 matches(scene.instances.front().worldFromModel), "Destruction broke collider or GPU mesh bindings");
     sandbox::NetworkScene late;
     late.synchronize(map, boxes, meshes, 1, destroyed);
+    require(late.newlyDestroyed.empty(), "Late join replayed a previous destruction effect");
     late.apply(poses);
     require(late.visibleBoxes == scene.visibleBoxes && late.instances.size() == 1 &&
                 matches(late.instances.front().worldFromModel), "Late join briefly restored a destroyed segment");
@@ -69,6 +76,32 @@ void posedScene()
         return;
     }
     throw std::runtime_error{"Accepted an unbound actor"};
+}
+
+void destructionBurst()
+{
+    constexpr core::Uuid floorId{std::byte{1}}, wall{std::byte{2}};
+    constexpr world::AffineMatrix identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    serialization::MapPackage map{};
+    map.entityIds = {floorId, wall};
+    map.instances = {{floorId, floorId, identity}, {wall, wall, identity}};
+    map.bodies = {{floorId, world::MotionType::staticBody, 1, false, 0},
+                  {wall, world::MotionType::staticBody, 1, false, 0, world::DestructibleSegment{100, 2}}};
+    const std::array boxes{serialization::StaticBox{floorId, {0, -1, 0}, {3, 1, 3}, {0, 0, 0, 1}},
+                           serialization::StaticBox{wall, {0, 1, 0}, {1, 1, 0.1f}, {0, 0, 0, 1}}};
+    const std::array meshes{rendering::SolidMeshInstance{0, identity}, rendering::SolidMeshInstance{1, identity}};
+    sandbox::NetworkScene scene;
+    scene.synchronize(map, boxes, meshes, 0, [](const auto&) { return false; });
+    scene.synchronize(map, boxes, meshes, 2, [&](const auto& id) { return id == wall; });
+    require(scene.decalReceivers.size() == 1 && scene.decalReceivers.front().id == floorId,
+            "Static surface lost or duplicated after skipping a generation");
+    rendering::DestructionEffects effects{64, 8};
+    const auto now = core::MonotonicClock::now();
+    scene.emitEffects(effects, now, map);
+    const auto view = rendering::EditorCamera{}.viewProjection(1.0f);
+    require(effects.vertices(now, view).size() == 36 + 8 * 6, "Missing mark or incorrect segment burst size");
+    scene.synchronize(map, boxes, meshes, 3, [&](const auto& id) { return id == wall; });
+    require(scene.newlyDestroyed.empty(), "A later generation replayed an old destruction effect");
 }
 
 void partAsset()
@@ -289,6 +322,7 @@ void vehicleScene()
 int main() try
 {
     posedScene();
+    destructionBurst();
     partAsset();
     boundParts();
     vehicleScene();

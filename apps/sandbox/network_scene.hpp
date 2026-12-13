@@ -5,6 +5,7 @@
 
 #include <kinetik/network/replication.hpp>
 #include <kinetik/rendering/debug_draw.hpp>
+#include <kinetik/rendering/effects.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/serialization/map_package.hpp>
 
@@ -55,17 +56,36 @@ struct NetworkScene {
     std::vector<rendering::SolidMeshInstance> instances;
     std::vector<serialization::StaticBox> boxes;
     std::vector<std::size_t> visibleBoxes;
+    std::vector<std::size_t> newlyDestroyed;
+    std::vector<serialization::StaticBox> decalReceivers;
     rendering::DebugDraw colliders;
+
+    void emitEffects(rendering::DestructionEffects& effects, core::MonotonicClock::time_point now,
+                     const serialization::MapPackage& map) const
+    {
+        for (const auto index : newlyDestroyed) {
+            effects.emit(now, boxes[index], map.bodies[index].segment->debrisCount, decalReceivers);
+        }
+    }
 
     void synchronize(const serialization::MapPackage& map, std::span<const serialization::StaticBox> sourceBoxes,
                      std::span<const rendering::SolidMeshInstance> sourceMeshes, std::uint64_t revision,
                      const auto& destroyed, std::span<const PartBinding> parts = {})
     {
+        newlyDestroyed.clear();
         if (generation == revision) {
             return;
         }
-        if (map.instances.size() != sourceMeshes.size() || map.bodies.size() != sourceBoxes.size()) {
+        if (map.instances.size() != sourceMeshes.size() || map.bodies.size() != sourceBoxes.size() ||
+            (generation && boxes.size() != sourceBoxes.size())) {
             throw std::runtime_error{"Network map lost its manifest ordering"};
+        }
+        // The first snapshot is a baseline. Only a previously visible segment
+        // can trigger a burst, including when several revisions arrive together.
+        for (const auto index : visibleBoxes) {
+            if (map.bodies[index].segment && destroyed(sourceBoxes[index].id)) {
+                newlyDestroyed.push_back(index);
+            }
         }
         boxes.assign(sourceBoxes.begin(), sourceBoxes.end());
         visibleBoxes.clear();
@@ -87,6 +107,10 @@ struct NetworkScene {
             }
             visibleBoxes.push_back(i);
             if (map.bodies[i].motion == world::MotionType::staticBody) {
+                if (!generation && !map.bodies[i].segment &&
+                    std::ranges::binary_search(map.instances, id, {}, &serialization::MapInstance::entityId)) {
+                    decalReceivers.push_back(boxes[i]);
+                }
                 continue;
             }
             const auto instance = std::ranges::lower_bound(map.instances, id, {}, &serialization::MapInstance::entityId);
