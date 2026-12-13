@@ -1024,11 +1024,11 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
                     return false;
                 }
                 const auto expectedTextures = avocado ? 3u : 4u;
-                std::array<unsigned, 4> roles{};
+                std::array<unsigned, kinetik::serialization::MeshMaterial{}.textures.size()> roles{};
                 for (const auto& texture : model->textures) {
                     ++roles.at(static_cast<std::size_t>(texture.role));
                 }
-                if (model->textures.size() != expectedTextures || roles != std::array{1u, 1u, 1u, lantern ? 1u : 0u}) {
+                if (model->textures.size() != expectedTextures || roles != std::array{1u, 1u, 1u, lantern ? 1u : 0u, 0u}) {
                     qCritical("The glTF preview did not compile all expected texture roles");
                     return false;
                 }
@@ -1048,11 +1048,15 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
                 auto reference = std::make_shared<CompiledGltfModel>(CompiledGltfModel{model->mesh, model->materials, {}});
                 for (auto& material : reference->materials) {
                     material.textures.fill(std::nullopt);
+                    material.occlusionStrength = 0.0f;
                 }
                 viewport->setPreview(reference);
                 const auto untextured = capture();
                 if (textured.isNull() || untextured.size() != textured.size() || camera != viewport->camera()) {
-                    qCritical("Could not compare textured and reference renders from the same camera");
+                    qCritical() << "Cannot compare textured and reference frames"
+                                << textured.size() << untextured.size()
+                                << "camera changed" << (camera != viewport->camera())
+                                << "deadline expired" << deadline.hasExpired() << viewport->renderError();
                     return false;
                 }
                 const auto difference = [](QRgb first, QRgb second) {
