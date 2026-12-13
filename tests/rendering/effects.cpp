@@ -38,7 +38,7 @@ void rejects(F action)
 
 void animation()
 {
-    DestructionEffects effects{2, 1};
+    DestructionEffects effects{2, 1, 0};
     effects.emit(start, wall, 1, receivers);
     const auto first = effects.vertices(start, view);
     require(first.size() == 36 + 2 * 6, "Independent effect limits failed");
@@ -51,7 +51,7 @@ void animation()
     require(animated[36].position[1] > origin.position[1] && animated[36].colorLinear[3] < origin.colorLinear[3],
             "Particle failed to move and fade");
     require(animated.front().position == decal.position, "Ground decal followed an airborne particle");
-    DestructionEffects skipped{2, 1};
+    DestructionEffects skipped{2, 1, 0};
     skipped.emit(start, wall, 1, receivers);
     require(std::ranges::equal(animated, skipped.vertices(start + 100ms, view), [](const auto& a, const auto& b) {
         return a.position == b.position && a.colorLinear == b.colorLinear;
@@ -67,7 +67,7 @@ void animation()
 
 void support()
 {
-    DestructionEffects effects{0, 4};
+    DestructionEffects effects{0, 4, 0};
     auto miss = floorBox;
     miss.center[0] = 8;
     effects.emit(start, wall, 0, std::array{miss});
@@ -86,12 +86,31 @@ void support()
     }
 }
 
+void fragments()
+{
+    DestructionEffects effects{0, 0, 2};
+    effects.emit(start, wall, 4, {});
+    const auto first = effects.vertices(start, view);
+    require(first.size() == 12 && effects.debrisTriangles() == 4, "Expected one visible face on two fragments");
+    const auto vertex = first.front();
+    const auto live = effects.vertices(start + 100ms, view);
+    require(live.size() == 36 && live.front().position != vertex.position &&
+                live.front().colorLinear[3] == 1, "Fragment did not rotate and move");
+    const auto faded = effects.vertices(start + 1100ms, view);
+    require(!faded.empty() && faded.front().colorLinear[3] > 0 && faded.front().colorLinear[3] < 1,
+            "Fragment did not fade");
+    require(effects.vertices(start + 1200ms, view).empty(), "Expired debris survived");
+    effects.emit(start + 1200ms, wall, 1, {});
+    require(effects.vertices(start + 1200ms, view).size() == 6, "Debris slot was not reused");
+}
+
 void stress()
 {
     constexpr auto limit = DestructionEffects::maximum;
-    rejects([&] { DestructionEffects effects{limit.particleLimit + 1, 0}; });
-    rejects([&] { DestructionEffects effects{0, limit.decalLimit + 1}; });
-    DestructionEffects effects{limit.particleLimit, limit.decalLimit};
+    rejects([&] { DestructionEffects effects{limit.particleLimit + 1, 0, 0}; });
+    rejects([&] { DestructionEffects effects{0, limit.decalLimit + 1, 0}; });
+    rejects([&] { DestructionEffects effects{0, 0, limit.debrisLimit + 1}; });
+    DestructionEffects effects{limit.particleLimit, limit.decalLimit, limit.debrisLimit};
     rejects([&] { effects.emit(start, wall, world::maxSegmentDebris + 1, receivers); });
     require(effects.vertices(start, view).empty(), "Invalid count mutated the pool");
     for (unsigned i = 0; i < 512; ++i) {
@@ -100,7 +119,7 @@ void stress()
         source.id[2] = static_cast<std::byte>(i >> 8);
         effects.emit(start, source, world::maxSegmentDebris, receivers);
     }
-    const auto all = effects.vertices(start, view);
+    const auto all = effects.vertices(start + 100ms, view);
     require(all.size() == rendering::maxEffectVertices, "GPU effect capacity mismatch");
     for (const auto& v : all) {
         require(std::ranges::all_of(v.colorLinear, [](float c) { return c >= 0 && c <= 1; }) &&
@@ -116,6 +135,7 @@ int main()
     try {
         animation();
         support();
+        fragments();
         stress();
         return EXIT_SUCCESS;
     } catch (const std::exception& e) {

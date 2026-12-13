@@ -19,22 +19,24 @@ struct QualitySettings {
     std::uint32_t shadowResolution;
     float shadowRadiusMetres;
     std::uint32_t maxTextureEdge;
+    std::uint32_t debrisLimit;
 };
 
 [[nodiscard]] constexpr QualitySettings qualitySettings(Quality quality)
 {
     switch (quality) {
-    case Quality::low: return {240, 512, 32, 1024, 40, 1024};
-    case Quality::medium: return {160, 1024, 64, 2048, 64, 2048};
-    case Quality::high: return {96, 2048, 128, 2048, 80, 4096};
-    case Quality::ultra: return {48, 4096, 256, 4096, 120, std::numeric_limits<std::uint32_t>::max()};
+    case Quality::low: return {240, 512, 32, 1024, 40, 1024, 32};
+    case Quality::medium: return {160, 1024, 64, 2048, 64, 2048, 64};
+    case Quality::high: return {96, 2048, 128, 2048, 80, 4096, 128};
+    case Quality::ultra: return {48, 4096, 256, 4096, 120, std::numeric_limits<std::uint32_t>::max(), 256};
     }
     throw std::invalid_argument{"Invalid quality profile"};
 }
 
-// Two triangles per trail, twelve triangles per ground decal.
+// Two triangles per trail, twelve per decal, at most three visible quads per fragment.
 inline constexpr std::size_t maxEffectVertices =
-    6 * qualitySettings(Quality::ultra).particleLimit + 36 * qualitySettings(Quality::ultra).decalLimit;
+    6 * qualitySettings(Quality::ultra).particleLimit + 36 * qualitySettings(Quality::ultra).decalLimit +
+    18 * qualitySettings(Quality::ultra).debrisLimit;
 
 [[nodiscard]] constexpr Quality parseQuality(std::string_view name)
 {

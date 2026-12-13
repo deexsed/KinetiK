@@ -35,6 +35,11 @@ class CosmeticDebris final {
 public:
     static constexpr core::SimulationTicks lifetime{72};
 
+    explicit CosmeticDebris(std::size_t capacity = maxCosmeticDebris) : capacity_{capacity}
+    {
+        if (capacity > maxCosmeticDebris) throw std::invalid_argument{"Invalid debris budget"};
+    }
+
     void reset() noexcept
     {
         size_ = 0;
@@ -57,7 +62,7 @@ public:
                 return 0;
             }
         }
-        const auto admitted = std::min<std::size_t>(count, pieces_.size() - size_);
+        const auto admitted = std::min<std::size_t>(count, capacity_ - size_);
         std::uint32_t seed = 2166136261u;
         for (const auto byte : source.id) {
             seed = (seed ^ std::to_integer<std::uint32_t>(byte)) * 16777619u;
@@ -164,6 +169,7 @@ private:
 
     std::array<Piece, maxCosmeticDebris> pieces_{};
     std::array<DebrisPose, maxCosmeticDebris> poses_{};
+    std::size_t capacity_;
     std::size_t size_{};
     core::SimulationTicks tick_{};
 };

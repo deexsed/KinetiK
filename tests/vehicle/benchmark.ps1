@@ -57,9 +57,12 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
         Wait-SessionStage $view 120
         if (!$view.CopyOut.Wait(5000)) { throw 'Sandbox output did not drain' }
         $report = Read-NetworkLog "$logs/sandbox.out"
-        foreach ($expected in 'swapchain=1920x1080 ', 'frames=630 ', 'hidden_segments=8', 'validation_errors=0') {
+        foreach ($expected in 'swapchain=1920x1080 ', 'render_extent=1920x1080', 'frames=630 ', 'hidden_segments=8', 'validation_errors=0') {
             if (!$report.Contains($expected)) { throw "Missing $expected in Sandbox output" }
         }
+        if ($report -cnotmatch '(?m)^peak_debris_triangles=([1-9]\d*)\s*$') { throw 'No debris submitted' }
+        $summary.PeakDebrisTriangles = [int]$Matches[1]
+        if ($summary.PeakDebrisTriangles -gt 32 * 6) { throw 'Low debris budget exceeded' }
         foreach ($metric in 'frame', 'cpu_record_submit', 'gpu') {
             if ($report -notmatch "(?m)^${metric}_ms n=600 p50=([0-9.]+) p95=([0-9.]+) p99=([0-9.]+)") {
                 throw "Missing 600 samples for $metric"

@@ -562,7 +562,9 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     std::optional<kinetik::network::Client> client;
     kinetik::sandbox::NetworkScene scene;
     const auto quality = kinetik::rendering::qualitySettings(options.quality);
-    kinetik::rendering::DestructionEffects effects{quality.particleLimit, quality.decalLimit};
+    kinetik::rendering::DestructionEffects effects{quality.particleLimit, quality.decalLimit, quality.debrisLimit,
+                                                  map ? map->manifest.lighting : kinetik::world::Lighting{}};
+    std::size_t peakDebrisTriangles{};
     kinetik::sandbox::VehicleCamera vehicleCamera;
     bool announcedFrame = false;
     auto previousSample = Clock::now();
@@ -737,6 +739,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             previousSample = now;
             scene.emitEffects(effects, now, map->manifest);
             effectVertices = effects.vertices(now, mapViewProjection);
+            peakDebrisTriangles = std::max(peakDebrisTriangles, effects.debrisTriangles());
             if (debugDraw) {
                 scene.colliders.clear();
                 for (const auto index : scene.visibleBoxes) {
@@ -868,6 +871,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     }
 #ifdef KINETIK_NETWORK_RUNTIME
     if (client) {
+        std::println("peak_debris_triangles={}", peakDebrisTriangles);
         std::println("{} visible_colliders={} hidden_segments={}", client->diagnostics(), scene.visibleBoxes.size(),
                      scene.generation ? map->boxes.size() - scene.visibleBoxes.size() : 0);
         if (!client->leave()) {

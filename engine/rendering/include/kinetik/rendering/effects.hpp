@@ -1,13 +1,15 @@
 #pragma once
 
 #include <kinetik/core/time.hpp>
-#include <kinetik/rendering/debug_draw.hpp>
+#include <kinetik/rendering/cosmetic_debris.hpp>
 #include <kinetik/rendering/quality.hpp>
+#include <kinetik/rendering/sun.hpp>
 #include <kinetik/serialization/collision_asset.hpp>
 #include <kinetik/world/world.hpp>
 
 #include <bit>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <optional>
 #include <random>
@@ -26,9 +28,11 @@ class DestructionEffects final {
 public:
     static constexpr auto maximum = qualitySettings(Quality::ultra);
 
-    DestructionEffects(std::size_t particles, std::size_t decals)
-        : particleLimit_(particles), decalLimit_(decals)
+    DestructionEffects(std::size_t particles, std::size_t decals, std::size_t debris, world::Lighting lighting = {})
+        : particleLimit_(particles), decalLimit_(decals), debris_{debris}, lighting_{lighting},
+          lightForward_{sunAxes(lighting)[2]}
     {
+        static_assert(maximum.debrisLimit == maxCosmeticDebris);
         if (particles > maximum.particleLimit || decals > maximum.decalLimit) {
             throw std::invalid_argument{"Effect budget exceeds the maximum quality profile"};
         }
@@ -41,6 +45,9 @@ public:
             throw std::invalid_argument{"Invalid segment debris count"};
         }
         advance(now);
+        if (debrisCount) {
+            static_cast<void>(debris_.spawn(source, debrisCount, debrisTick()));
+        }
         if (decals_.size() < decalLimit_) {
             if (auto mark = project(now, source, receivers)) {
                 decals_.push_back(*mark);
@@ -68,6 +75,8 @@ public:
         }
     }
 
+    [[nodiscard]] std::size_t debrisTriangles() const noexcept { return debrisTriangles_; }
+
     // Borrowed triangle list until the next mutation. Uses the common linear
     // RGBA vertex layout with straight alpha, two-sided depth-tested triangles.
     [[nodiscard]] std::span<const DebugVertex> vertices(Time now, const std::array<float, 16>& viewProjection)
@@ -77,6 +86,9 @@ public:
         for (const auto& mark : decals_) {
             drawMark(mark, elapsed(now, mark.birth));
         }
+        const auto start = vertices_.size();
+        drawFragments(debris_.poses(debrisTick()), viewProjection);
+        debrisTriangles_ = (vertices_.size() - start) / 3;
         if (!particles_.empty()) {
             // The first two rows of the perspective matrix encode scaled camera
             // axes. Vulkan's inverted Y only reverses the two-sided winding.
@@ -111,6 +123,11 @@ private:
 
     static constexpr float markLifetime = 12;
 
+    core::SimulationTicks debrisTick() const
+    {
+        return std::chrono::duration_cast<core::SimulationTicks>(time_ - *origin_);
+    }
+
     static float elapsed(Time now, Time birth)
     {
         return std::chrono::duration<float>(now - birth).count();
@@ -121,6 +138,7 @@ private:
         if (now < time_) {
             throw std::invalid_argument{"Cannot rewind a live effects session"};
         }
+        if (!origin_) origin_ = now;
         if (now != time_) {
             std::erase_if(particles_, [&](const Particle& p) { return elapsed(now, p.birth) >= p.lifetime; });
             std::erase_if(decals_, [&](const Mark& m) { return elapsed(now, m.birth) >= markLifetime; });
@@ -199,6 +217,59 @@ private:
         }
     }
 
+    void drawFragments(std::span<const DebrisPose> poses, const std::array<float, 16>& clip)
+    {
+        if (poses.empty()) return;
+        // Linear depth is monotonic for both supported projections. The alpha
+        // pass tests against the scene depth but does not write depth itself.
+        struct Piece { float depth; const DebrisPose* pose; };
+        std::array<Piece, maxCosmeticDebris> order;
+        for (std::size_t i = 0; i < poses.size(); ++i) {
+            const auto& p = poses[i].center;
+            order[i] = {clip[2] * p[0] + clip[6] * p[1] + clip[10] * p[2], &poses[i]};
+        }
+        auto pieces = std::span{order}.first(poses.size());
+        std::ranges::sort(pieces, std::greater{}, &Piece::depth);
+        for (const auto& piece : pieces) drawFragment(*piece.pose, clip);
+    }
+
+    void drawFragment(const DebrisPose& pose, const std::array<float, 16>& clip)
+    {
+        const auto corners = DebugDraw::orientedCorners(pose.center, pose.halfExtents, pose.rotation);
+        if (!corners) throw std::runtime_error{"Invalid debris pose"};
+        // Outward winding, paired by local axis. In Vulkan screen space a
+        // front face has negative signed area. Keep W to avoid division near the eye.
+        constexpr unsigned faces[6][4]{{0,4,7,3}, {1,2,6,5}, {0,1,5,4}, {3,7,6,2}, {0,3,2,1}, {4,5,6,7}};
+        std::array<std::array<double, 3>, 8> screen;
+        for (unsigned i = 0; i < corners->size(); ++i) {
+            const auto& p = (*corners)[i];
+            const auto row = [&](unsigned r) {
+                return double(clip[r]) * p[0] + double(clip[r + 4]) * p[1] + double(clip[r + 8]) * p[2] + clip[r + 12];
+            };
+            screen[i] = {row(0), row(1), row(3)};
+        }
+        const auto& [x, y, z, w] = pose.rotation;
+        const auto localForward = rotateOffset({-x, -y, -z, w}, lightForward_);
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            for (unsigned side = 0; side < 2; ++side) {
+                const auto& face = faces[2 * axis + side];
+                const auto& a = screen[face[0]];
+                const auto& b = screen[face[1]];
+                const auto& c = screen[face[2]];
+                const double area = a[0] * (b[1]*c[2] - b[2]*c[1]) + a[1] * (b[2]*c[0] - b[0]*c[2]) +
+                                    a[2] * (b[0]*c[1] - b[1]*c[0]);
+                if (area >= 0) continue;
+                const auto cosine = static_cast<float>(side ? -localForward[axis] : localForward[axis]);
+                const float light = lighting_.ambient + lighting_.intensity * std::max(0.0f, cosine) / std::numbers::pi_v<float>;
+                const std::array color{0.46f * light, 0.31f * light, 0.21f * light, pose.opacity};
+                for (const auto index : {0, 1, 2, 0, 2, 3}) {
+                    vertices_.push_back({(*corners)[face[index]], color});
+                }
+                break;
+            }
+        }
+    }
+
     void drawTrail(const Particle& particle, float age, const Vec& right, const Vec& up)
     {
         auto point = add(particle.origin, particle.velocity, age);
@@ -221,6 +292,11 @@ private:
     }
 
     std::size_t particleLimit_, decalLimit_;
+    CosmeticDebris debris_;
+    world::Lighting lighting_;
+    std::array<double, 3> lightForward_;
+    std::size_t debrisTriangles_{};
+    std::optional<Time> origin_;
     Time time_{};
     std::vector<Particle> particles_;
     std::vector<Mark> decals_;

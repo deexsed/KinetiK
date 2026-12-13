@@ -16,23 +16,30 @@ struct SunProjection {
     std::array<float, 16> clipFromWorld;
 };
 
-// Orthographic light volume centred on the orbit pivot in metres. Snap its
-// lateral axes to shadow texels so small camera movements do not shimmer.
-[[nodiscard]] inline SunProjection sunProjection(world::Lighting light, std::array<double, 3> pivot,
-                                                 double radius, std::uint32_t resolution)
+// Light-space right, down and forward in world coordinates.
+[[nodiscard]] inline auto sunAxes(world::Lighting light)
 {
-    if (!world::validLighting(light) || !std::isfinite(radius) || radius < 1 || !resolution) {
-        throw std::invalid_argument{"Invalid shadow volume"};
-    }
+    if (!world::validLighting(light)) throw std::invalid_argument{"Invalid sunlight"};
     constexpr double radians = std::numbers::pi / 180;
     const double azimuth = light.azimuthDegrees * radians;
     const double elevation = light.elevationDegrees * radians;
     const double sa = std::sin(azimuth), ca = std::cos(azimuth);
     const double se = std::sin(elevation), ce = std::cos(elevation);
-    const std::array axes{
+    return std::array{
         std::array{ca, 0.0, -sa},
         std::array{sa * se, -ce, ca * se},
         std::array{-sa * ce, -se, -ca * ce}};
+}
+
+// Orthographic light volume centred on the orbit pivot in metres. Snap its
+// lateral axes to shadow texels so small camera movements do not shimmer.
+[[nodiscard]] inline SunProjection sunProjection(world::Lighting light, std::array<double, 3> pivot,
+                                                 double radius, std::uint32_t resolution)
+{
+    if (!std::isfinite(radius) || radius < 1 || !resolution) {
+        throw std::invalid_argument{"Invalid shadow volume"};
+    }
+    const auto axes = sunAxes(light);
     SunProjection sun{};
     for (int row = 0; row < 3; ++row) {
         sun.direction[row] = static_cast<float>(-axes[2][row]);

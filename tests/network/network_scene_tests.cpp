@@ -95,11 +95,13 @@ void destructionBurst()
     scene.synchronize(map, boxes, meshes, 2, [&](const auto& id) { return id == wall; });
     require(scene.decalReceivers.size() == 1 && scene.decalReceivers.front().id == floorId,
             "Static surface lost or duplicated after skipping a generation");
-    rendering::DestructionEffects effects{64, 8};
+    rendering::DestructionEffects effects{64, 8, 2};
     const auto now = core::MonotonicClock::now();
     scene.emitEffects(effects, now, map);
     const auto view = rendering::EditorCamera{}.viewProjection(1.0f);
-    require(effects.vertices(now, view).size() == 36 + 8 * 6, "Missing mark or incorrect segment burst size");
+    const auto batch = effects.vertices(now, view);
+    require(effects.debrisTriangles() >= 4 && effects.debrisTriangles() <= 12 &&
+                batch.size() == 36 + 8 * 6 + effects.debrisTriangles() * 3, "Incorrect segment burst or mark size");
     scene.synchronize(map, boxes, meshes, 3, [&](const auto& id) { return id == wall; });
     require(scene.newlyDestroyed.empty(), "A later generation replayed an old destruction effect");
 }
