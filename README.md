@@ -11,10 +11,13 @@
 Из x64 Native Tools Command Prompt, в корне проекта. В PATH нужны CMake 3.25+, Ninja и Bash из Git for Windows для сборки KTX-Software. Visual Studio устанавливает Ninja с компонентом C++ CMake Tools. Если команда `where ninja` его не находит, добавьте каталог `Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja` из установки Visual Studio в PATH текущей сессии.
 
 ```bat
+chcp 65001 >nul
 cmake --preset windows-debug
 cmake --build --preset windows-debug
 ctest --preset windows-debug
 ```
+
+Используйте UTF-8 в консоли при первой конфигурации и при последующих сборках. Ninja распознаёт зависимости заголовков по локализованному префиксу MSVC `/showIncludes`. Если после изменения заголовка зависимые файлы не пересобираются, проверьте `ninja -C build/windows-debug -t deps`. Для объекта с включёнными заголовками ожидаются пути к ним. При нулевом числе зависимостей и повреждённом `msvc_deps_prefix` в `CMakeFiles/rules.ninja` сконфигурируйте чистый каталог с правильной кодировкой и пересоберите все цели.
 
 Для RelWithDebInfo используйте `windows-dev` во всех трёх командах. Точка входа находится в `build/windows-debug/apps/sandbox/kinetik-sandbox.exe`, тест выполняет её напрямую.
 
