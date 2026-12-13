@@ -65,11 +65,13 @@ struct MaterialConstants {
     Float4 baseColor;
     Float4 emissiveMetallic;
     Float4 roughnessNormal;
+    Float4 occlusion;
 };
 static_assert(offsetof(MaterialConstants, baseColor) == 0);
 static_assert(offsetof(MaterialConstants, emissiveMetallic) == 16);
 static_assert(offsetof(MaterialConstants, roughnessNormal) == 32);
-static_assert(sizeof(MaterialConstants) == 48);
+static_assert(offsetof(MaterialConstants, occlusion) == 48);
+static_assert(sizeof(MaterialConstants) == 64);
 
 constexpr std::array<double, 16> identity{
     1.0, 0.0, 0.0, 0.0,
@@ -83,7 +85,7 @@ constexpr auto inputType = vk::DescriptorType::eInputAttachment;
 constexpr auto shaderStages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
 constexpr Float4 lightDirectionAndAmbient{0.6f, 0.0f, 0.8f, 0.2f};
 constexpr std::uint32_t materialTextureCount = std::tuple_size_v<decltype(serialization::MeshMaterial{}.textures)>;
-static_assert(materialTextureCount == 4);
+static_assert(materialTextureCount == 5);
 constexpr auto imageType = vk::DescriptorType::eSampledImage;
 constexpr auto samplerType = vk::DescriptorType::eSampler;
 constexpr auto uniformType = vk::DescriptorType::eUniformBuffer;
@@ -558,14 +560,17 @@ detail::SolidMaterials TriangleRenderer::uploadMaterials(std::span<const seriali
 
     for (std::uint32_t index = 0; index < count; ++index) {
         const auto& material = materials[index];
-        if (!serialization::validMeshMaterialFactors(material)) {
+        if (!serialization::validMeshMaterialFactors(material) ||
+            !serialization::validMeshMaterialOcclusionBinding(material)) {
             throw std::runtime_error{"Invalid mesh material factors"};
         }
         const MaterialConstants factors{material.baseColor,
             {material.emissive[0], material.emissive[1], material.emissive[2], material.metallic},
             {material.roughness, material.normalScale,
              material.textures[static_cast<std::size_t>(serialization::TextureRole::normal)] ? 1.0f : 0.0f,
-             material.alphaMode == AlphaMode::mask ? material.alphaCutoff : 0.0f}};
+             material.alphaMode == AlphaMode::mask ? material.alphaCutoff : 0.0f},
+            {material.occlusionStrength,
+             material.textures[static_cast<std::size_t>(serialization::TextureRole::occlusion)] ? 1.0f : 0.0f}};
         const auto& uniform = result.uniforms.emplace_back(std::make_unique<detail::HostBuffer>(
             adapter_, device_, vk::BufferUsageFlagBits::eUniformBuffer, &factors, sizeof(factors)));
         const vk::DescriptorBufferInfo buffer{*uniform->buffer, 0, sizeof(factors)};

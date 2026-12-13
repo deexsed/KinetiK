@@ -68,9 +68,11 @@ struct SolidModel
 [[vk::binding(2, 0)]] Texture2D<float4> MetallicRoughnessTexture;
 [[vk::binding(3, 0)]] Texture2D<float4> NormalTexture;
 [[vk::binding(4, 0)]] Texture2D<float4> EmissiveTexture;
-[[vk::binding(6, 0)]] SamplerState MetallicRoughnessSampler;
-[[vk::binding(7, 0)]] SamplerState NormalSampler;
-[[vk::binding(8, 0)]] SamplerState EmissiveSampler;
+[[vk::binding(5, 0)]] Texture2D<float4> OcclusionTexture;
+[[vk::binding(7, 0)]] SamplerState MetallicRoughnessSampler;
+[[vk::binding(8, 0)]] SamplerState NormalSampler;
+[[vk::binding(9, 0)]] SamplerState EmissiveSampler;
+[[vk::binding(10, 0)]] SamplerState OcclusionSampler;
 [[vk::binding(0, 1)]] Texture2D<float> ShadowDepth;
 [[vk::binding(1, 1)]] SamplerComparisonState ShadowSampler;
 
@@ -141,9 +143,13 @@ float4 PSSolid(SolidVertexOutput input, out uint coverage : SV_Coverage) : SV_Ta
 {
     const float4 surface = sampleBase(input.UV, coverage);
     const float3 base = surface.rgb;
-    const float2 metallicRoughness = MetallicRoughnessTexture.Sample(MetallicRoughnessSampler, input.UV).bg;
-    const float metallic = metallicRoughness.x * Material.EmissiveMetallic.w;
-    const float roughness = max(0.08, metallicRoughness.y * Material.RoughnessNormal.x);
+    const float3 orm = MetallicRoughnessTexture.Sample(MetallicRoughnessSampler, input.UV).rgb;
+    float visibility = orm.r;
+    [branch] if (Material.Occlusion.y > 0.0 && Material.Occlusion.x > 0.0)
+        visibility = OcclusionTexture.Sample(OcclusionSampler, input.UV).r;
+    const float ambient = Solid.TowardCamera.w * lerp(1.0, visibility, Material.Occlusion.x);
+    const float metallic = orm.b * Material.EmissiveMetallic.w;
+    const float roughness = max(0.08, orm.g * Material.RoughnessNormal.x);
     const float3 emissive = EmissiveTexture.Sample(EmissiveSampler, input.UV).rgb * Material.EmissiveMetallic.rgb;
 
     float3 localNormal = normalizedDirection(input.Normal);
@@ -177,6 +183,6 @@ float4 PSSolid(SolidVertexOutput input, out uint coverage : SV_Coverage) : SV_Ta
     const float3 specular = distribution * geometry * fresnel / max(4.0 * nDotL * nDotV, 1e-5);
     const float3 diffuse = base * (1.0 - metallic) * (1.0 - fresnel) / 3.14159265;
     const float irradiance = nDotL * Solid.Sun.w * sunlight(input.LightPosition);
-    return float4(base * Solid.TowardCamera.w + (diffuse + specular) * irradiance + emissive, surface.a);
+    return float4(base * ambient + (diffuse + specular) * irradiance + emissive, surface.a);
 }
 #endif

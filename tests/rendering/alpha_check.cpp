@@ -1,9 +1,13 @@
 #include "thumbnail_renderer.hpp"
 
+#include <kinetik/forge/gltf_texture.hpp>
 #include <kinetik/forge/gltf_visual.hpp>
 #include <kinetik/rendering/vulkan_validation.hpp>
+#include <kinetik/world/lighting.hpp>
 
+#include <QBuffer>
 #include <QColor>
+#include <QImage>
 
 #include <array>
 #include <chrono>
@@ -14,6 +18,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -23,6 +28,8 @@ namespace {
 using kinetik::forge::CompiledGltfModel;
 using kinetik::serialization::AlphaMode;
 using kinetik::serialization::MeshMaterial;
+using kinetik::serialization::MeshTexture;
+using kinetik::serialization::TextureRole;
 using kinetik::world::SurfaceFinish;
 using Rgb = std::array<float, 3>;
 
@@ -57,7 +64,7 @@ struct Layer {
     float cutoff = 0.5f;
 };
 
-std::shared_ptr<const CompiledGltfModel> modelFor(std::initializer_list<Layer> layers)
+std::shared_ptr<CompiledGltfModel> modelFor(std::initializer_list<Layer> layers)
 {
     auto model = std::make_shared<CompiledGltfModel>();
     auto& mesh = model->mesh;
@@ -167,6 +174,57 @@ void checkAlpha(ThumbnailRenderer& renderer)
     expectPixel(center(render(renderer, blendModel, finish)), overridden, "Opaque finish overrides BLEND");
 }
 
+MeshTexture dataTexture(TextureRole role, int red)
+{
+    QImage image{4, 4, QImage::Format_RGBA8888};
+    image.fill(QColor{red, 255, 0});
+    QBuffer png;
+    require(png.open(QIODevice::WriteOnly) && image.save(&png, "PNG"), "Could not encode AO test texture");
+    const auto& bytes = png.data();
+    return {role, kinetik::forge::compileGltfTexture(
+                      std::as_bytes(std::span{bytes.constData(), static_cast<std::size_t>(bytes.size())}), role)};
+}
+
+void checkOcclusion(ThumbnailRenderer& renderer)
+{
+    constexpr float redBase = 0.45f;
+    constexpr Rgb emission{0.0f, 0.25f, 0.0f};
+    constexpr float redAmbient = redBase * kinetik::world::Lighting{}.ambient;
+    const auto packedBlack = dataTexture(TextureRole::metallicRoughness, 0);
+    const auto packedWhite = dataTexture(TextureRole::metallicRoughness, 255);
+    const auto separateWhite = dataTexture(TextureRole::occlusion, 255);
+    const auto separateBlack = dataTexture(TextureRole::occlusion, 0);
+    const auto draw = [&](const MeshTexture& packed, float strength, const MeshTexture* separate = nullptr) {
+        const auto model = modelFor({{0.0f, AlphaMode::opaque, 1.0f, emission}});
+        auto& material = model->materials.front();
+        material.baseColor = {redBase, 0.0f, 0.0f, 1.0f};
+        material.metallic = 0.0f;
+        material.occlusionStrength = strength;
+        material.textures[static_cast<std::size_t>(TextureRole::metallicRoughness)] = 0;
+        model->textures.push_back(packed);
+        if (separate) {
+            material.textures[static_cast<std::size_t>(TextureRole::occlusion)] = 1;
+            model->textures.push_back(*separate);
+        }
+        return center(render(renderer, model));
+    };
+
+    const auto unoccluded = draw(packedBlack, 0.0f);
+    auto halfAmbient = unoccluded;
+    halfAmbient[0] -= 0.5f * redAmbient;
+    auto noAmbient = unoccluded;
+    noAmbient[0] -= redAmbient;
+    // The quad receives direct red light and emits green. Only the red ambient contribution may change.
+    require(noAmbient[0] > 0.05f && unoccluded[1] >= emission[1] - 0.01f &&
+                unoccluded[0] < 0.49f && unoccluded[1] < 0.49f && unoccluded[2] < 0.49f,
+            "AO fixture must receive direct light and show emission within the linear tone range");
+    expectPixel(draw(packedWhite, 0.0f), unoccluded, "MR red is ignored without AO");
+    expectPixel(draw(packedBlack, 0.5f), halfAmbient, "Packed AO at half strength");
+    expectPixel(draw(packedBlack, 1.0f), noAmbient, "Packed AO at full strength");
+    expectPixel(draw(packedBlack, 1.0f, &separateWhite), unoccluded, "Separate white AO overrides packed black AO");
+    expectPixel(draw(packedWhite, 1.0f, &separateBlack), noAmbient, "Separate black AO overrides packed white AO");
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) try
@@ -185,9 +243,10 @@ int wmain(int argc, wchar_t** argv) try
         kinetik::rendering::PipelineCache cache{*device};
         ThumbnailRenderer renderer{adapter, cache, device->getQueue(family, 0), family, argv[1]};
         checkAlpha(renderer);
+        checkOcclusion(renderer);
     }
     require(validation.errors() == 0, "Vulkan validation failed");
-    std::cout << "Vulkan thumbnail alpha checks passed\n";
+    std::cout << "Vulkan thumbnail alpha and AO checks passed\n";
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
