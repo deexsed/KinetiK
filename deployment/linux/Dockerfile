@@ -3,6 +3,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libstdc++6=14.2.0-19 libprotobuf32t64 libssl3t64 \
     && rm -rf /var/lib/apt/lists/*
 
+# An optional named BuildKit context supplies trusted, unpacked dependency sources.
+FROM scratch AS deps
+
 FROM base AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates g++-14=14.2.0-19 cmake git ninja-build \
@@ -32,6 +35,7 @@ COPY engine/serialization engine/serialization
 COPY engine/world engine/world
 COPY engine/physics engine/physics
 COPY engine/network engine/network
+COPY game/modes game/modes
 COPY tests/network tests/network
 COPY engine/rendering/CMakeLists.txt engine/rendering/CMakeLists.txt
 COPY engine/rendering/include engine/rendering/include
@@ -44,12 +48,14 @@ COPY tests/world tests/world
 COPY tests/scene tests/scene
 COPY tests/rendering tests/rendering
 COPY apps/server apps/server
-RUN cmake --preset linux-server-release -DKINETIK_NETWORK_RUNTIME=ON -DCMAKE_PREFIX_PATH=/opt/gns \
-    && cmake --build --preset linux-server-release \
+RUN --mount=type=bind,from=deps,target=/deps \
+    cmake --preset linux-server-release -C cmake/DockerSources.cmake -DKINETIK_NETWORK_RUNTIME=ON -DCMAKE_PREFIX_PATH=/opt/gns \
+    && cmake --build --preset linux-server-release --parallel 4 \
     && ctest --preset linux-server-release \
     && cmake --install build/linux-server-release --prefix /out
-RUN cmake --preset linux-server-sanitize -DKINETIK_NETWORK_RUNTIME=ON -DCMAKE_PREFIX_PATH=/opt/gns-sanitize \
-    && cmake --build --preset linux-server-sanitize \
+RUN --mount=type=bind,from=deps,target=/deps \
+    cmake --preset linux-server-sanitize -C cmake/DockerSources.cmake -DKINETIK_NETWORK_RUNTIME=ON -DCMAKE_PREFIX_PATH=/opt/gns-sanitize \
+    && cmake --build --preset linux-server-sanitize --parallel 4 \
     && ctest --preset linux-server-sanitize
 
 FROM base AS runtime

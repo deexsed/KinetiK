@@ -122,6 +122,10 @@ docker build --platform linux/amd64 -f deployment/linux/Dockerfile -t kinetik-se
 docker run --rm --network none kinetik-server:phase1
 ```
 
+При нестабильном доступе к GitHub можно передать BuildKit готовые исходники зависимостей через `--build-context deps=temp/phase10/docker-sources` в команде `docker build`. Положите распакованные деревья в подкаталоги `blake3`, `entt`, `flatbuffers`, `jolt`, `kinetik_lz4`, `kinetik_zstd` и `nlohmann_json`. Используйте только доверенные исходники, заранее сверенные с коммитами или SHA-256 из CMake. Локальная подстановка обходит проверку FetchContent и выполняет сценарии сборки из этих каталогов.
+
+Без подстановки Release загружает зависимости по закреплённым версиям. Сборка с санитайзерами повторно использует исходники Release и компилирует их отдельно. Для базового образа, системных пакетов и GameNetworkingSockets по-прежнему нужен доступ к сети или кэш Docker.
+
 Для нативной сборки с GCC 14, CMake 3.25+ и Ninja задайте один из двух presets во всех командах.
 
 ```sh
