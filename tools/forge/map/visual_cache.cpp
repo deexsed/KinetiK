@@ -22,14 +22,14 @@ using namespace serialization;
 
 constexpr std::string_view metadataName = "materials.meta";
 constexpr std::string_view meshName = "mesh.kmesh";
-constexpr std::array metadataMagic{std::byte{'K'}, std::byte{'V'}, std::byte{'M'}, std::byte{'1'}};
+constexpr std::array metadataMagic{std::byte{'K'}, std::byte{'V'}, std::byte{'M'}, std::byte{'2'}};
 constexpr std::array meshMagic{std::byte{'K'}, std::byte{'M'}, std::byte{'S'}, std::byte{'H'}};
 constexpr std::array ktx2Magic{std::byte{0xab}, std::byte{'K'}, std::byte{'T'}, std::byte{'X'},
                                std::byte{' '}, std::byte{'2'}, std::byte{'0'}, std::byte{0xbb},
                                std::byte{0x0d}, std::byte{0x0a}, std::byte{0x1a}, std::byte{0x0a}};
 constexpr std::size_t fieldBytes = sizeof(std::uint32_t);
 constexpr std::size_t headerBytes = metadataMagic.size() + 2 * fieldBytes;
-constexpr std::size_t materialBytes = (4 + 3 + 3 + 4) * fieldBytes;
+constexpr std::size_t materialBytes = (4 + 3 + 3 + 4 + 1) * fieldBytes + sizeof(std::uint8_t);
 constexpr std::size_t minMeshBytes = 20;
 constexpr std::size_t minKtx2Bytes = 80;
 constexpr auto missingTexture = std::numeric_limits<std::uint32_t>::max();
@@ -120,6 +120,8 @@ void writeMaterial(std::vector<std::byte>& output, const MeshMaterial& material)
     for (const auto binding : material.textures) {
         appendField(output, binding.value_or(missingTexture));
     }
+    output.push_back(static_cast<std::byte>(material.alphaMode));
+    appendFloat(output, material.alphaCutoff);
 }
 
 MeshMaterial readMaterial(std::span<const std::byte>& input)
@@ -136,6 +138,9 @@ MeshMaterial readMaterial(std::span<const std::byte>& input)
             binding = index;
         }
     }
+    material.alphaMode = static_cast<AlphaMode>(std::to_integer<std::uint8_t>(input.front()));
+    input = input.subspan(sizeof(std::uint8_t));
+    material.alphaCutoff = readFloat();
     return material;
 }
 

@@ -19,6 +19,7 @@ namespace {
 namespace fs = std::filesystem;
 using kinetik::forge::GltfSourceKind;
 using kinetik::forge::prepareGltfModel;
+using kinetik::serialization::AlphaMode;
 using kinetik::serialization::TextureRole;
 
 void check(bool condition, const char* detail)
@@ -102,7 +103,8 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
         ],
         "buffers":[{"byteLength":144,"uri":"scene.bin"}],
         "materials":[
-            {"pbrMetallicRoughness":{"baseColorFactor":[0.25,0.5,0.75,1],"metallicFactor":0.625,
+            {"alphaMode":"M\u0041SK","alphaCutoff":0.25,
+                "pbrMetallicRoughness":{"baseColorFactor":[0.25,0.5,0.75,0.5],"metallicFactor":0.625,
                 "roughnessFactor":0.375,"baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":1}},
                 "normalTexture":{"index":1,"scale":0.75},"emissiveTexture":{"index":0},
                 "emissiveFactor":[0.5,0.25,0.125]},
@@ -123,10 +125,12 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
     check(model.materials.size() == 2 && model.textureSources.size() == 4 && model.mesh.primitives.size() == 3,
           "glTF material and texture tables were not compacted by image and texture role");
     const auto& material = model.materials[0];
-    check(material.baseColor == std::array{0.25f, 0.5f, 0.75f, 1.0f} &&
+    check(material.baseColor == std::array{0.25f, 0.5f, 0.75f, 0.5f} &&
           material.emissive == std::array{0.5f, 0.25f, 0.125f} && material.metallic == 0.625f &&
           material.roughness == 0.375f && material.normalScale == 0.75f,
           "Visual import changed the authored glTF material factors");
+    check(material.alphaMode == AlphaMode::mask && material.alphaCutoff == 0.25f,
+          "Visual import lost the masked material settings");
     constexpr std::array roles{TextureRole::baseColor, TextureRole::metallicRoughness, TextureRole::normal,
                                TextureRole::emissive};
     for (std::uint32_t index = 0; index < roles.size(); ++index) {
@@ -136,7 +140,8 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
               "Visual texture slot did not refer to the prepared image with the expected role");
     }
     check(model.materials[1].textures[0] == 0 && model.materials[1].metallic == 1.0f &&
-          model.materials[1].roughness == 1.0f && model.mesh.primitives[0].materialSlot == 0 &&
+          model.materials[1].roughness == 1.0f && model.materials[1].alphaMode == AlphaMode::opaque &&
+          model.materials[1].alphaCutoff == 0.5f && model.mesh.primitives[0].materialSlot == 0 &&
           model.mesh.primitives[1].materialSlot == 1 &&
           model.mesh.primitives[2].materialSlot == kinetik::serialization::noMeshMaterial,
           "Visual import changed the material assignment or the glTF defaults");
@@ -146,12 +151,28 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
           model.mesh.vertices[3].tangent == std::array<float, 4>{},
           "Visual import did not transform the tangent basis and winding through a reflected node");
 
-    const auto invalidVariant = [&](std::string_view field, std::string_view replacement, const char* diagnostic) {
+    const auto storeVariant = [&](std::string_view field, std::string_view replacement) {
         auto variant = manifest;
         const auto offset = variant.find(field);
-        check(offset != std::string::npos, "Could not construct an unsupported glTF fixture");
+        check(offset != std::string::npos, "Could not construct a glTF material variant");
         variant.replace(offset, field.size(), replacement);
         store(variant);
+    };
+    constexpr std::string_view alphaFields = R"("alphaMode":"M\u0041SK","alphaCutoff":0.25,)";
+    for (const auto& [fields, mode, cutoff] : std::array{
+             std::tuple{R"("alphaMode":"OPAQUE",)", AlphaMode::opaque, 0.5f},
+             std::tuple{R"("alphaMode":"MASK",)", AlphaMode::mask, 0.5f},
+             std::tuple{R"("alphaMode":"MASK","alphaCutoff":0,)", AlphaMode::mask, 0.0f},
+             std::tuple{R"("alphaMode":"MASK","alphaCutoff":2,)", AlphaMode::mask, 2.0f},
+             std::tuple{R"("alphaMode":"BLEND",)", AlphaMode::blend, 0.5f}}) {
+        storeVariant(alphaFields, fields);
+        const auto variant = prepareGltfModel(root, source).compileVisual();
+        check(variant.materials.at(0).alphaMode == mode && variant.materials.at(0).alphaCutoff == cutoff,
+              "Visual import changed glTF alpha mode or cutoff");
+    }
+
+    const auto invalidVariant = [&](std::string_view field, std::string_view replacement, const char* diagnostic) {
+        storeVariant(field, replacement);
         try {
             static_cast<void>(prepareGltfModel(root, source).compileVisual());
         } catch (const std::runtime_error& error) {
@@ -164,6 +185,12 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
     invalidVariant(R"("wrapS":10497)", R"("wrapS":33071)", "repeat wrapping");
     invalidVariant(R"("emissiveFactor":[0.5,0.25,0.125])", R"("emissiveFactor":[1.5,0.25,0.125])",
                    "emissive or normal scale factor");
+    invalidVariant(alphaFields, R"("alphaMode":"mask",)", "alphaMode");
+    invalidVariant(alphaFields, R"("alphaMode":0,)", "alphaMode");
+    invalidVariant(alphaFields, R"("alphaCutoff":"0.5",)", "alphaCutoff");
+    invalidVariant(alphaFields, R"("alphaCutoff":false,)", "alphaCutoff");
+    invalidVariant(alphaFields, R"("alphaCutoff":-1e-100,)", "alphaCutoff");
+    invalidVariant(alphaFields, R"("alphaCutoff":1e100,)", "alphaCutoff");
 }
 
 enum class Grid { flat, raised, foldedUv };

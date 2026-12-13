@@ -9,8 +9,10 @@ target_link_libraries(kinetik-forge-map PRIVATE
 
 if(BUILD_TESTING)
     add_executable(kinetik-forge-content-cache-tests "${PROJECT_SOURCE_DIR}/tests/assets/forge_content_cache_check.cpp")
+    target_sources(kinetik-forge-content-cache-tests PRIVATE visual_cache.cpp)
     target_include_directories(kinetik-forge-content-cache-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
-    target_link_libraries(kinetik-forge-content-cache-tests PRIVATE kinetik-forge-content-cache kinetik-core)
+    target_link_libraries(kinetik-forge-content-cache-tests PRIVATE
+        kinetik-forge-content-cache kinetik-core kinetik-map-package kinetik-mesh-format)
     add_test(NAME forge.content-cache COMMAND kinetik-forge-content-cache-tests "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
     set_tests_properties(forge.content-cache PROPERTIES TIMEOUT 20)
 endif()

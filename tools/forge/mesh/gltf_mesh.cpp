@@ -791,18 +791,6 @@ void appendNode(Mesh& output, const cgltf_data& data, const cgltf_node& node, co
     }
 }
 
-void validateOpaqueMaterial(const cgltf_material& material, const Json& source)
-{
-    const auto mode = source.find("alphaMode");
-    if (material.alpha_mode != cgltf_alpha_mode_opaque || (mode != source.end() && *mode != "OPAQUE")) {
-        invalid("Static glTF materials require an opaque alpha mode");
-    }
-    if (const auto extensions = source.find("extensions");
-        extensions != source.end() && (!extensions->is_object() || !extensions->empty())) {
-        invalid("Static glTF materials do not support material extensions");
-    }
-}
-
 std::size_t textureImage(const cgltf_texture_view& view, const cgltf_data& data)
 {
     const auto& texture = *view.texture;
@@ -824,6 +812,10 @@ MeshMaterial visualMaterial(const cgltf_material& material, const Json& source, 
                             std::size_t firstImageDependency, std::span<decltype(MeshMaterial::textures)> imageSlots,
                             std::vector<GltfTextureSource>& textures)
 {
+    if (const auto extensions = source.find("extensions");
+        extensions != source.end() && (!extensions->is_object() || !extensions->empty())) {
+        invalid("Static glTF materials do not support material extensions");
+    }
     if (material.double_sided || (source.contains("doubleSided") && source["doubleSided"] != false)) {
         invalid("Static glTF materials do not support double-sided shading");
     }
@@ -832,6 +824,26 @@ MeshMaterial visualMaterial(const cgltf_material& material, const Json& source, 
     }
     const auto& pbr = material.pbr_metallic_roughness;
     MeshMaterial result;
+    // cgltf falls back to opaque for unrecognized alphaMode tokens and compares raw string bytes.
+    if (const auto mode = source.find("alphaMode"); mode != source.end() && *mode != "OPAQUE") {
+        if (*mode == "MASK") {
+            result.alphaMode = AlphaMode::mask;
+        } else if (*mode == "BLEND") {
+            result.alphaMode = AlphaMode::blend;
+        } else {
+            invalid("Invalid glTF alphaMode. Expected OPAQUE, MASK or BLEND");
+        }
+    }
+    if (const auto cutoff = source.find("alphaCutoff"); cutoff != source.end()) {
+        if (!cutoff->is_number()) {
+            invalid("Invalid glTF alphaCutoff. Expected a number");
+        }
+        const auto value = cutoff->get<double>();
+        if (!std::isfinite(value) || value < 0.0 || value > std::numeric_limits<float>::max()) {
+            invalid("glTF alphaCutoff is out of range");
+        }
+        result.alphaCutoff = static_cast<float>(value);
+    }
     std::ranges::copy(pbr.base_color_factor, result.baseColor.begin());
     result.metallic = pbr.metallic_factor;
     result.roughness = pbr.roughness_factor;
@@ -880,7 +892,6 @@ void importMaterials(GltfModel& output, const cgltf_data& data, const Json& docu
             }
             const auto& material = data.materials[original];
             const auto& descriptor = (*source)[original];
-            validateOpaqueMaterial(material, descriptor);
             slot = static_cast<std::uint32_t>(output.materials.size());
             output.materials.push_back(visualMaterial(material, descriptor, data, firstImageDependency,
                                                       imageSlots, output.textureSources));

@@ -1,8 +1,11 @@
 #include "content_cache.hpp"
 #include "pending_file.hpp"
+#include "visual_cache.hpp"
 
 #include <kinetik/core/hex.hpp>
+#include <kinetik/serialization/mesh.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdlib>
@@ -10,10 +13,13 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -120,6 +126,66 @@ void expectRejected(const fs::path& root, const ContentCacheKey& key, std::span<
     throw std::runtime_error{"An invalid cache artifact list was accepted"};
 }
 
+void verifyVisualMaterials(const fs::path& root)
+{
+    using namespace kinetik::serialization;
+
+    const Mesh mesh{
+        {{.position = {0, 0, 0}, .normal = {0, 0, 1}},
+         {.position = {1, 0, 0}, .normal = {0, 0, 1}},
+         {.position = {0, 1, 0}, .normal = {0, 0, 1}}},
+        {0, 1, 2},
+        {{0, 3, 0}},
+    };
+    std::ostringstream output{std::ios::binary};
+    writeMesh(output, mesh);
+    const auto meshBytes = asBytes(output.view());
+    const std::array materials{MeshMaterial{}, MeshMaterial{.alphaMode = AlphaMode::mask, .alphaCutoff = 0.25f},
+                               MeshMaterial{.alphaMode = AlphaMode::blend}};
+    const auto artifacts = encodeCachedVisual(meshBytes, materials, {});
+    const auto key = contentCacheKey(recipe, std::array{meshBytes});
+    require(storeCachedArtifacts(root, key, artifacts), "Cannot store visual material cache entry");
+    auto cached = loadCachedArtifacts(root, key);
+    require(cached.has_value(), "Cannot load visual material cache entry");
+    const auto visual = decodeCachedVisual(std::move(*cached));
+    require(visual.has_value(), "Cannot decode visual material cache entry");
+    require(std::ranges::equal(visual->mesh, meshBytes), "Cached mesh bytes changed");
+    require(std::ranges::equal(visual->materials, materials), "Cached materials lost alpha parameters");
+
+    auto oldSchema = encodeCachedVisual(meshBytes, std::span{materials}.first(1), {});
+    auto& oldMetadata = oldSchema.front().bytes;
+    oldMetadata.at(3) = std::byte{'1'};
+    oldMetadata.resize(oldMetadata.size() - 5);
+    require(!decodeCachedVisual(std::move(oldSchema)), "KVM1 visual material cache entry was accepted");
+    auto oldEmptySchema = encodeCachedVisual(meshBytes, {}, {});
+    oldEmptySchema.front().bytes.at(3) = std::byte{'1'};
+    require(!decodeCachedVisual(std::move(oldEmptySchema)), "Empty KVM1 visual material cache entry was accepted");
+
+    auto invalidMode = artifacts;
+    constexpr std::size_t alphaModeOffset = 12 + 14 * 4;
+    invalidMode.front().bytes.at(alphaModeOffset) = std::byte{0xff};
+    require(!decodeCachedVisual(std::move(invalidMode)), "Unknown cached alpha mode was accepted");
+    auto invalidCutoff = artifacts;
+    constexpr std::array nanBytes{std::byte{0}, std::byte{0}, std::byte{0xc0}, std::byte{0x7f}};
+    std::ranges::copy(nanBytes, invalidCutoff.front().bytes.begin() + alphaModeOffset + 1);
+    require(!decodeCachedVisual(std::move(invalidCutoff)), "Non-finite cached alpha cutoff was accepted");
+    auto truncated = artifacts;
+    truncated.front().bytes.pop_back();
+    require(!decodeCachedVisual(std::move(truncated)), "Truncated cached alpha cutoff was accepted");
+
+    for (const auto& invalid : {MeshMaterial{.alphaMode = static_cast<AlphaMode>(0xff)},
+                                MeshMaterial{.alphaMode = AlphaMode::mask, .alphaCutoff = -0.25f},
+                                MeshMaterial{.alphaMode = AlphaMode::mask,
+                                             .alphaCutoff = std::numeric_limits<float>::infinity()}}) {
+        try {
+            static_cast<void>(encodeCachedVisual(meshBytes, std::span{&invalid, 1}, {}));
+        } catch (const std::invalid_argument&) {
+            continue;
+        }
+        throw std::runtime_error{"Invalid alpha parameters were accepted for caching"};
+    }
+}
+
 } // namespace
 
 #ifdef _WIN32
@@ -147,7 +213,8 @@ int main(int argc, char** argv) try
     expectRejected(root, key, std::array{CacheArtifact{"a", {}}, CacheArtifact{"a", {}}});
     expectRejected(root, key, std::array{CacheArtifact{"b", {}}, CacheArtifact{"a", {}}});
     require(loadCachedArtifacts(root, key) == artifacts, "An invalid write changed a published entry");
-    std::cout << "Forge cache keys, concurrent publication and damaged-entry recovery passed\n";
+    verifyVisualMaterials(root);
+    std::cout << "Forge cache keys, concurrent publication, damaged-entry recovery and visual materials passed\n";
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
