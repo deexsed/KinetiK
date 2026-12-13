@@ -52,7 +52,7 @@ public:
     // Views remain valid until this snapshot is moved or destroyed.
     [[nodiscard]] std::span<const GltfSourceFile> dependencies() const noexcept;
     [[nodiscard]] serialization::Mesh compileMesh() const;
-    // Opaque metallic-roughness materials, UV0 and authored tangent frames.
+    // Metallic-roughness materials, UV0 and authored tangent frames.
     // Mesh slots address materials. Material texture slots address textureSources,
     // whose dependency indexes refer to this snapshot's exact owned image bytes.
     // A primitive with no material uses the default glTF material.

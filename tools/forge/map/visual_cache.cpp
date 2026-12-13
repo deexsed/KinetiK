@@ -22,19 +22,20 @@ using namespace serialization;
 
 constexpr std::string_view metadataName = "materials.meta";
 constexpr std::string_view meshName = "mesh.kmesh";
-constexpr std::array metadataMagic{std::byte{'K'}, std::byte{'V'}, std::byte{'M'}, std::byte{'2'}};
+constexpr std::array metadataMagic{std::byte{'K'}, std::byte{'V'}, std::byte{'M'}, std::byte{'3'}};
 constexpr std::array meshMagic{std::byte{'K'}, std::byte{'M'}, std::byte{'S'}, std::byte{'H'}};
 constexpr std::array ktx2Magic{std::byte{0xab}, std::byte{'K'}, std::byte{'T'}, std::byte{'X'},
                                std::byte{' '}, std::byte{'2'}, std::byte{'0'}, std::byte{0xbb},
                                std::byte{0x0d}, std::byte{0x0a}, std::byte{0x1a}, std::byte{0x0a}};
 constexpr std::size_t fieldBytes = sizeof(std::uint32_t);
 constexpr std::size_t headerBytes = metadataMagic.size() + 2 * fieldBytes;
-constexpr std::size_t materialBytes = (4 + 3 + 3 + 4 + 1) * fieldBytes + sizeof(std::uint8_t);
 constexpr std::size_t minMeshBytes = 20;
 constexpr std::size_t minKtx2Bytes = 80;
 constexpr auto missingTexture = std::numeric_limits<std::uint32_t>::max();
 constexpr std::array roles{TextureRole::baseColor, TextureRole::metallicRoughness, TextureRole::normal,
-                           TextureRole::emissive};
+                           TextureRole::emissive, TextureRole::occlusion};
+constexpr std::size_t materialBytes = (4 + 3 + 3 + roles.size() + 2) * fieldBytes + sizeof(std::uint8_t);
+static_assert(roles.size() == std::tuple_size_v<decltype(MeshMaterial::textures)>);
 static_assert(sizeof(float) == fieldBytes && std::numeric_limits<float>::is_iec559);
 static_assert(std::endian::native == std::endian::little || std::endian::native == std::endian::big);
 static_assert(maxMapTextures < missingTexture);
@@ -91,7 +92,7 @@ bool validMaterials(std::span<const MeshMaterial> materials, std::span<const Mes
 {
     std::vector<bool> used(textures.size());
     for (const auto& material : materials) {
-        if (!validMeshMaterialFactors(material)) {
+        if (!validMeshMaterialFactors(material) || !validMeshMaterialOcclusionBinding(material)) {
             return false;
         }
         for (const auto role : roles) {
@@ -122,6 +123,7 @@ void writeMaterial(std::vector<std::byte>& output, const MeshMaterial& material)
     }
     output.push_back(static_cast<std::byte>(material.alphaMode));
     appendFloat(output, material.alphaCutoff);
+    appendFloat(output, material.occlusionStrength);
 }
 
 MeshMaterial readMaterial(std::span<const std::byte>& input)
@@ -141,6 +143,7 @@ MeshMaterial readMaterial(std::span<const std::byte>& input)
     material.alphaMode = static_cast<AlphaMode>(std::to_integer<std::uint8_t>(input.front()));
     input = input.subspan(sizeof(std::uint8_t));
     material.alphaCutoff = readFloat();
+    material.occlusionStrength = readFloat();
     return material;
 }
 

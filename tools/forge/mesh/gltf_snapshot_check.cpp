@@ -107,6 +107,7 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
                 "pbrMetallicRoughness":{"baseColorFactor":[0.25,0.5,0.75,0.5],"metallicFactor":0.625,
                 "roughnessFactor":0.375,"baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":1}},
                 "normalTexture":{"index":1,"scale":0.75},"emissiveTexture":{"index":0},
+                "occlusionTexture":{"index":1,"texCoord":0,"strength":0.625},
                 "emissiveFactor":[0.5,0.25,0.125]},
             {"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}
         ],
@@ -122,17 +123,17 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
     store(manifest);
     const auto snapshot = prepareGltfModel(root, source);
     const auto model = snapshot.compileVisual();
-    check(model.materials.size() == 2 && model.textureSources.size() == 4 && model.mesh.primitives.size() == 3,
+    check(model.materials.size() == 2 && model.textureSources.size() == 5 && model.mesh.primitives.size() == 3,
           "glTF material and texture tables were not compacted by image and texture role");
     const auto& material = model.materials[0];
     check(material.baseColor == std::array{0.25f, 0.5f, 0.75f, 0.5f} &&
           material.emissive == std::array{0.5f, 0.25f, 0.125f} && material.metallic == 0.625f &&
-          material.roughness == 0.375f && material.normalScale == 0.75f,
+          material.roughness == 0.375f && material.normalScale == 0.75f && material.occlusionStrength == 0.625f,
           "Visual import changed the authored glTF material factors");
     check(material.alphaMode == AlphaMode::mask && material.alphaCutoff == 0.25f,
           "Visual import lost the masked material settings");
     constexpr std::array roles{TextureRole::baseColor, TextureRole::metallicRoughness, TextureRole::normal,
-                               TextureRole::emissive};
+                               TextureRole::emissive, TextureRole::occlusion};
     for (std::uint32_t index = 0; index < roles.size(); ++index) {
         const auto& texture = model.textureSources[index];
         check(material.textures[index] == index && texture.role == roles[index] && texture.dependencyIndex == 2 &&
@@ -141,7 +142,9 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
     }
     check(model.materials[1].textures[0] == 0 && model.materials[1].metallic == 1.0f &&
           model.materials[1].roughness == 1.0f && model.materials[1].alphaMode == AlphaMode::opaque &&
-          model.materials[1].alphaCutoff == 0.5f && model.mesh.primitives[0].materialSlot == 0 &&
+          model.materials[1].alphaCutoff == 0.5f && model.materials[1].occlusionStrength == 0.0f &&
+          !model.materials[1].textures[static_cast<std::size_t>(TextureRole::occlusion)] &&
+          model.mesh.primitives[0].materialSlot == 0 &&
           model.mesh.primitives[1].materialSlot == 1 &&
           model.mesh.primitives[2].materialSlot == kinetik::serialization::noMeshMaterial,
           "Visual import changed the material assignment or the glTF defaults");
@@ -171,6 +174,17 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
               "Visual import changed glTF alpha mode or cutoff");
     }
 
+    constexpr std::string_view occlusion = R"("occlusionTexture":{"index":1,"texCoord":0,"strength":0.625})";
+    for (const auto& [field, strength] : std::array{
+             std::pair{R"("occlusionTexture":{"index":1})", 1.0f},
+             std::pair{R"("occlusionTexture":{"index":1,"strength":0})", 0.0f}}) {
+        storeVariant(occlusion, field);
+        const auto variant = prepareGltfModel(root, source).compileVisual();
+        check(variant.materials.at(0).occlusionStrength == strength &&
+              variant.materials.at(0).textures[static_cast<std::size_t>(TextureRole::occlusion)] == 4,
+              "Visual import lost the occlusion map or strength");
+    }
+
     const auto invalidVariant = [&](std::string_view field, std::string_view replacement, const char* diagnostic) {
         storeVariant(field, replacement);
         try {
@@ -191,6 +205,15 @@ void checkVisualMaterials(const fs::path& root, const fs::path& source, const fs
     invalidVariant(alphaFields, R"("alphaCutoff":false,)", "alphaCutoff");
     invalidVariant(alphaFields, R"("alphaCutoff":-1e-100,)", "alphaCutoff");
     invalidVariant(alphaFields, R"("alphaCutoff":1e100,)", "alphaCutoff");
+    invalidVariant(occlusion, R"("occlusionTexture":{"index":1,"texCoord":1})", "TEXCOORD_0");
+    invalidVariant(occlusion, R"("occlusionTexture":{"index":1,"strength":"0.5"})", "strength");
+    invalidVariant(occlusion, R"("occlusionTexture":{"index":1,"strength":-0.01})", "strength");
+    invalidVariant(occlusion, R"("occlusionTexture":{"index":1,"strength":1.01})", "strength");
+    invalidVariant(occlusion, R"("occlusionTexture":{})", "occlusionTexture index");
+    invalidVariant(occlusion, R"("occlusionTexture":{"index":2})", "Cannot parse glTF JSON");
+    invalidVariant(R"("source":0,"sampler":0)", R"("source":1,"sampler":0)", "Cannot parse glTF JSON");
+    invalidVariant(R"("source":0,"sampler":0)", R"("source":0,"sampler":1)", "Cannot parse glTF JSON");
+    invalidVariant(R"("magFilter":9729)", R"("magFilter":0)", "linear filtering");
 }
 
 enum class Grid { flat, raised, foldedUv };

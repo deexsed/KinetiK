@@ -38,8 +38,12 @@ target_link_libraries(kinetik-forge-texture PUBLIC kinetik-mesh-format
 if(BUILD_TESTING)
     add_executable(kinetik-forge-gltf-texture-check "${PROJECT_SOURCE_DIR}/tests/assets/gltf_texture_check.cpp")
     target_include_directories(kinetik-forge-gltf-texture-check SYSTEM PRIVATE "${ktx_source_directory}/external/dfdutils")
-    target_link_libraries(kinetik-forge-gltf-texture-check PRIVATE kinetik-forge-texture ktx windowscodecs ole32)
-    add_test(NAME assets.gltf-texture COMMAND kinetik-forge-gltf-texture-check)
+    target_link_libraries(kinetik-forge-gltf-texture-check PRIVATE kinetik-forge-texture kinetik-forge-gltf
+        nlohmann_json::nlohmann_json ktx windowscodecs ole32)
+    string(SHA256 texture_test_directory "${CMAKE_CURRENT_BINARY_DIR}")
+    add_test(NAME assets.gltf-texture COMMAND kinetik-forge-gltf-texture-check
+        "${PROJECT_SOURCE_DIR}/tests/vehicle/assets/unit.gltf"
+        "${PROJECT_SOURCE_DIR}/temp/forge-texture/${texture_test_directory}/Каналы ORM")
 endif()
 
 if(NOT KINETIK_VULKAN_SPIKE)

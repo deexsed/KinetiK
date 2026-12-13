@@ -24,6 +24,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace kinetik::forge {
 namespace {
@@ -89,7 +90,7 @@ const GUID& imageContainer(std::span<const std::byte> source)
     throw std::runtime_error{"glTF texture source must be PNG or JPEG"};
 }
 
-Image decodeImage(std::span<const std::byte> source)
+Image readImage(std::span<const std::byte> source, bool decodePixels)
 {
     if (source.empty() || source.size() > maxGltfTextureSourceBytes) {
         throw std::runtime_error{"glTF texture source size is outside the supported range"};
@@ -120,6 +121,9 @@ Image decodeImage(std::span<const std::byte> source)
     checkWic(frame->GetSize(&width, &height), "Cannot read texture dimensions");
     if (width == 0 || height == 0 || width > maxGltfTextureDimension || height > maxGltfTextureDimension) {
         throw std::runtime_error{"glTF texture dimensions are outside the supported range"};
+    }
+    if (!decodePixels) {
+        return {width, height, {}};
     }
     Image image{width, height, std::vector<Pixel>(static_cast<std::size_t>(width) * height)};
     ComPtr<IWICFormatConverter> converter;
@@ -273,10 +277,32 @@ std::vector<std::byte> encodeImage(Image image, TextureRole role)
 
 std::vector<std::byte> compileGltfTexture(std::span<const std::byte> source, TextureRole role)
 {
-    if (!serialization::isColorTexture(role) && role != TextureRole::metallicRoughness && role != TextureRole::normal) {
+    if (!serialization::isColorTexture(role) && role != TextureRole::metallicRoughness &&
+        role != TextureRole::normal && role != TextureRole::occlusion) {
         throw std::runtime_error{"Unknown glTF texture role"};
     }
-    return encodeImage(decodeImage(source), role);
+    return encodeImage(readImage(source, true), role);
+}
+
+std::array<unsigned, 2> gltfTextureExtent(std::span<const std::byte> source)
+{
+    const auto image = readImage(source, false);
+    return {image.width, image.height};
+}
+
+std::vector<std::byte> compileGltfOrm(std::span<const std::byte> metallicRoughness, std::span<const std::byte> occlusion)
+{
+    auto image = readImage(metallicRoughness, true);
+    if (metallicRoughness.data() != occlusion.data() || metallicRoughness.size() != occlusion.size()) {
+        const auto ao = readImage(occlusion, true);
+        if (image.width != ao.width || image.height != ao.height) {
+            throw std::runtime_error{"ORM textures must have equal dimensions"};
+        }
+        for (std::size_t i = 0; i < image.pixels.size(); ++i) {
+            image.pixels[i][0] = ao.pixels[i][0];
+        }
+    }
+    return encodeImage(std::move(image), TextureRole::metallicRoughness);
 }
 
 } // namespace kinetik::forge

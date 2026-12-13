@@ -1,4 +1,7 @@
 #include <kinetik/forge/gltf_texture.hpp>
+#include <kinetik/forge/gltf_mesh.hpp>
+#include <kinetik/forge/gltf_visual.hpp>
+#include <nlohmann/json.hpp>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -18,6 +21,8 @@
 #include <bit>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -123,11 +128,74 @@ void rejects(const auto& operation)
     throw std::runtime_error{"Texture compiler accepted invalid input"};
 }
 
+void checkOrm(const std::filesystem::path& fixture, const std::filesystem::path& root)
+{
+    using Json = nlohmann::json;
+    std::filesystem::create_directories(root);
+    const auto write = [&](const char* file, unsigned edge, Pixel color) {
+        const auto bytes = sourceImage(false, edge, edge, [=](auto, auto) { return color; });
+        std::ofstream out{root / file, std::ios::binary};
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        out.close();
+        require(out.good(), "Failed to write ORM fixture");
+    };
+    write("mr.png", 4, {240, 100, 180, 255});
+    write("ao.png", 4, {32, 255, 0, 255});
+    write("small.png", 2, {70, 0, 255, 255});
+    auto scene = Json::parse(std::ifstream{fixture});
+    scene["images"] = Json::parse(R"([{"uri":"mr.png"},{"uri":"ao.png"},{"uri":"small.png"}])");
+    scene["textures"] = Json::parse(R"([{"source":0},{"source":1},{"source":2}])");
+    auto& primitives = scene.at("meshes").at(0).at("primitives");
+    const auto original = primitives.at(0);
+    const auto build = [&](std::initializer_list<int> indices) {
+        primitives.clear();
+        auto& materials = scene["materials"];
+        materials = Json::array();
+        for (const auto ao : indices) {
+            auto primitive = original;
+            primitive["material"] = materials.size();
+            primitives.push_back(primitive);
+            Json material;
+            material["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"] = 0;
+            if (ao >= 0) material["occlusionTexture"]["index"] = ao;
+            materials.push_back(material);
+        }
+        std::ofstream out{root / "orm.gltf", std::ios::binary};
+        out << scene;
+        out.close();
+        require(out.good(), "Failed to write ORM scene");
+        return kinetik::forge::compileGltfVisual(kinetik::forge::prepareGltfModel(root, "orm.gltf"));
+    };
+    constexpr auto mr = static_cast<std::size_t>(TextureRole::metallicRoughness);
+    constexpr auto ao = static_cast<std::size_t>(TextureRole::occlusion);
+    const auto packed = build({1, -1, 1});
+    require(packed.textures.size() == 1 && packed.materials.size() == 3 &&
+                packed.materials[0].occlusionStrength == 1 && packed.materials[1].occlusionStrength == 0 &&
+                std::ranges::all_of(packed.materials, [](const auto& m) { return m.textures[mr] == 0 && !m.textures[ao]; }),
+            "Compatible masks were not packed into one shared ORM texture");
+    const auto pixel = finalMip(packed.textures[0].bytes, 4, 4, false);
+    require(pixel[0] > 22 && pixel[0] < 42 && pixel[1] > 90 && pixel[1] < 110 &&
+                pixel[2] > 170 && pixel[2] < 190, "Linear ORM lost R, G or B during KTX2 compression");
+    const auto separate = build({2, 1});
+    require(separate.textures.size() == 2 && separate.materials.at(0).textures[ao] == 1 &&
+                !separate.materials.at(1).textures[ao] && separate.textures[0].bytes == packed.textures[0].bytes &&
+                separate.textures[1].role == TextureRole::occlusion &&
+                finalMip(separate.textures[1].bytes, 2, 2, false)[0] > 60,
+            "Different AO resolution was lost or resampled");
+    const auto shared = build({1, 0});
+    require(shared.textures.size() == 2 && shared.materials.at(0).textures[ao] == 1 &&
+                !shared.materials.at(1).textures[ao] && finalMip(shared.textures[0].bytes, 4, 4, false)[0] > 230 &&
+                finalMip(shared.textures[1].bytes, 4, 4, false)[0] < 42,
+            "One material overwrote a different material's authored ORM");
+}
+
 } // namespace
 
-int main() try
+int wmain(int argc, wchar_t** argv) try
 {
     const Apartment apartment;
+    require(argc == 3, "Expected a mesh fixture and scratch directory");
+    checkOrm(argv[1], argv[2]);
     const auto checker = sourceImage(false, 4, 4, [](auto x, auto y) {
         const auto sample = static_cast<std::uint8_t>((x + y) % 2 == 0 ? 0 : 255);
         return Pixel{sample, sample, sample, sample};

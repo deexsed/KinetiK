@@ -140,9 +140,18 @@ void verifyVisualMaterials(const fs::path& root)
     std::ostringstream output{std::ios::binary};
     writeMesh(output, mesh);
     const auto meshBytes = asBytes(output.view());
-    const std::array materials{MeshMaterial{}, MeshMaterial{.alphaMode = AlphaMode::mask, .alphaCutoff = 0.25f},
-                               MeshMaterial{.alphaMode = AlphaMode::blend}};
-    const auto artifacts = encodeCachedVisual(meshBytes, materials, {});
+    std::array materials{MeshMaterial{},
+                         MeshMaterial{.alphaMode = AlphaMode::mask, .alphaCutoff = 0.25f, .occlusionStrength = 0.75f},
+                         MeshMaterial{.alphaMode = AlphaMode::blend, .occlusionStrength = 1.0f}};
+    materials[1].textures[static_cast<std::size_t>(TextureRole::metallicRoughness)] = 0;
+    materials[2].textures[static_cast<std::size_t>(TextureRole::occlusion)] = 1;
+    // The cache checks the artifact envelope. The texture codec validates the KTX2 payload.
+    const auto ktx2Signature = asBytes("\xabKTX 20\xbb\x0d\x0a\x1a\x0a");
+    std::vector<std::byte> ktx2(80);
+    std::ranges::copy(ktx2Signature, ktx2.begin());
+    const std::array textures{MeshTexture{TextureRole::metallicRoughness, ktx2},
+                              MeshTexture{TextureRole::occlusion, ktx2}};
+    const auto artifacts = encodeCachedVisual(meshBytes, materials, textures);
     const auto key = contentCacheKey(recipe, std::array{meshBytes});
     require(storeCachedArtifacts(root, key, artifacts), "Cannot store visual material cache entry");
     auto cached = loadCachedArtifacts(root, key);
@@ -150,39 +159,64 @@ void verifyVisualMaterials(const fs::path& root)
     const auto visual = decodeCachedVisual(std::move(*cached));
     require(visual.has_value(), "Cannot decode visual material cache entry");
     require(std::ranges::equal(visual->mesh, meshBytes), "Cached mesh bytes changed");
-    require(std::ranges::equal(visual->materials, materials), "Cached materials lost alpha parameters");
+    require(std::ranges::equal(visual->materials, materials), "Cached materials lost alpha or AO parameters");
+    require(std::ranges::equal(visual->textures, textures, [](const auto& actual, const auto& expected) {
+                return actual.role == expected.role && actual.bytes == expected.bytes;
+            }),
+            "Cached textures lost their role or bytes");
 
-    auto oldSchema = encodeCachedVisual(meshBytes, std::span{materials}.first(1), {});
-    auto& oldMetadata = oldSchema.front().bytes;
-    oldMetadata.at(3) = std::byte{'1'};
-    oldMetadata.resize(oldMetadata.size() - 5);
-    require(!decodeCachedVisual(std::move(oldSchema)), "KVM1 visual material cache entry was accepted");
-    auto oldEmptySchema = encodeCachedVisual(meshBytes, {}, {});
-    oldEmptySchema.front().bytes.at(3) = std::byte{'1'};
-    require(!decodeCachedVisual(std::move(oldEmptySchema)), "Empty KVM1 visual material cache entry was accepted");
+    constexpr std::size_t occlusionSlotOffset = 12 + 14 * 4;
+    constexpr std::size_t alphaModeOffset = occlusionSlotOffset + 4;
+    constexpr std::size_t strengthOffset = alphaModeOffset + 1 + 4;
+    constexpr std::size_t materialBytes = strengthOffset + 4 - 12;
+    for (const auto version : {std::byte{'1'}, std::byte{'2'}}) {
+        auto oldSchema = encodeCachedVisual(meshBytes, std::span{materials}.first(1), {});
+        auto& oldMetadata = oldSchema.front().bytes;
+        oldMetadata.at(3) = version;
+        oldMetadata.resize(version == std::byte{'1'} ? occlusionSlotOffset : strengthOffset);
+        if (version == std::byte{'2'}) {
+            oldMetadata.erase(oldMetadata.begin() + occlusionSlotOffset, oldMetadata.begin() + alphaModeOffset);
+        }
+        require(!decodeCachedVisual(std::move(oldSchema)), "Previous visual material cache version was accepted");
+        auto oldEmptySchema = encodeCachedVisual(meshBytes, {}, {});
+        oldEmptySchema.front().bytes.at(3) = version;
+        require(!decodeCachedVisual(std::move(oldEmptySchema)), "Previous empty visual cache version was accepted");
+    }
 
     auto invalidMode = artifacts;
-    constexpr std::size_t alphaModeOffset = 12 + 14 * 4;
     invalidMode.front().bytes.at(alphaModeOffset) = std::byte{0xff};
     require(!decodeCachedVisual(std::move(invalidMode)), "Unknown cached alpha mode was accepted");
     auto invalidCutoff = artifacts;
     constexpr std::array nanBytes{std::byte{0}, std::byte{0}, std::byte{0xc0}, std::byte{0x7f}};
     std::ranges::copy(nanBytes, invalidCutoff.front().bytes.begin() + alphaModeOffset + 1);
     require(!decodeCachedVisual(std::move(invalidCutoff)), "Non-finite cached alpha cutoff was accepted");
+    auto invalidStrength = artifacts;
+    std::ranges::copy(nanBytes, invalidStrength.front().bytes.begin() + materialBytes + strengthOffset);
+    require(!decodeCachedVisual(std::move(invalidStrength)), "Non-finite cached AO strength was accepted");
+    auto unboundOcclusion = artifacts;
+    constexpr std::array halfBytes{std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0x3f}};
+    std::ranges::copy(halfBytes, unboundOcclusion.front().bytes.begin() + strengthOffset);
+    require(!decodeCachedVisual(std::move(unboundOcclusion)), "Cached AO strength without a texture was accepted");
+    auto wrongOcclusionRole = artifacts;
+    auto& roleBytes = wrongOcclusionRole.front().bytes;
+    roleBytes.at(roleBytes.size() - 4) = static_cast<std::byte>(TextureRole::metallicRoughness);
+    require(!decodeCachedVisual(std::move(wrongOcclusionRole)), "Cached AO slot accepted a texture with the wrong role");
     auto truncated = artifacts;
-    truncated.front().bytes.pop_back();
-    require(!decodeCachedVisual(std::move(truncated)), "Truncated cached alpha cutoff was accepted");
+    truncated.front().bytes.resize(strengthOffset + 3);
+    require(!decodeCachedVisual(std::move(truncated)), "Truncated cached material metadata was accepted");
 
     for (const auto& invalid : {MeshMaterial{.alphaMode = static_cast<AlphaMode>(0xff)},
                                 MeshMaterial{.alphaMode = AlphaMode::mask, .alphaCutoff = -0.25f},
                                 MeshMaterial{.alphaMode = AlphaMode::mask,
-                                             .alphaCutoff = std::numeric_limits<float>::infinity()}}) {
+                                             .alphaCutoff = std::numeric_limits<float>::infinity()},
+                                MeshMaterial{.occlusionStrength = -0.5f}, MeshMaterial{.occlusionStrength = 1.5f},
+                                MeshMaterial{.occlusionStrength = 0.5f}}) {
         try {
             static_cast<void>(encodeCachedVisual(meshBytes, std::span{&invalid, 1}, {}));
         } catch (const std::invalid_argument&) {
             continue;
         }
-        throw std::runtime_error{"Invalid alpha parameters were accepted for caching"};
+        throw std::runtime_error{"Invalid alpha or AO parameters were accepted for caching"};
     }
 }
 

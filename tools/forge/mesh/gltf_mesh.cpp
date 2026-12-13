@@ -791,24 +791,80 @@ void appendNode(Mesh& output, const cgltf_data& data, const cgltf_node& node, co
     }
 }
 
-std::size_t textureImage(const cgltf_texture_view& view, const cgltf_data& data)
+const Json& textureDescriptor(const Json& document, std::string_view table, std::size_t index)
 {
-    const auto& texture = *view.texture;
-    if (view.has_transform || texture.has_basisu || texture.has_webp || texture.extensions_count != 0 ||
-        !texture.image || texture.image->extensions_count != 0) {
-        invalid("Static glTF materials require external PNG or JPEG textures without texture extensions");
+    const auto entries = document.find(table);
+    if (entries == document.end() || !entries->is_array() || index >= entries->size() ||
+        !(*entries)[index].is_object()) {
+        invalid("Invalid glTF texture reference table");
     }
-    if (const auto* sampler = texture.sampler; sampler &&
-        (sampler->wrap_s != cgltf_wrap_mode_repeat || sampler->wrap_t != cgltf_wrap_mode_repeat ||
-         (sampler->mag_filter != cgltf_filter_type_undefined && sampler->mag_filter != cgltf_filter_type_linear) ||
-         (sampler->min_filter != cgltf_filter_type_undefined && sampler->min_filter != cgltf_filter_type_linear_mipmap_linear) ||
-         sampler->extensions_count != 0)) {
-        invalid("Static glTF materials require repeat wrapping and linear filtering with linear mipmaps");
-    }
-    return static_cast<std::size_t>(texture.image - data.images);
+    return (*entries)[index];
 }
 
-MeshMaterial visualMaterial(const cgltf_material& material, const Json& source, const cgltf_data& data,
+std::size_t textureImage(const Json& info, const Json& document, const cgltf_texture_view& view, const cgltf_data& data)
+{
+    const auto& imageTexture = *view.texture;
+    if (view.has_transform || imageTexture.has_basisu || imageTexture.has_webp || imageTexture.extensions_count ||
+        !imageTexture.image || imageTexture.image->extensions_count) {
+        invalid("Static glTF materials require external PNG or JPEG textures without texture extensions");
+    }
+    const auto matchesIndex = [](const Json& object, std::string_view key, std::size_t index) {
+        const auto value = object.find(key);
+        return value != object.end() && value->is_number_integer() && value->get<std::uint64_t>() == index;
+    };
+    const auto textureIndex = static_cast<std::size_t>(view.texture - data.textures);
+    if (!matchesIndex(info, "index", textureIndex)) {
+        invalid("Invalid glTF texture index");
+    }
+    if (info.contains("texCoord") && !matchesIndex(info, "texCoord", 0)) {
+        invalid("glTF texture requires TEXCOORD_0");
+    }
+    if (const auto extensions = info.find("extensions");
+        extensions != info.end() && (!extensions->is_object() || !extensions->empty())) {
+        invalid("Static glTF materials do not support texture extensions");
+    }
+    const auto& texture = textureDescriptor(document, "textures", textureIndex);
+    const auto imageIndex = static_cast<std::size_t>(imageTexture.image - data.images);
+    if (!matchesIndex(texture, "source", imageIndex)) {
+        invalid("Invalid glTF texture image index");
+    }
+    if (const auto* sampler = view.texture->sampler) {
+        const auto index = static_cast<std::size_t>(sampler - data.samplers);
+        if (sampler->extensions_count || !matchesIndex(texture, "sampler", index)) {
+            invalid("Invalid glTF texture sampler index");
+        }
+        const auto& descriptor = textureDescriptor(document, "samplers", index);
+        const std::array<std::pair<std::string_view, std::size_t>, 4> supported{{
+            {"wrapS", cgltf_wrap_mode_repeat}, {"wrapT", cgltf_wrap_mode_repeat},
+            {"magFilter", cgltf_filter_type_linear}, {"minFilter", cgltf_filter_type_linear_mipmap_linear}}};
+        for (const auto& [key, value] : supported) {
+            if (descriptor.contains(key) && !matchesIndex(descriptor, key, value)) {
+                invalid("Static glTF materials require repeat wrapping and linear filtering with linear mipmaps");
+            }
+        }
+    } else if (texture.contains("sampler")) {
+        invalid("Invalid glTF texture sampler index");
+    }
+    return imageIndex;
+}
+
+float occlusionStrength(const Json& info)
+{
+    const auto strength = info.find("strength");
+    if (strength == info.end()) {
+        return 1.0f;
+    }
+    if (!strength->is_number()) {
+        invalid("Invalid glTF occlusionTexture strength. Expected a number");
+    }
+    const auto value = strength->get<double>();
+    if (!(value >= 0.0 && value <= 1.0)) {
+        invalid("glTF occlusionTexture strength is out of range");
+    }
+    return static_cast<float>(value);
+}
+
+MeshMaterial visualMaterial(const cgltf_material& material, const Json& source, const Json& document, const cgltf_data& data,
                             std::size_t firstImageDependency, std::span<decltype(MeshMaterial::textures)> imageSlots,
                             std::vector<GltfTextureSource>& textures)
 {
@@ -818,9 +874,6 @@ MeshMaterial visualMaterial(const cgltf_material& material, const Json& source, 
     }
     if (material.double_sided || (source.contains("doubleSided") && source["doubleSided"] != false)) {
         invalid("Static glTF materials do not support double-sided shading");
-    }
-    if (material.occlusion_texture.texture) {
-        invalid("Static glTF materials do not support occlusion textures");
     }
     const auto& pbr = material.pbr_metallic_roughness;
     MeshMaterial result;
@@ -854,15 +907,18 @@ MeshMaterial visualMaterial(const cgltf_material& material, const Json& source, 
     if (!validMeshMaterialFactors(result)) {
         invalid("Invalid glTF base color, metallic, roughness, emissive or normal scale factor");
     }
-    const std::array bindings{std::pair{TextureRole::baseColor, &pbr.base_color_texture},
-                              std::pair{TextureRole::metallicRoughness, &pbr.metallic_roughness_texture},
-                              std::pair{TextureRole::normal, &material.normal_texture},
-                              std::pair{TextureRole::emissive, &material.emissive_texture}};
-    for (const auto& [role, view] : bindings) {
-        if (!view->texture) {
-            continue;
+    const auto pbrInfo = source.find("pbrMetallicRoughness");
+    if (pbrInfo != source.end() && !pbrInfo->is_object()) {
+        invalid("Invalid glTF pbrMetallicRoughness");
+    }
+    const auto bind = [&](TextureRole role, const cgltf_texture_view& view, const Json& owner, std::string_view key) {
+        const auto info = owner.find(key);
+        if (info == owner.end() && !view.texture) return;
+        if (info == owner.end() || !info->is_object() || !view.texture) {
+            invalid("Invalid glTF " + std::string{key} + " index");
         }
-        const auto image = textureImage(*view, data);
+        const auto image = textureImage(*info, document, view, data);
+        if (role == TextureRole::occlusion) result.occlusionStrength = occlusionStrength(*info);
         const auto index = static_cast<std::size_t>(role);
         auto& slot = imageSlots[image][index];
         if (!slot) {
@@ -870,7 +926,14 @@ MeshMaterial visualMaterial(const cgltf_material& material, const Json& source, 
             textures.push_back({firstImageDependency + image, role});
         }
         result.textures[index] = slot;
+    };
+    if (pbrInfo != source.end()) {
+        bind(TextureRole::baseColor, pbr.base_color_texture, *pbrInfo, "baseColorTexture");
+        bind(TextureRole::metallicRoughness, pbr.metallic_roughness_texture, *pbrInfo, "metallicRoughnessTexture");
     }
+    bind(TextureRole::normal, material.normal_texture, source, "normalTexture");
+    bind(TextureRole::emissive, material.emissive_texture, source, "emissiveTexture");
+    bind(TextureRole::occlusion, material.occlusion_texture, source, "occlusionTexture");
     return result;
 }
 
@@ -893,7 +956,7 @@ void importMaterials(GltfModel& output, const cgltf_data& data, const Json& docu
             const auto& material = data.materials[original];
             const auto& descriptor = (*source)[original];
             slot = static_cast<std::uint32_t>(output.materials.size());
-            output.materials.push_back(visualMaterial(material, descriptor, data, firstImageDependency,
+            output.materials.push_back(visualMaterial(material, descriptor, document, data, firstImageDependency,
                                                       imageSlots, output.textureSources));
         }
         primitive.materialSlot = slot;
