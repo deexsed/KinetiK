@@ -82,6 +82,7 @@ void hudLayout()
             left += 6;
         }
     };
+    checkLine({playing, {1, 0}, 2, 60, 1, 0, 0, network::ContactFeedback::none, true}, 64, 64, 38, "SPAWN WAIT");
     checkLine(spectatorWin, 64, 64, 24, "LIMIT 1000");
     checkLine(spectatorWin, 64, 64, 38, "T2 WINS");
     checkLine(spectatorWin, 64, 64, 52, "SCORE");
@@ -93,9 +94,10 @@ void matchHud()
 {
     using enum network::MatchPhase;
     network::Snapshot snapshot{};
-    require(!sandbox::matchView(snapshot, 0), "A snapshot without a match requested a match view");
+    sandbox::MatchDisplay display;
+    require(!display.update(snapshot, 0), "A snapshot without a match requested a match view");
     snapshot.match = network::Match{waiting, 3600, 5, {0, 0}};
-    const auto waitingView = sandbox::matchView(snapshot, 0).value();
+    const auto waitingView = display.update(snapshot, 0).value();
     require(waitingView == sandbox::MatchView{waiting, {0, 0}, 5, 60, std::nullopt} &&
                 sandbox::matchResult(waitingView).empty() && sandbox::matchTitle(waitingView) ==
                 "KinetiK - TDM | Team 1 0 - 0 Team 2 (limit 5) | 1:00 | Waiting for players",
@@ -107,38 +109,57 @@ void matchHud()
     local.participant = network::Participant{1, 74, 0};
     snapshot.actors = {ally, local};
     snapshot.match = network::Match{playing, 3661, 5, {2, 4}};
-    const auto active = sandbox::matchView(snapshot, 5).value();
+    const auto active = display.update(snapshot, 5).value();
     require(active == sandbox::MatchView{playing, {2, 4}, 5, 62, 1, 74, 0} &&
                 sandbox::matchResult(active).empty() && sandbox::matchTitle(active) ==
                 "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 1:02 | You: Team 2 | HP 74",
             "Active match title did not display the score, rounded timer or local participant");
     snapshot.match->feedback = network::ContactFeedback::hit;
-    const auto hit = sandbox::matchView(snapshot, 5).value();
+    const auto hit = display.update(snapshot, 5).value();
     require(hit.feedback == network::ContactFeedback::hit && sandbox::matchTitle(hit).ends_with(" | HIT"),
             "Driver lost authoritative hit confirmation");
-    const auto observer = sandbox::matchView(snapshot, 0).value();
+    const auto observer = display.update(snapshot, 0).value();
     require(observer == sandbox::MatchView{playing, {2, 4}, 5, 62, std::nullopt} &&
-                sandbox::matchView(snapshot, 9) == observer && sandbox::matchTitle(observer) ==
+                display.update(snapshot, 9) == observer && sandbox::matchTitle(observer) ==
                 "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 1:02",
             "An observer or an absent seat received another participant's health");
     snapshot.actors.back().participant = network::Participant{1, 0, 1};
     snapshot.match->remainingTicks = 1;
-    const auto dead = sandbox::matchView(snapshot, 5).value();
+    const auto dead = display.update(snapshot, 5).value();
     require(dead.feedback == network::ContactFeedback::none && dead.seconds == 1 && dead.respawnSeconds == 1 && sandbox::matchTitle(dead) ==
                 "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 0:01 | You: Team 2 | HP 0 | Respawn in 1s",
             "A pending sub-second timeout was shown as zero or the respawn state was lost");
+    snapshot.tick += 3;
+    const auto blocked = display.update(snapshot, 5).value();
+    require(blocked.waitingForSpawn && !blocked.respawnSeconds &&
+                sandbox::matchTitle(blocked).ends_with("HP 0 | Waiting for spawn"),
+            "Blocked spawn left a one-second countdown on screen");
+    snapshot.tick += 180;
+    require(display.update(snapshot, 5) == blocked, "Blocked spawn timer restarted after a snapshot gap");
+    snapshot.actors.back().participant = network::Participant{1, 0, 1, 1};
+    snapshot.tick += 120;
+    require(display.update(snapshot, 5) == dead, "New life inherited a previous spawn delay");
+    snapshot.tick += 3;
+    require(display.update(snapshot, 5)->waitingForSpawn, "Second blocked spawn was not detected");
+    snapshot.actors.back().participant = network::Participant{1, 100, 0, 2};
+    snapshot.match->feedback = network::ContactFeedback::none;
+    snapshot.tick += 3;
+    const auto alive = display.update(snapshot, 5).value();
+    require(!alive.waitingForSpawn && alive.health == 100 && !alive.respawnSeconds,
+            "Spawn wait survived a successful respawn");
+    snapshot.actors.back().participant = network::Participant{1, 0, 1, 2};
     snapshot.match = network::Match{finished, 0, 5, {4, 4}};
-    const auto tied = sandbox::matchView(snapshot, 5).value();
+    const auto tied = display.update(snapshot, 5).value();
     require(tied.respawnSeconds == 0 && sandbox::matchResult(tied) == "DRAW" && sandbox::matchTitle(tied) ==
                 "KinetiK - TDM | Team 1 4 - 4 Team 2 (limit 5) | 0:00 | DRAW | You: Team 2 | HP 0",
             "The result omitted a draw or kept the respawn countdown after the match");
     snapshot.match->scores = {5, 4};
-    require(sandbox::matchResult(sandbox::matchView(snapshot, 0).value()) == "TEAM 1 WINS" &&
-                sandbox::matchResult(sandbox::matchView(snapshot, 5).value()) == "DEFEAT",
+    require(sandbox::matchResult(display.update(snapshot, 0).value()) == "TEAM 1 WINS" &&
+                sandbox::matchResult(display.update(snapshot, 5).value()) == "DEFEAT",
             "Team 1 win was not displayed for a spectator and a player on the losing team");
     snapshot.match->scores = {4, 5};
-    const auto won = sandbox::matchView(snapshot, 5).value();
-    require(sandbox::matchResult(sandbox::matchView(snapshot, 0).value()) == "TEAM 2 WINS" &&
+    const auto won = display.update(snapshot, 5).value();
+    require(sandbox::matchResult(display.update(snapshot, 0).value()) == "TEAM 2 WINS" &&
                 sandbox::matchResult(won) == "VICTORY" && sandbox::matchTitle(won).contains(" | VICTORY | "),
             "Team 2 win was not displayed for a spectator and a player on the winning team");
 }

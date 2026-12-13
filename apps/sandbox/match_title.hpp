@@ -23,13 +23,30 @@ struct MatchView {
     unsigned health{};
     unsigned respawnSeconds{};
     network::ContactFeedback feedback{};
+    bool waitingForSpawn{};
 
     bool operator==(const MatchView&) const = default;
 };
 
-// Project one accepted server snapshot using the participant's confirmed seat.
-[[nodiscard]] inline std::optional<MatchView> matchView(const network::Snapshot& snapshot, network::NetworkId seat)
+// One projection per connection. Feed accepted snapshots in increasing tick order.
+class MatchDisplay {
+public:
+    [[nodiscard]] std::optional<MatchView> update(const network::Snapshot& snapshot, network::NetworkId seat);
+
+private:
+    struct Countdown {
+        network::NetworkId seat;
+        std::uint16_t life;
+        std::uint64_t tick;
+        std::uint32_t ticksLeft;
+    };
+    std::optional<Countdown> countdown_;
+};
+
+inline std::optional<MatchView> MatchDisplay::update(const network::Snapshot& snapshot, network::NetworkId seat)
 {
+    const auto prior = countdown_;
+    countdown_.reset();
     if (!snapshot.match) {
         return std::nullopt;
     }
@@ -45,8 +62,17 @@ struct MatchView {
             view.team = local.team;
             view.health = local.health;
             if (match.phase == network::MatchPhase::playing) {
-                view.respawnSeconds = seconds(local.respawnTicks);
-                if (local.health) view.feedback = match.feedback;
+                if (local.health) {
+                    view.feedback = match.feedback;
+                } else {
+                    // A single tick can be the last countdown tick or a failed spawn.
+                    // Only a later snapshot of the same life can distinguish them.
+                    view.waitingForSpawn = local.respawnTicks == 1 && prior && prior->seat == seat &&
+                        prior->life == local.life && snapshot.tick > prior->tick &&
+                        snapshot.tick - prior->tick >= prior->ticksLeft;
+                    if (!view.waitingForSpawn) view.respawnSeconds = seconds(local.respawnTicks);
+                    countdown_ = Countdown{seat, local.life, snapshot.tick, local.respawnTicks};
+                }
             }
         }
     }
@@ -97,7 +123,9 @@ struct MatchView {
     }
     if (view.team) {
         title += std::format(" | You: Team {} | HP {}", static_cast<unsigned>(*view.team) + 1, view.health);
-        if (view.respawnSeconds > 0) {
+        if (view.waitingForSpawn) {
+            title += " | Waiting for spawn";
+        } else if (view.respawnSeconds > 0) {
             title += std::format(" | Respawn in {}s", view.respawnSeconds);
         }
     }

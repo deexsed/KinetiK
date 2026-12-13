@@ -584,6 +584,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     auto nextReport = Clock::now();
     kinetik::network::NetworkId seat{};
     std::uint64_t viewSnapshot{};
+    kinetik::sandbox::MatchDisplay matchDisplay;
     std::optional<kinetik::sandbox::MatchView> match;
     bool hudDirty = false;
     const auto controlsTitle = options.vehicle
@@ -696,7 +697,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             const auto& snapshot = client->latest();
             if (snapshot.sequence != viewSnapshot) {
                 viewSnapshot = snapshot.sequence;
-                const auto next = kinetik::sandbox::matchView(snapshot, seat);
+                const auto next = matchDisplay.update(snapshot, seat);
                 if (next != match) {
                     rebuild |= next.has_value() != withOverlay;
                     match = next;

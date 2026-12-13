@@ -115,20 +115,29 @@ function Test-HudFrame($Bitmap, [string] $Phase, [string] $Role) {
         $strip = $Bitmap.GetPixel(($cx - 40 * $unit), ($Bitmap.Height - 11 * $unit))
         $blue = $strip.B -gt 210 -and $strip.R -lt 110
         $orange = $strip.R -gt 210 -and $strip.B -lt 130
-        if ($Phase -in 'hit', 'miss') {
-            # The left glyph is H or M. Check all seven rows at native overlay resolution.
-            $rows = if ($Phase -eq 'hit') { 17,17,17,31,17,17,17 } else { 17,27,21,21,17,17,17 }
-            $x0 = $cx - $(if ($Phase -eq 'hit') { 17 } else { 23 }) * $unit
+        if ($Phase -in 'hit', 'miss', 'blocked') {
+            # Verify the left glyph of the status at native overlay resolution.
+            $scale = 2 * $unit
+            if ($Phase -eq 'blocked') {
+                $rows = 17,17,17,21,21,27,17 # W
+                $scale = $unit
+                $length = 'WAITING FOR SPAWN'.Length
+            } else {
+                $rows = if ($Phase -eq 'hit') { 17,17,17,31,17,17,17 } else { 17,27,21,21,17,17,17 }
+                $length = $Phase.Length
+            }
+            $x0 = $cx - [int] [Math]::Floor((6 * $length - 1) * $scale / 2)
             for ($row = 0; $row -lt 7; ++$row) {
                 $bits = 0
                 for ($col = 0; $col -lt 5; ++$col) {
-                    $pixel = $Bitmap.GetPixel(($x0 + 2 * $unit * $col), ((39 + 2 * $row) * $unit))
+                    $pixel = $Bitmap.GetPixel(($x0 + $scale * $col), (39 * $unit + $scale * $row))
                     if ($pixel.R -gt 210 -and $pixel.G -gt 210 -and $pixel.B -gt 210) {
                         $bits = $bits -bor (16 -shr $col)
                     }
                 }
                 if ($bits -ne $rows[$row]) { return $false }
             }
+            if ($Phase -eq 'blocked') { return !$orange -and !$blue -and $strip.R -lt 130 }
             return $blue
         }
         if ($Phase -eq 'damaged') {
@@ -324,10 +333,12 @@ function Send-HudContact($Peer) {
     }
 }
 
-Invoke-NetworkSession $BuildDirectory $packages $stage $Port '' $false -ClientFile 'kinetik-tdm-client.exe' `
+$blockedStage = [IO.Directory]::CreateDirectory((Join-Path $stage 'Занятая точка')).FullName
+$blockedPackages = New-TeamMatchPackage $forge $blockedStage -BlockedSpawn
+Invoke-NetworkSession $BuildDirectory $blockedPackages $blockedStage $Port '' $false -ClientFile 'kinetik-tdm-client.exe' `
     -ServerOptions ($fleet + @('--tdm', '15,2,3')) -Scenario {
         $options = $arguments + @('--map', $clientPackage, '--connect', $endpoint)
-        $target = Start-SessionChild 'team-two' $sandbox ($options + @('--vehicle', '2'))
+        $target = Start-SessionChild 'blocked-driver' $sandbox ($options + @('--vehicle', '2'))
         Wait-SessionStage $target 30 'network_frame_ready=1'
         $driver = Start-SessionChild 'team-one' $sandbox ($options + @('--vehicle', '1'))
         Wait-SessionStage $driver 30 'network_frame_ready=1'
@@ -343,5 +354,8 @@ Invoke-NetworkSession $BuildDirectory $packages $stage $Port '' $false -ClientFi
         $null = Wait-HudTitles @($driver) @(' \| MISS$') 3
         Save-HudFrame $driver (Join-Path $logs 'miss.png') ' \| MISS$' 'miss'
         $null = Wait-HudTitles @($driver) @('Team 1 \| HP 100$') 3
+        $pending = 'Team 2 \| HP 0 \| Waiting for spawn$'
+        $null = Wait-HudTitles @($target) @($pending) 5
+        Save-HudFrame $target (Join-Path $logs 'blocked.png') $pending 'blocked'
         Complete-HudSession @($driver, $target)
     }

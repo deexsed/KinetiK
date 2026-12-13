@@ -12,7 +12,7 @@ function Start-FleetDrivers {
     Start-SessionClient 'wheeled'
 }
 
-function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFixture) {
+function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFixture, [switch] $BlockedSpawn) {
     $source = Join-Path $stage 'Арена.scene.json'
     $packages = Join-Path $stage 'Пакеты карты'
     $scene = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fleet.scene.json') | ConvertFrom-Json
@@ -20,10 +20,21 @@ function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFix
     $scene.entities[1].components[0].position = @(0, 0.88, 3.9)
     $scene.entities[0].components[0].scale[2] = 3
     $scene.entities[1].components[0].scale[2] = 3
-    if ($HudFixture) {
+    if ($HudFixture -or $BlockedSpawn) {
         # Two vehicles and one neutral floor share a mesh and finish. No offscreen
         # scenery can split their batch when the viewport aspect changes.
         $scene.entities = $scene.entities[0, 1, 4]
+        if ($BlockedSpawn) {
+            # The light crate settles on the second chassis after it leaves its elevated start.
+            # This occupies the original spawn without intersecting either initial body.
+            $scene.entities[1].components[0].position[1] = 1.35
+            $crate = $scene.entities[1] | ConvertTo-Json -Depth 12 | ConvertFrom-Json
+            $crate.id = '9d7417d0-9ce3-4793-83be-000000000006'
+            $crate.components[0].position[1] = 3
+            $crate.components[0].scale = @(0.7, 0.6, 0.7)
+            ($crate.components | Where-Object type -eq 'kinetik.rigid_body').massKg = 5
+            $scene.entities += $crate
+        }
         foreach ($entity in $scene.entities) {
             ($entity.components | Where-Object type -eq 'kinetik.mesh').finish = 'chalk'
         }

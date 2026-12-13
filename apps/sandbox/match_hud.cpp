@@ -83,6 +83,7 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
                 status = view.respawnSeconds ? "IN " + clockText(view.respawnSeconds)
                                              : std::string{contactLabel(view.feedback)};
             }
+            if (view.waitingForSpawn) status = "SPAWN WAIT";
             if (!status.empty()) {
                 canvas.rect(center - 31, h - 29, 62, 13, panel);
                 canvas.text(center, h - 26, 1, status, white);
@@ -112,6 +113,7 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
 
     auto status = matchResult(view);
     if (view.phase == MatchPhase::waiting) status = "WAITING FOR PLAYERS";
+    if (view.waitingForSpawn) status = "WAITING FOR SPAWN";
     if (view.respawnSeconds) status = "RESPAWN IN " + clockText(view.respawnSeconds);
     if (view.feedback != network::ContactFeedback::none) status = contactLabel(view.feedback);
     if (!status.empty()) {
