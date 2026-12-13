@@ -114,7 +114,7 @@ function Get-SessionCoordinate([string] $Output, [string] $Field, [string] $Role
 function Invoke-NetworkSession(
     [string] $BuildDirectory, [string] $PackageDirectory, [string] $OutputDirectory,
     [int] $Port, [string] $RemoteServer, [bool] $Impaired, [string] $ClientFile,
-    [scriptblock] $Scenario, [string[]] $ServerOptions = @()
+    [scriptblock] $Scenario, [string[]] $ServerOptions = @(), [switch] $ServerArchive
 ) {
     $endpoint = if ($RemoteServer) {
         $address = [Net.IPEndPoint]::Parse($RemoteServer)
@@ -134,7 +134,8 @@ function Invoke-NetworkSession(
 
     if (-not $RemoteServer) {
         $server = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'apps/server/kinetik-game-server.exe')).Path
-        $serverPackage = (Resolve-Path -LiteralPath (Join-Path $PackageDirectory 'linux-server')).Path
+        $serverName = if ($ServerArchive) { 'linux-server.kpak' } else { 'linux-server' }
+        $serverPackage = (Resolve-Path -LiteralPath (Join-Path $PackageDirectory $serverName)).Path
     }
 
     $profileName = if ($Impaired) { 'impaired' } else { 'clean' }

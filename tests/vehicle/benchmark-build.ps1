@@ -75,11 +75,53 @@ foreach ($index in 22..25) {
     $pose = Copy-BenchmarkEntity $wall (Get-BenchmarkId (13 + $index)) ([Math]::Sign($pos[0]) * 17.8) $pos[2]
     if ($pos[0] -eq 0) { $pose.scale[0] = 36 }
 }
+# Keep the original driving surface and all network IDs. The surrounding
+# square is visual only and uses the same PBR resources as the Studio map.
+$assets = Join-Path $destination 'assets'
+$art = Join-Path $PSScriptRoot '../../assets/btr/map/steel-carnival-1889/assets'
+$null = New-Item -ItemType Directory -Path $assets
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $FleetSource 'assets') -Force) {
+    if ($file.LinkType -or $file.PSIsContainer) { throw 'Expected flat fleet assets without links' }
+    Copy-Item -LiteralPath $file.FullName -Destination $assets
+}
+$surfaces = New-Item -ItemType Directory -Path (Join-Path $assets 'surfaces')
+foreach ($texture in Get-ChildItem -LiteralPath "$art/surfaces" -Filter '*.png' -File) {
+    Copy-Item -LiteralPath $texture.FullName -Destination $surfaces.FullName
+}
+$models = @{}
+function Add-SquareModel([string] $Model, [double] $X, [double] $Y, [double] $Z) {
+    if (!$models.ContainsKey($Model)) {
+        foreach ($suffix in '.gltf', '.bin', '.gltf.asset.meta') {
+            Copy-Item -LiteralPath "$art/$Model$suffix" -Destination $assets
+        }
+        $models[$Model] = (Get-Content -Raw -LiteralPath "$assets/$Model.gltf.asset.meta" | ConvertFrom-Json).id
+    }
+    $entities.Add(@{
+        id = 'ca97bdbc-aaf4-4a85-8752-{0:d12}' -f $entities.Count
+        components = @(
+            @{ type = 'kinetik.transform'; version = 1; parent = $null; position = @($X,$Y,$Z)
+               rotation = @(0,0,0,1); scale = @(1,1,1) }
+            @{ type = 'kinetik.mesh'; version = 1; asset = $models[$Model] }
+        )
+    })
+}
+Add-SquareModel court-80-44 0 -0.55 -27
+Add-SquareModel court-80-44 0 -0.55 17
+Add-SquareModel clock 0 10.95 -41
+foreach ($side in -1,1) {
+    Add-SquareModel mansard ($side * 17) 9.45 -41
+    Add-SquareModel kiosk ($side * 29) 2.95 -24
+    foreach ($z in -29,-19,-9,1,11,21) {
+        Add-SquareModel tree ($side * 25) 2.75 $z
+        Add-SquareModel lamp-flag ($side * 19) -0.05 $z
+        Add-SquareModel parterre ($side * 22) 0.95 $z
+    }
+}
 $source.sceneId = '27700a4d-6615-43c1-8649-1cfee410ef17'
 $source.entities = $entities.ToArray()
 $path = Join-Path $destination 'benchmark.scene.json'
 $source | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
-& $forge $path (Join-Path $FleetSource 'assets') $package
+& $forge $path $assets $package
 if ($LASTEXITCODE) { throw "Benchmark package compilation failed ($LASTEXITCODE)" }
 $parts | Set-Content -LiteralPath (Join-Path $package 'vehicle-parts.txt') -Encoding utf8NoBOM
 Write-Host "Benchmark package $package"

@@ -23,9 +23,15 @@ $serverOptions = foreach ($seat in 1..16) {
     '9d7417d0-9ce3-4793-83be-{0:d12}' -f $seat
 }
 
-Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile 'kinetik-benchmark-client.exe' -ServerOptions $serverOptions -Scenario {
+Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile 'kinetik-benchmark-client.exe' -ServerArchive -ServerOptions $serverOptions -Scenario {
     $summary.Headless = [bool] $Headless
     $summary.ServerSha256 = (Get-FileHash -LiteralPath $server).Hash
+    $summary.ServerArchiveSha256 = (Get-FileHash -LiteralPath $serverPackage).Hash
+    if ((Read-NetworkLog "$logs/server.out") -cnotmatch '(?m)^map=([0-9a-f-]{36}) revision=([0-9a-f]{64}) ') {
+        throw 'Missing server map identity'
+    }
+    $summary.Map = $Matches[1]
+    $summary.Revision = $Matches[2]
     $summary.SourceRevision = git -C $PSScriptRoot rev-parse HEAD
     $summary.SourceModified = [bool](git -C $PSScriptRoot status --porcelain)
     $drivers = foreach ($seat in 1..16) {
@@ -44,7 +50,10 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
         if ($partsFile.LinkType -or $partsFile.PSIsContainer -or $partsFile.Length -gt 32KB) {
             throw 'Expected a regular vehicle part manifest'
         }
-        $arguments = @('630', '--quality', 'low', '--size', '1920x1080', '--map', $clientPackage, '--connect', $endpoint)
+        $archive = (Resolve-Path -LiteralPath "$package/windows-client.kpak").Path
+        $summary.ClientArchiveSha256 = (Get-FileHash -LiteralPath $archive).Hash
+        $hardware.OS = [Runtime.InteropServices.RuntimeInformation]::OSDescription
+        $arguments = @('630', '--quality', 'low', '--size', '1920x1080', '--map', $archive, '--connect', $endpoint)
         $parts = Get-Content -LiteralPath $partsFile.FullName
         if ($parts.Count -ne 160) { throw 'Expected 160 vehicle part bindings' }
         foreach ($line in $parts) {
@@ -64,6 +73,16 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
         Wait-SessionStage $view 120
         if (!$view.CopyOut.Wait(5000)) { throw 'Sandbox output did not drain' }
         $report = Read-NetworkLog "$logs/sandbox.out"
+        if (($report -split '\r?\n') -cnotcontains "map=$($summary.Map) revision=$($summary.Revision)") {
+            throw 'Sandbox and server map revisions differ'
+        }
+        foreach ($field in 'scene_memory_bytes','scene_allocations','scene_textures','scene_texture_bytes',
+                           'rendered_meshes','rendered_instances','draw_calls_per_frame','triangles_per_frame') {
+            if ($report -cnotmatch "(?m)(?:^| )$field=([1-9]\d*)\b") {
+                throw "Expected a textured scene with nonzero $field"
+            }
+            $summary[$field] = [long]$Matches[1]
+        }
         if ($report -cnotmatch '(?m)^gpu=(.+?) api=([0-9.]+) driver_raw=(\d+) ') {
             throw 'Missing Vulkan device information'
         }
