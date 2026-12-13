@@ -16,7 +16,7 @@ namespace kinetik::network {
 
 using NetworkId = std::uint32_t;
 inline constexpr std::size_t recentInputs = 8;
-inline constexpr std::size_t maxInputBytes = 7 + recentInputs * 21;
+inline constexpr std::size_t maxInputBytes = 7 + recentInputs * 22;
 inline constexpr std::size_t maxActors = 16;
 // Check before narrowing a cast endpoint to float, just as SimulationWorld does.
 [[nodiscard]] constexpr bool validCoordinate(double metres) noexcept
@@ -25,9 +25,16 @@ inline constexpr std::size_t maxActors = 16;
 }
 inline constexpr std::size_t maxMessageBytes = 6 + 4 + 8 + 4 + serialization::maxDestructionStateBytes;
 
+// Reserve zero for non-match or inactive input. A match ends at or before 1000 points.
+[[nodiscard]] constexpr std::uint16_t activeInputEpoch(std::uint16_t life) noexcept
+{
+    return static_cast<std::uint16_t>(life + 1);
+}
+
 struct Command {
     std::uint32_t sequence{};
     physics::VehicleControl control{};
+    std::uint16_t inputEpoch{}; // Zero outside active TDM play, otherwise life + 1.
     bool operator==(const Command&) const = default;
 };
 

@@ -29,7 +29,7 @@ bool Roster::matches(const Snapshot& snapshot) const noexcept
     return std::ranges::equal(actors, snapshot.actors, {}, {}, &Actor::id);
 }
 
-void InputQueue::receive(const Input& input)
+void InputQueue::receive(const Input& input, std::optional<std::uint16_t> epoch)
 {
     for (const auto& command : input.commands) {
         const auto seq = command.sequence;
@@ -38,13 +38,13 @@ void InputQueue::receive(const Input& input)
         } else if (seq <= processed_ || queue_[seq % inputWindow].sequence == seq) {
             ++duplicates_;
         } else {
-            queue_[seq % inputWindow] = command;
+            queue_[seq % inputWindow] = command.inputEpoch == epoch ? command : Command{seq, {}};
             latest_ = std::max(latest_, seq);
         }
     }
 }
 
-Command InputQueue::consume()
+Command InputQueue::consume(std::optional<std::uint16_t> epoch)
 {
     if (processed_ == latest_) {
         return {};
@@ -53,7 +53,7 @@ Command InputQueue::consume()
     const auto command = queue_[next % inputWindow];
     if (command.sequence == next) {
         processed_ = next;
-        return next <= neutralThrough_ ? Command{next, {}} : command;
+        return next <= neutralThrough_ || command.inputEpoch != epoch ? Command{next, {}} : command;
     }
     if (latest_ - next >= recentInputs) {
         processed_ = next;

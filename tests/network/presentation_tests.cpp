@@ -350,7 +350,8 @@ void matchPlayback()
     frame.match->remainingTicks -= 2;
     require(local.accept(frame) && remote.accept(frame) && local.sample(frame.tick).front() == frame.actors[0],
             "Entering play replayed input sent while waiting");
-    require(local.predict({2, {1, 1, 0, 1}}) && local.sample(frame.tick).front().position[2] < 0,
+    require(local.inputEpoch() == 1 && !local.predict({2, {1, 1, 0, 1}}) &&
+                local.predict({2, {1, 1, 0, 1}, 1}) && local.sample(frame.tick).front().position[2] < 0,
             "Playing input did not predict motion");
 
     auto death = frame;
@@ -394,7 +395,8 @@ void matchPlayback()
     ++respawn.tick;
     --respawn.match->remainingTicks;
     require(local.accept(respawn) && local.pendingCount() == 3 && local.sample(respawn.tick).front() == respawn.actors[0] &&
-                local.predict({4, {1, 1, 0, 1}}) && local.sample(respawn.tick).front().position[2] < 0,
+                local.inputEpoch() == 2 && !local.predict({4, {1, 1, 0, 1}, 1}) &&
+                local.predict({4, {1, 1, 0, 1}, 2}) && local.sample(respawn.tick).front().position[2] < 0,
             "Reconciliation replayed pre-spawn commands or blocked fresh input");
 
     ++respawn.sequence;
@@ -417,7 +419,7 @@ void teammateRespawn()
     for (auto* view : {&driver, &spectator, &returning}) {
         require(view->accept(start), "Initial team snapshot rejected");
     }
-    const Command command{1, {1, 1, 0, 1}};
+    const Command command{1, {1, 1, 0, 1}, 1};
     require(driver.predict(command) && returning.predict(command), "Driver prediction failed");
     const auto driving = driver.sample(start.tick).front();
 

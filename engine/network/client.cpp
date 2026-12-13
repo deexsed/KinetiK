@@ -109,6 +109,7 @@ struct Client::Impl {
         if (!physics::validControl(control)) {
             throw std::invalid_argument{"Invalid vehicle control"};
         }
+        const auto before = presentation.inputEpoch();
         transport.pump([this](Received packet) { receive(packet); });
         const auto now = Clock::now();
         if (!transport.owns(connection) || now - receivedAt > 8s) {
@@ -127,6 +128,12 @@ struct Client::Impl {
         if (!controlled) {
             return;
         }
+        const auto epoch = presentation.inputEpoch();
+        // This frame's edge was sampled before pumping the network.
+        if (before != epoch) {
+            pressed = false;
+            control = {};
+        }
         pressed |= control.interact;
         // Bound catch-up after a stalled frame. Keep sending history even when
         // prediction is full so packet loss cannot deadlock acknowledgement.
@@ -142,7 +149,7 @@ struct Client::Impl {
             }
             auto& recent = history.commands;
             control.interact = pressed;
-            const Command command{recent.empty() ? 1U : recent.back().sequence + 1U, control};
+            const Command command{recent.empty() ? 1U : recent.back().sequence + 1U, control, epoch};
             if (!presentation.predict(command)) {
                 throw std::runtime_error{"Input sequence exhausted"};
             }

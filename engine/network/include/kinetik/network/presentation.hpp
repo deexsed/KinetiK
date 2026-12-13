@@ -32,6 +32,8 @@ public:
 
     // Copies accepted state. Rejection leaves history, prediction and diagnostics intact.
     [[nodiscard]] bool accept(const Snapshot& snapshot);
+    // Tag new commands with the active life from the last accepted snapshot.
+    [[nodiscard]] std::uint16_t inputEpoch() const noexcept;
     // Predict one fixed step after the first snapshot. Interactions remain server-only.
     [[nodiscard]] bool predict(Command command);
     // Remote poses clamp to the available history. Omit localFraction for the

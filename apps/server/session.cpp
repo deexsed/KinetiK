@@ -184,6 +184,13 @@ private:
         peers_.erase(id);
     }
 
+    std::optional<std::uint16_t> inputEpoch(NetworkId seat) const
+    {
+        if (!match_) return 0;
+        if (!match_->active(seat)) return std::nullopt;
+        return activeInputEpoch(match_->players().at(seat).life);
+    }
+
     void receive(Received packet)
     {
         const auto id = packet.connection;
@@ -236,7 +243,7 @@ private:
         if (++peer.messages > 32) {
             return reject(id, "input limit");
         }
-        peer.input.receive(*input);
+        peer.input.receive(*input, inputEpoch(peer.seat));
         if (match_ && !match_->active(peer.seat)) peer.input.neutralizePending();
     }
 
@@ -319,7 +326,7 @@ private:
             physics::VehicleControl control{};
             if (owner != peers_.end()) {
                 if (match_ && !match_->active(id)) owner->second.input.neutralizePending();
-                control = owner->second.input.consume().control;
+                control = owner->second.input.consume(inputEpoch(id)).control;
             }
             // Acknowledge inputs during downtime without replaying them after respawn.
             if (seat.tuning && (owner == peers_.end() || (match_ && !match_->active(id)))) {

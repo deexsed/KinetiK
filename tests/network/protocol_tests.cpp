@@ -83,7 +83,7 @@ void handshake()
     require(wire.size() == 58 && wire[6] == std::byte{1} && wire[22] == std::byte{2} && wire[54] == std::byte{1} && wire[55] == std::byte{1},
             "Hello changed UUID, revision or role offsets");
     badByte(wire, 0, 0);
-    badByte(wire, 4, 3);
+    badByte(wire, 4, 4);
     badByte(wire, 5, 255);
     badByte(wire, 6, 0);
     badByte(wire, 22, 0);
@@ -97,28 +97,35 @@ void handshake()
 
 void inputs()
 {
-    const auto wire = check(Input{{{1, {-0.5F, 1, 0, 0, true}}, {2, {1.0F, 0, 0.5F, -1}}}}, false);
+    const auto wire = check(Input{{{1, {-0.5F, 1, 0, 0, true}, 1'000}, {2, {1.0F, 0, 0.5F, -1}, 0}}}, false);
     constexpr unsigned char expected[]{
-        'K', 'N', 'E', 'T', 4, 4, 2,
-        1, 0, 0, 0, 0, 0, 0, 0xbf, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-        2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf, 0};
+        'K', 'N', 'E', 'T', 5, 4, 2,
+        1, 0, 0, 0, 0, 0, 0, 0xbf, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 0xd1, 0x07,
+        2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf, 0, 0};
     require(std::ranges::equal(wire, std::as_bytes(std::span{expected})), "Nonportable input encoding");
     badByte(wire, 6, 0);
     badByte(wire, 6, 9);
     badByte(wire, 7, 0);
-    badByte(wire, 27, 2);
+    badByte(wire, 27, 0xd3); // Epoch 1001, interact set.
+    badByte(wire, 28, 0x80); // Epoch outside range due to high bits.
     badFloat(wire, 15, -1.01f);
     badFloat(wire, 19, -0.1f);
     badFloat(wire, 23, std::numeric_limits<float>::infinity());
-    badByte(wire, 28, 1);
-    badByte(wire, 28, 3);
+    badByte(wire, 29, 1);
+    badByte(wire, 29, 3);
     badFloat(wire, 11, std::numeric_limits<float>::quiet_NaN());
     badFloat(wire, 11, std::numeric_limits<float>::infinity());
     badFloat(wire, 11, -1.001F);
-    badFloat(wire, 32, 1.001F);
+    badFloat(wire, 33, 1.001F);
+    badFloat(wire, 37, -1.001F);
+    badFloat(wire, 41, 1.001F);
+    badFloat(wire, 45, -1.001F);
     invalid(Input{});
     invalid(Input{{{0, {0}}}});
     invalid(Input{{{1, {2}}}});
+    invalid(Input{{{1, {}, 1'001}}});
+    const auto firstLife = check(Input{{{1, {}, 1}}}, false);
+    require(firstLife[27] == std::byte{2} && firstLife[28] == std::byte{}, "First input life tag changed");
     invalid(Input{{{1, {0}}, {3, {0}}}});
     constexpr auto last = std::numeric_limits<std::uint32_t>::max();
     invalid(Input{{{last, {0}}, {0, {0}}}});
@@ -126,7 +133,7 @@ void inputs()
     for (std::uint32_t i = 0; i < recentInputs; ++i) {
         full.commands.push_back({last - static_cast<std::uint32_t>(recentInputs - 1) + i, {.throttle = -1.0F, .interact = true}});
     }
-    require(check(full, false).size() == 175, "Full input packet size changed");
+    require(check(full, false).size() == maxInputBytes && maxInputBytes == 183, "Full input packet size changed");
     full.commands.push_back({1, {0}});
     invalid(full);
 }

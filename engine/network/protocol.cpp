@@ -14,12 +14,12 @@
 namespace kinetik::network {
 namespace {
 
-constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{4}};
+constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{5}};
 enum class Kind : std::uint8_t {
     hello = 1, welcome = 2, ready = 3, input = 4, snapshot = 5, destruction = 6, leave = 7
 };
 constexpr auto headerBytes = prefix.size() + 1;
-constexpr std::size_t commandBytes = 4 + 4 * 4 + 1;
+constexpr std::size_t commandBytes = 4 + 4 * 4 + 2;
 constexpr std::size_t actorBytes = 2 + 10 * 4 + 1;
 constexpr std::size_t vehicleBytes = 5 * 4;
 constexpr std::size_t matchBytes = 3 + 2 + 2 * 2;
@@ -34,6 +34,7 @@ constexpr auto lifeHighShift = 4;
 constexpr auto lifeLowMask = 0xffu;
 constexpr auto maxHealth = 100u;
 constexpr auto maxLife = 999u;
+constexpr auto maxInputEpoch = maxLife + 1u;
 constexpr std::uint32_t maxRemainingTicks = 216'000;
 constexpr std::uint32_t maxRespawnTicks = 36'000;
 constexpr std::size_t snapshotFields = 8 + 8 + 4 + 8 + 1;
@@ -163,7 +164,7 @@ struct Reader {
 
 bool validCommand(const Command& command) noexcept
 {
-    return command.sequence > 0 && physics::validControl(command.control);
+    return command.sequence > 0 && command.inputEpoch <= maxInputEpoch && physics::validControl(command.control);
 }
 
 bool validActor(const Actor& actor) noexcept
@@ -272,7 +273,8 @@ std::vector<std::byte> encode(const Message& message)
                 writer.scalar(command.control.steering);
                 writer.scalar(command.control.brake);
                 writer.scalar(command.control.turret);
-                writer.byte(command.control.interact);
+                const auto tag = (static_cast<unsigned>(command.inputEpoch) << 1) | static_cast<unsigned>(command.control.interact);
+                writer.integer(static_cast<std::uint16_t>(tag));
             }
         } else if constexpr (std::same_as<T, Snapshot>) {
             if (!validSnapshot(value)) {
@@ -399,11 +401,9 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
             command.control.steering = reader.scalar();
             command.control.brake = reader.scalar();
             command.control.turret = reader.scalar();
-            const auto interact = reader.integer<std::uint8_t>();
-            if (interact > 1) {
-                return std::nullopt;
-            }
-            command.control.interact = interact != 0;
+            const auto tag = reader.integer<std::uint16_t>();
+            command.control.interact = (tag & 1u) != 0;
+            command.inputEpoch = static_cast<std::uint16_t>(tag >> 1);
         }
         if (validInput(input)) {
             return input;

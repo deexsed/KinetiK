@@ -271,9 +271,15 @@ bool Presentation::accept(const Snapshot& snapshot)
     return true;
 }
 
+std::uint16_t Presentation::inputEpoch() const noexcept
+{
+    if (!predicted_ || !predicted_->participant || !canPredict(history_.back(), *predicted_)) return 0;
+    return activeInputEpoch(predicted_->participant->life);
+}
+
 bool Presentation::predict(Command command)
 {
-    if (!predicted_ || pending_.size() == inputWindow || !validCommand(command)) {
+    if (!predicted_ || pending_.size() == inputWindow || !validCommand(command) || command.inputEpoch != inputEpoch()) {
         return false;
     }
     const auto last = pending_.empty() ? history_.back().processed : pending_.back().sequence;

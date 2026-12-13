@@ -35,6 +35,22 @@ int main()
     require(suppressed.consume() == Command{2, {}} && suppressed.processed() == 2);
     require(suppressed.consume() == Command{3, {.interact = true}} && suppressed.processed() == 3);
 
+    // Lost packets first delivered by redundant history after the next spawn.
+    InputQueue lives;
+    const Command fresh{4, {.throttle = 1, .interact = true}, 2};
+    lives.receive({{{1, {.throttle = 1}}, {2, {.throttle = 1}, 1}, {3, {.interact = true}, 1}, fresh}}, 2);
+    for (unsigned i = 1; i < 4; ++i) {
+        require(lives.consume(2) == Command{i, {}} && lives.processed() == i);
+    }
+    require(lives.consume(2) == fresh);
+    // A future tag received early cannot grant access when the epoch catches up.
+    lives.receive({{{5, {.interact = true}, 3}, {6, {.throttle = 1}, 2}}}, 2);
+    require(lives.consume(3) == Command{5, {}} && lives.consume(3) == Command{6, {}});
+    lives.receive({{{7, {.interact = true}, 3}}}, std::nullopt);
+    require(lives.consume(3) == Command{7, {}});
+    lives.receive({{{8, {.interact = true}, 3}}}, 3);
+    require(lives.consume(std::nullopt) == Command{8, {}});
+
     kinetik::serialization::MapPackage map{};
     for (unsigned i = 1; i <= maxActors + 1; ++i) {
         map.entityIds.push_back({std::byte(i)});
