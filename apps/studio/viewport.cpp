@@ -1019,8 +1019,8 @@ bool Viewport::fitContent()
             for (const auto& point : *points) scene.include(point);
         }
     }
-    const auto sphere = scene.sphere();
-    if (!sphere || !camera_.frameSphere(sphere->centre, sphere->radius, width() / height())) {
+    const auto box = scene.box();
+    if (!box || !camera_.frameBox(*box, width() / height())) {
         return false;
     }
     update();

@@ -151,7 +151,7 @@ void checkSceneFraming()
 {
     using kinetik::rendering::SceneBounds;
     SceneBounds scene;
-    require(!scene.sphere(), "An empty scene has no camera target");
+    require(!scene.box(), "An empty scene has no camera target");
     SceneBounds local;
     local.include({-2, -1, -3});
     local.include({2, 1, 3});
@@ -159,21 +159,26 @@ void checkSceneFraming()
     std::array<double, 16> transform{0, 0, 2, 0, 0, 3, 0, 0, 1, 0, 0, 0, 50, 5, -30, 1};
     require(scene.include(local, transform), "Could not transform model bounds");
     scene.include({-7, 0, -30});
-    const auto sphere = scene.sphere();
-    require(sphere && sphere->centre == Position{23, 4, -30} &&
-                std::abs(sphere->radius - std::sqrt(932.0)) < 1e-6, "Framing omitted a model or collider");
+    const auto box = scene.box();
+    require(box && box->centre == Position{23, 4, -30} &&
+                box->halfExtents == std::array{30.0, 4.0, 4.0}, "Framing omitted a model or collider");
     transform[12] = std::numeric_limits<double>::infinity();
-    require(!scene.include(local, transform) && scene.sphere()->centre == sphere->centre,
+    require(!scene.include(local, transform) && scene.box()->centre == box->centre,
             "Rejected transform changed the camera target");
     for (const float aspect : {0.7f, 1.8f}) {
         EditorCamera camera;
-        require(camera.frameSphere(sphere->centre, sphere->radius, aspect), "Scene framing failed");
+        require(camera.frameBox(*box, aspect), "Scene framing failed");
+        const auto framed = camera;
+        require(!camera.frameBox(*box, 0) && !camera.frameBox({{}, {-1, 2, 3}}, aspect) && camera == framed,
+                "Invalid scene bounds changed the camera");
         const auto projection = camera.viewProjection(aspect);
+        double fill = 0;
         for (const float x : {-7.f, 53.f}) {
             for (const float y : {0.f, 8.f}) {
                 for (const float z : {-34.f, -26.f}) {
                     const Position corner{x, y, z};
                     const auto w = clipCoordinate(projection, corner, 3);
+                    fill = std::max<double>(fill, std::abs(clipCoordinate(projection, corner, 0)) / w);
                     require(std::abs(clipCoordinate(projection, corner, 0)) < w &&
                                 std::abs(clipCoordinate(projection, corner, 1)) < w &&
                                 clipCoordinate(projection, corner, 2) > 0 && clipCoordinate(projection, corner, 2) < w,
@@ -181,6 +186,7 @@ void checkSceneFraming()
                 }
             }
         }
+        require(fill > 0.85 && fill < 0.9, "Wide scene was not fitted to the viewport with padding");
     }
 }
 

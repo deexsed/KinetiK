@@ -9,9 +9,9 @@
 
 namespace kinetik::rendering {
 
-struct SceneSphere {
+struct SceneBox {
     std::array<float, 3> centre{};
-    double radius{};
+    std::array<double, 3> halfExtents{};
 };
 
 // Accumulates bounds in metres. Matrices are column-major affine transforms.
@@ -53,18 +53,16 @@ public:
         return true;
     }
 
-    [[nodiscard]] std::optional<SceneSphere> sphere() const noexcept
+    [[nodiscard]] std::optional<SceneBox> box() const noexcept
     {
         if (minimum[0] > maximum[0]) return std::nullopt;
-        SceneSphere result;
-        std::array<double, 3> extent{};
+        SceneBox result;
         for (std::size_t axis = 0; axis < 3; ++axis) {
             const auto low = minimum[axis];
             const auto high = maximum[axis];
             result.centre[axis] = static_cast<float>(std::midpoint(low, high));
-            extent[axis] = std::max(high - result.centre[axis], result.centre[axis] - low);
+            result.halfExtents[axis] = std::max(high - result.centre[axis], result.centre[axis] - low);
         }
-        result.radius = std::hypot(extent[0], extent[1], extent[2]);
         return result;
     }
 };

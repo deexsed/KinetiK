@@ -222,8 +222,7 @@ struct ClientMap {
     std::optional<kinetik::core::SimulationTicks> destructionTick;
     std::size_t hiddenSegments{};
     kinetik::rendering::DebugDraw colliders;
-    std::array<float, 3> centre{};
-    double radius{};
+    std::optional<kinetik::rendering::SceneBox> bounds;
 
     void drawCollider(kinetik::rendering::DebugDraw& draw, std::size_t index, const serialization::StaticBox& box) const
     {
@@ -339,10 +338,7 @@ ClientMap loadClientMap(const SandboxOptions& options)
     for (const auto& vertex : map.colliders.vertices()) {
         worldBounds.include(vertex.position);
     }
-    if (const auto sphere = worldBounds.sphere()) {
-        map.centre = sphere->centre;
-        map.radius = sphere->radius;
-    }
+    map.bounds = worldBounds.box();
     return map;
 }
 
@@ -555,7 +551,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     std::optional<Clock::time_point> restoreAt;
     EditorCamera mapCamera;
     std::array<float, 16> mapViewProjection{};
-    if (map && map->centre != std::array<float, 3>{} && !mapCamera.frame(map->centre)) {
+    if (map && map->bounds && map->bounds->centre != std::array<float, 3>{} && !mapCamera.frame(map->bounds->centre)) {
         throw std::runtime_error{"Map centre is outside the editor camera's supported range"};
     }
 #ifdef KINETIK_NETWORK_RUNTIME
@@ -710,8 +706,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             if (map) {
                 map->upload(*next.renderer);
                 const auto aspect = static_cast<float>(next.extent.width) / static_cast<float>(next.extent.height);
-                if (map->radius > 0.0) {
-                    (void)mapCamera.frameSphere(map->centre, map->radius, aspect);
+                if (map->bounds) {
+                    (void)mapCamera.frameBox(*map->bounds, aspect);
                 }
                 mapViewProjection = mapCamera.viewProjection(aspect);
                 next.renderer->setShadowPivot(mapCamera.pivot());

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kinetik/rendering/camera.hpp>
+#include <kinetik/rendering/scene_bounds.hpp>
 
 #include <algorithm>
 #include <array>
@@ -88,20 +89,33 @@ public:
         if (!std::isfinite(radius) || radius < 0.0 || !std::isfinite(aspect) || aspect <= 0.0) {
             return false;
         }
-        auto next = *this;
-        const Vector pivot{centre[0], centre[1], centre[2]};
-        if (pivot != pivot_ && !next.setPivot(pivot)) {
-            return false;
-        }
         const auto vertical = static_cast<double>(fovRadians) / 2.0;
         const auto halfFov = std::min(vertical, std::atan(std::tan(vertical) * aspect));
         if (halfFov <= 0.0) {
             return false;
         }
-        next.distance_ = std::clamp(radius / std::sin(halfFov) * 1.12 + 0.1, minDistance, maxDistance);
-        const bool changed = next != *this;
-        *this = next;
-        return changed;
+        return fit(centre, radius / std::sin(halfFov) * framePadding + nearMetres);
+    }
+
+    // Fit a world-space box at the current orbit, within the interactive dolly limits.
+    [[nodiscard]] bool frameBox(const SceneBox& box, double aspect) noexcept
+    {
+        if (!std::isfinite(aspect) || aspect <= 0 ||
+            std::ranges::any_of(box.halfExtents, [](double e) { return !std::isfinite(e) || e < 0; })) return false;
+        const auto axes = basis();
+        const auto tangent = std::tan(static_cast<double>(fovRadians) / 2.0);
+        double distance = 0;
+        for (unsigned corner = 0; corner < 8; ++corner) {
+            Vector offset{};
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                offset[axis] = (corner & (1u << axis)) ? box.halfExtents[axis] : -box.halfExtents[axis];
+            }
+            // A corner closer to the eye needs its own perspective depth allowance.
+            const double required = std::max(std::abs(dot(offset, axes[0])) / aspect,
+                                             std::abs(dot(offset, axes[1]))) / tangent;
+            distance = std::max(distance, dot(offset, axes[2]) + framePadding * required);
+        }
+        return fit(box.centre, distance + nearMetres);
     }
 
     // Maps world positions directly to Vulkan clip coordinates (column-major,
@@ -109,7 +123,6 @@ public:
     // unrepresentable width/height aspect ratio.
     [[nodiscard]] std::array<float, 16> viewProjection(float aspect) const
     {
-        constexpr float nearMetres = 0.1f;
         constexpr float farMetres = 1000.0f;
         const auto projection = perspectiveProjection(fovRadians, aspect, nearMetres, farMetres);
         const auto axes = basis();
@@ -137,6 +150,19 @@ public:
 
 private:
     using Vector = std::array<double, 3>;
+
+    [[nodiscard]] bool fit(const std::array<float, 3>& centre, double distance) noexcept
+    {
+        const Vector pivot{centre[0], centre[1], centre[2]};
+        const auto clamped = std::clamp(distance, minDistance, maxDistance);
+        if (pivot != pivot_) {
+            if (!setPivot(pivot)) return false;
+        } else if (clamped == distance_) {
+            return false;
+        }
+        distance_ = clamped;
+        return true;
+    }
     // Camera right, up, and back expressed in world coordinates.
     [[nodiscard]] std::array<Vector, 3> basis() const noexcept
     {
@@ -169,6 +195,8 @@ private:
     }
 
     static constexpr float fovRadians = std::numbers::pi_v<float> / 3.0f;
+    static constexpr float nearMetres = 0.1f;
+    static constexpr double framePadding = 1.12;
     static constexpr double minDistance = 0.25;
     static constexpr double maxDistance = 400.0;
     Vector pivot_{};
