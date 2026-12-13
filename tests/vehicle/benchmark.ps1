@@ -1,11 +1,13 @@
 #Requires -Version 7.3
-# Phase 10 client smoke benchmark: 30 warm-up + 600 timed frames. The Phase 14
+# Phase 10 client smoke benchmark: 30 warm-up frames. The Phase 14
 # five-minute acceptance run and server tick percentiles are separate measurements.
 param(
     [string] $BuildDirectory = 'builds/phase10-client',
     [ValidatePattern('^[A-Za-z0-9_-]{1,64}$')] [string] $Name = 'fleet',
     [ValidateRange(1024, 65535)] [int] $Port = 28982,
+    [ValidateRange(600, 4096)] [int] $TimedFrames = 1200,
     [switch] $Build,
+    [switch] $Performance,
     [switch] $Headless
 )
 $ErrorActionPreference = 'Stop'
@@ -13,6 +15,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = Join-Path $PSScriptRoot "../../temp/phase10/benchmark/$Name"
 $package = Join-Path $root 'package'
+if ($Performance -and $Headless) { throw 'Performance mode requires the graphical client' }
 # A runner may use binaries from an exported tree or another checkout.
 # Only attribute a revision when this invocation builds a stable clean tree.
 $buildRevision = $null
@@ -78,7 +81,12 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
         $archive = (Resolve-Path -LiteralPath "$package/windows-client.kpak").Path
         $summary.ClientArchiveSha256 = (Get-FileHash -LiteralPath $archive).Hash
         $hardware.OS = [Runtime.InteropServices.RuntimeInformation]::OSDescription
-        $arguments = @('630', '--quality', 'low', '--size', '1920x1080', '--map', $archive, '--connect', $endpoint)
+        $summary.TimedFrames = $TimedFrames
+        $totalFrames = 30 + $TimedFrames
+        $arguments = @([string]$totalFrames, '--quality', 'low', '--size', '1920x1080', '--map', $archive, '--connect', $endpoint)
+        $resources = (Resolve-Path -LiteralPath "$BuildDirectory/phase1-client").Path
+        $arguments += @('--resources', $resources)
+        if ($Performance) { $arguments += '--no-validation' }
         $parts = Get-Content -LiteralPath $partsFile.FullName
         if ($parts.Count -ne 160) { throw 'Expected 160 vehicle part bindings' }
         foreach ($line in $parts) {
@@ -109,7 +117,7 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
         if ($report -cnotmatch '(?m)^tick=([0-9]+) .* visible_colliders=') { throw 'Missing final Sandbox tick' }
         $summary.LastSandboxTick = [long]$Matches[1]
         if ($summary.LastSandboxTick -lt $summary.LastSlalomTick) {
-            throw 'Sandbox recording ended before the final driver straightened'
+            throw 'Sandbox recording ended before the final driver straightened. Increase -TimedFrames.'
         }
         if (($report -split '\r?\n') -cnotcontains "map=$($summary.Map) revision=$($summary.Revision)") {
             throw 'Sandbox and server map revisions differ'
@@ -132,15 +140,18 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
         }
         $summary.PresentMode = $Matches[1]
         $summary.Samples = [int]$Matches[2]
-        foreach ($expected in 'swapchain=1920x1080 ', 'render_extent=1920x1080', 'frames=630 ', 'hidden_segments=8', 'validation_errors=0') {
+        $validationMarker = if ($Performance) { 'validation=disabled' } else { 'validation_errors=0' }
+        if (($report -split '\r?\n') -cnotcontains $validationMarker) { throw 'Unexpected Vulkan validation result' }
+        $summary.ValidationEnabled = !$Performance
+        foreach ($expected in 'swapchain=1920x1080 ', 'render_extent=1920x1080', "frames=$totalFrames ", 'hidden_segments=8') {
             if (!$report.Contains($expected)) { throw "Missing $expected in Sandbox output" }
         }
         if ($report -cnotmatch '(?m)^peak_debris_triangles=([1-9]\d*)\s*$') { throw 'No debris submitted' }
         $summary.PeakDebrisTriangles = [int]$Matches[1]
         if ($summary.PeakDebrisTriangles -gt 32 * 6) { throw 'Low debris budget exceeded' }
         foreach ($metric in 'frame', 'cpu_record_submit', 'gpu') {
-            if ($report -notmatch "(?m)^${metric}_ms n=600 p50=([0-9.]+) p95=([0-9.]+) p99=([0-9.]+)") {
-                throw "Missing 600 samples for $metric"
+            if ($report -notmatch "(?m)^${metric}_ms n=$TimedFrames p50=([0-9.]+) p95=([0-9.]+) p99=([0-9.]+)") {
+                throw "Missing $TimedFrames samples for $metric"
             }
             $summary[$metric] = @{p50 = [double]$Matches[1]; p95 = [double]$Matches[2]; p99 = [double]$Matches[3]}
         }

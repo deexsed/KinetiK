@@ -68,6 +68,7 @@ struct SandboxOptions {
     int height = 540;
     unsigned renderPercent = 100;
     bool exercise = false;
+    bool validation = true;
     bool debugDraw = false;
     std::filesystem::path resourceDirectory;
     std::filesystem::path mapDirectory;
@@ -86,7 +87,7 @@ struct SandboxOptions {
 SandboxOptions parseOptions(int argc, char** argv)
 {
     constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] [--music <wav>] "
-                           "[--quality low|medium|high|ultra] [--size WIDTHxHEIGHT] [--render-scale 50..100] "
+                           "[--quality low|medium|high|ultra] [--size WIDTHxHEIGHT] [--render-scale 50..100] [--no-validation] "
                            "[--resources <directory>] [--map <windows-client directory or .kpak> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
                            " [--connect <ip:port> [--driver | --vehicle <network-id>]"
@@ -116,6 +117,8 @@ SandboxOptions parseOptions(int argc, char** argv)
         };
         if (argument == "--resources") {
             readPath(options.resourceDirectory);
+        } else if (argument == "--no-validation" && options.validation) {
+            options.validation = false;
         } else if (argument == "--render-scale") {
             const auto text = readValue(hasScale);
             const auto end = text.data() + text.size();
@@ -938,11 +941,15 @@ std::optional<unsigned> runSandbox(const SandboxOptions& options, const ClientMa
         throw std::runtime_error{SDL_GetError()};
     }
     std::vector<const char*> extensions(required, required + count);
-    extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    std::vector<const char*> layers;
+    if (options.validation) {
+        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        layers.push_back("VK_LAYER_KHRONOS_validation");
+    }
     const vk::ApplicationInfo appInfo{"KinetiK Sandbox", 0, "KinetiK", 0, VK_API_VERSION_1_3};
-    constexpr auto validationLayer = "VK_LAYER_KHRONOS_validation";
-    auto instance = vk::createInstanceUnique({{}, &appInfo, validationLayer, extensions});
-    const VulkanValidation validation{*instance};
+    auto instance = vk::createInstanceUnique({{}, &appInfo, layers, extensions});
+    std::optional<VulkanValidation> validation;
+    if (options.validation) validation.emplace(*instance);
     unsigned rendered;
     {
         VkSurfaceKHR rawSurface{};
@@ -952,7 +959,11 @@ std::optional<unsigned> runSandbox(const SandboxOptions& options, const ClientMa
         const vk::UniqueSurfaceKHR surface{vk::SurfaceKHR{rawSurface}, {*instance}};
         rendered = runWindow(window.get(), *instance, *surface, options, map);
     }
-    const auto errors = validation.errors();
+    if (!validation) {
+        std::cout << "validation=disabled\n";
+        return rendered;
+    }
+    const auto errors = validation->errors();
     std::cout << "validation_errors=" << errors << '\n';
     if (errors != 0) {
         return std::nullopt;
