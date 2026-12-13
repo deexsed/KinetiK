@@ -10,10 +10,14 @@ target_include_directories(kinetik-studio-assets PUBLIC "${CMAKE_CURRENT_SOURCE_
 target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core Qt6::Gui kinetik-core kinetik-scene-format
     PRIVATE kinetik-forge-registry kinetik-forge-gltf kinetik-forge-texture)
 
-qt_add_executable(kinetik-studio-spike main.cpp studio_document.cpp studio_document.hpp
+add_library(kinetik-studio-model STATIC studio_document.cpp studio_document.hpp)
+set_target_properties(kinetik-studio-model PROPERTIES AUTOMOC ON)
+target_link_libraries(kinetik-studio-model PUBLIC kinetik-studio-document Qt6::Gui PRIVATE kinetik-physics)
+
+qt_add_executable(kinetik-studio-spike main.cpp
     viewport.cpp viewport.hpp thumbnail_renderer.cpp thumbnail_renderer.hpp workspace_settings.cpp workspace_settings.hpp)
 target_link_libraries(kinetik-studio-spike PRIVATE
-    kinetik-studio-assets kinetik-studio-document kinetik-physics kinetik-box-geometry kinetik-forge-texture kinetik-rendering-camera
+    kinetik-studio-assets kinetik-studio-model kinetik-physics kinetik-box-geometry kinetik-forge-texture kinetik-rendering-camera
     kinetik-vulkan Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 set_target_properties(kinetik-studio-spike PROPERTIES AUTOMOC ON)
 
@@ -66,11 +70,15 @@ if(BUILD_TESTING)
     target_link_libraries(kinetik-rotate-gizmo-check PRIVATE kinetik-rendering-camera kinetik-mesh-format kinetik-core)
     add_test(NAME studio.rotate-gizmo COMMAND kinetik-rotate-gizmo-check)
 
-    qt_add_executable(kinetik-studio-document-check
-        "${PROJECT_SOURCE_DIR}/tests/studio/studio_document.cpp" studio_document.cpp studio_document.hpp)
-    set_target_properties(kinetik-studio-document-check PROPERTIES AUTOMOC ON)
-    target_link_libraries(kinetik-studio-document-check PRIVATE kinetik-studio-document kinetik-physics Qt6::Gui Qt6::Test)
+    qt_add_executable(kinetik-studio-document-check "${PROJECT_SOURCE_DIR}/tests/studio/studio_document.cpp")
+    target_link_libraries(kinetik-studio-document-check PRIVATE kinetik-studio-model Qt6::Test)
     add_test(NAME studio.document-model COMMAND kinetik-studio-document-check)
+
+    add_executable(kinetik-garden-check "${PROJECT_SOURCE_DIR}/tests/studio/garden.cpp")
+    target_link_libraries(kinetik-garden-check PRIVATE kinetik-studio-model kinetik-forge-registry)
+    add_test(NAME studio.garden COMMAND kinetik-garden-check
+        "${PROJECT_SOURCE_DIR}/assets/btr/map/steel-carnival-1889/assets"
+        "${PROJECT_SOURCE_DIR}/temp/phase10")
 
     add_executable(kinetik-workspace-check "${PROJECT_SOURCE_DIR}/tests/studio/workspace_settings.cpp" workspace_settings.cpp)
     target_include_directories(kinetik-workspace-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
