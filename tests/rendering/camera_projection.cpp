@@ -1,4 +1,5 @@
 #include <kinetik/rendering/camera.hpp>
+#include <kinetik/rendering/frustum.hpp>
 
 #include <algorithm>
 #include <array>
@@ -70,6 +71,32 @@ void expectInvalid(float fov, float aspect, float nearPlane, float farPlane)
     throw std::runtime_error{"Invalid perspective projection was accepted"};
 }
 
+void checkCulling()
+{
+    kinetik::rendering::MeshBounds box{{0, 0, 0}, {0, 0, 0}};
+    box.include({-1, -1, -1});
+    box.include({1, 1, 1});
+    constexpr Matrix identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    for (int plane = 0; plane < 6; ++plane) {
+        auto matrix = identity;
+        const int axis = plane / 2;
+        const float sign = plane % 2 ? 1.f : -1.f;
+        matrix[12 + axis] = plane == 4 ? -1.f : sign * 2.f;
+        require(!box.outsideFrustum(matrix), "Touching a clip plane must remain visible");
+        matrix[12 + axis] += sign * 0.01f;
+        require(box.outsideFrustum(matrix), "Missed a separating clip plane");
+    }
+    auto projection = perspectiveProjection(1.f, 1.f, 0.1f, 100.f);
+    require(!box.outsideFrustum(projection), "Box containing camera disappeared");
+    projection[15] = -2;
+    require(box.outsideFrustum(projection), "Box behind camera survived culling");
+    auto mirrored = identity;
+    mirrored[0] = -2;
+    mirrored[4] = 1;
+    mirrored[12] = 3.9f;
+    require(!box.outsideFrustum(mirrored), "Mirrored, sheared box disappeared");
+}
+
 void checkInvalidInputs()
 {
     constexpr float infinity = std::numeric_limits<float>::infinity();
@@ -97,6 +124,7 @@ void checkInvalidInputs()
 int main() try
 {
     checkFrustum();
+    checkCulling();
     checkInvalidInputs();
     std::cout << "Perspective frustum and parameter validation passed\n";
     return EXIT_SUCCESS;

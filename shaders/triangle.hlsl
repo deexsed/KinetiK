@@ -58,8 +58,6 @@ float4 PSMain(VertexOutput input) : SV_Target0
 #else
 struct SolidModel
 {
-    float4 ClipFromModel[4];
-    float4 NormalFromModel[3];
     float4 TowardCamera;
 };
 
@@ -87,18 +85,28 @@ struct SolidVertexOutput
     [[vk::location(0)]] float2 UV : TEXCOORD0;
     [[vk::location(1)]] float3 Normal : NORMAL;
     [[vk::location(2)]] float4 Tangent : TANGENT;
+    [[vk::location(3)]] nointerpolation float3 NormalX : TEXCOORD1;
+    [[vk::location(4)]] nointerpolation float3 NormalY : TEXCOORD2;
+    [[vk::location(5)]] nointerpolation float3 NormalZ : TEXCOORD3;
 };
 
 SolidVertexOutput VSSolid([[vk::location(0)]] float3 position : POSITION,
                          [[vk::location(1)]] float2 uv : TEXCOORD0,
                          [[vk::location(2)]] float3 normal : NORMAL,
-                         [[vk::location(3)]] float4 tangent : TANGENT)
+                         [[vk::location(3)]] float4 tangent : TANGENT,
+                         [[vk::location(4)]] float4 clipX : TEXCOORD1,
+                         [[vk::location(5)]] float4 clipY : TEXCOORD2,
+                         [[vk::location(6)]] float4 clipZ : TEXCOORD3,
+                         [[vk::location(7)]] float4 clipW : TEXCOORD4,
+                         [[vk::location(8)]] float4 normalX : TEXCOORD5,
+                         [[vk::location(9)]] float4 normalY : TEXCOORD6,
+                         [[vk::location(10)]] float4 normalZ : TEXCOORD7)
 {
     SolidVertexOutput output;
-    output.Position = Solid.ClipFromModel[0] * position.x +
-                      Solid.ClipFromModel[1] * position.y +
-                      Solid.ClipFromModel[2] * position.z +
-                      Solid.ClipFromModel[3];
+    output.Position = clipX * position.x + clipY * position.y + clipZ * position.z + clipW;
+    output.NormalX = normalX.xyz;
+    output.NormalY = normalY.xyz;
+    output.NormalZ = normalZ.xyz;
     output.UV = uv;
     output.Normal = normal;
     output.Tangent = tangent;
@@ -130,8 +138,8 @@ float4 PSSolid(SolidVertexOutput input) : SV_Target0
         const float3 perturbation = normalizedDirection(float3(sampleNormal.xy * Material.RoughnessNormal.y, sampleNormal.z));
         localNormal = tangent * perturbation.x + bitangent * perturbation.y + localNormal * perturbation.z;
     }
-    const float3 worldNormal = normalizedDirection(Solid.NormalFromModel[0].xyz * localNormal.x +
-        Solid.NormalFromModel[1].xyz * localNormal.y + Solid.NormalFromModel[2].xyz * localNormal.z);
+    const float3 worldNormal = normalizedDirection(input.NormalX * localNormal.x +
+        input.NormalY * localNormal.y + input.NormalZ * localNormal.z);
 
     const float3 light = float3(0.6, 0.0, 0.8);
     const float3 view = normalizedDirection(Solid.TowardCamera.xyz);

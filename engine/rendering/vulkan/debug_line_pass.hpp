@@ -2,6 +2,8 @@
 
 #include <kinetik/rendering/debug_draw.hpp>
 
+#include "vertex_stream.hpp"
+
 #include <vulkan/vulkan.hpp>
 
 #include <array>
@@ -29,8 +31,7 @@ public:
     void draw(vk::CommandBuffer commands, const std::array<float, 16>& projection, std::uint32_t vertexCount) const;
 
 private:
-    vk::UniqueDeviceMemory vertexMemory_;
-    vk::UniqueBuffer vertexBuffer_;
+    VertexStream vertices_;
     vk::UniquePipelineLayout pipelineLayout_;
     vk::UniquePipeline pipeline_;
 };

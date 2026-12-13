@@ -225,22 +225,6 @@ struct ClientMap {
         }
     }
 
-    void report(unsigned frames, std::span<const SolidMeshInstance> scene) const
-    {
-        std::vector<bool> used(visibleMeshes.size());
-        std::uint64_t primitives{}, triangles{};
-        if (frames) {
-            for (const auto& instance : scene) {
-                used[instance.meshIndex] = true;
-                const auto& mesh = meshes[visibleMeshes[instance.meshIndex]];
-                primitives += mesh.primitives.size();
-                triangles += mesh.indices.size() / 3;
-            }
-        }
-        std::println("frames={} rendered_meshes={} rendered_instances={} draw_calls_per_frame={} triangles_per_frame={}",
-                     frames, std::ranges::count(used, true), frames ? scene.size() : 0, primitives, triangles);
-    }
-
     void upload(TriangleRenderer& renderer) const
     {
         std::vector<SolidMeshSource> sources;
@@ -565,6 +549,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     bool debugDraw = options.debugDraw;
     const auto windowId = SDL_GetWindowID(window);
     unsigned rendered = 0;
+    kinetik::rendering::SolidDrawStats lastFrame;
     Timings frameMs, cpuMs, gpuMs;
     const auto tickMask = UINT64_MAX >> (64 - adapter.timestampBits);
     std::optional<Clock::time_point> restoreAt;
@@ -771,8 +756,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         commands.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queries, 0);
         const auto& target = swapchain->images.at(index);
         if (map) {
-            swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent,
-                                        mapViewProjection, guides, instances);
+            lastFrame = swapchain->renderer->record(commands, *target.framebuffer.handle, swapchain->extent,
+                                                     mapViewProjection, guides, instances);
             if (!guides.empty()) {
                 ++colliderFrames;
             }
@@ -867,12 +852,15 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     if (client) {
         std::println("{} visible_colliders={} hidden_segments={}", client->diagnostics(), scene.visibleBoxes.size(),
                      scene.generation ? map->boxes.size() - scene.visibleBoxes.size() : 0);
-        map->report(rendered, scene.instances);
         if (!client->leave()) {
             std::cerr << "Server did not confirm session exit in time\n";
         }
     }
 #endif
+    if (map) {
+        std::println("frames={} rendered_meshes={} rendered_instances={} draw_calls_per_frame={} triangles_per_frame={}",
+                     rendered, lastFrame.meshes, lastFrame.instances, lastFrame.draws, lastFrame.triangles);
+    }
     frameMs.report("frame");
     cpuMs.report("cpu_record_submit");
     gpuMs.report("gpu");
@@ -955,10 +943,6 @@ int main(int argc, char** argv)
             for (const auto& entity : map->manifest.entityIds) {
                 std::println("entity={}", uuidString(entity));
             }
-#ifdef KINETIK_NETWORK_RUNTIME
-            if (options.endpoint.empty())
-#endif
-                map->report(*rendered, map->instances);
         }
         if (options.exercise) {
             constexpr unsigned recreatedFrames = 60;

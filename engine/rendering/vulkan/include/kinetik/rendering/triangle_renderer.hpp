@@ -25,6 +25,7 @@ namespace kinetik::rendering {
 class ColorTexture;
 namespace detail {
 class DebugLinePass;
+struct VertexStream;
 struct TriangleGeometry;
 struct SolidMaterials;
 struct SolidMesh;
@@ -90,6 +91,15 @@ struct SolidMeshInstance {
     std::optional<world::SurfaceFinish> finish = std::nullopt;
 };
 
+// Counts for solid geometry recorded in one frame, after culling and batching.
+// Excludes the demonstration triangles, debug lines and post-processing.
+struct SolidDrawStats {
+    std::size_t meshes{};
+    std::size_t instances{};
+    std::uint64_t draws{};
+    std::uint64_t triangles{};
+};
+
 // All methods are render-thread only. The caller owns the device, targets and
 // submission and any supplied materials, and keeps them and the renderer alive until GPU completion.
 // Recordings are submitted in order on one graphics queue. The indexed demonstration
@@ -117,7 +127,7 @@ public:
     [[nodiscard]] TriangleFramebuffer framebuffer(vk::ImageView view, vk::Extent2D extent) const;
     void record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
                 std::span<const DebugVertex> debugVertices = {}) const;
-    void record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
+    SolidDrawStats record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
                 const std::array<float, 16>& clipFromWorld, std::span<const DebugVertex> debugVertices,
                 std::span<const SolidMeshInstance> instances = {}) const;
 
@@ -155,6 +165,7 @@ private:
     std::unique_ptr<detail::SolidMesh> solidMesh_;
     std::vector<std::unique_ptr<detail::SolidMesh>> solidScene_;
     std::unique_ptr<detail::DebugLinePass> debugLines_;
+    mutable std::vector<std::unique_ptr<detail::VertexStream>> instancePages_;
 };
 
 } // namespace kinetik::rendering

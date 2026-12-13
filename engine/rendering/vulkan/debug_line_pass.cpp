@@ -1,6 +1,5 @@
 #include "debug_line_pass.hpp"
 
-#include "host_buffer.hpp"
 #include "shader_module.hpp"
 
 #include <algorithm>
@@ -17,13 +16,8 @@ static_assert(sizeof(DebugVertex) % 4 == 0);
 
 DebugLinePass::DebugLinePass(vk::PhysicalDevice adapter, vk::Device device, vk::RenderPass renderPass,
                              vk::SampleCountFlagBits samples, const std::filesystem::path& resourceDirectory)
+    : vertices_{adapter, device, bufferSize}
 {
-    vertexBuffer_ = device.createBufferUnique({{}, bufferSize, vk::BufferUsageFlagBits::eTransferDst |
-                                                                vk::BufferUsageFlagBits::eVertexBuffer});
-    vertexMemory_ = allocateMemory(adapter, device, device.getBufferMemoryRequirements(*vertexBuffer_),
-                                   vk::MemoryPropertyFlagBits::eDeviceLocal);
-    device.bindBufferMemory(*vertexBuffer_, *vertexMemory_, 0);
-
     const vk::PushConstantRange constants{vk::ShaderStageFlagBits::eVertex, 0, sizeof(std::array<float, 16>)};
     pipelineLayout_ = device.createPipelineLayoutUnique({{}, {}, constants});
     const auto vertex = loadShader(device, resourceDirectory, "debug-line.vs.spv");
@@ -65,23 +59,7 @@ void DebugLinePass::recordUpload(vk::CommandBuffer commands, std::span<const Deb
         return;
     }
 
-    constexpr auto vertexStage = vk::PipelineStageFlagBits::eVertexInput;
-    constexpr auto transferStage = vk::PipelineStageFlagBits::eTransfer;
-    constexpr auto vertexRead = vk::AccessFlagBits::eVertexAttributeRead;
-    constexpr auto transferWrite = vk::AccessFlagBits::eTransferWrite;
-    const auto bytes = vertices.size_bytes();
-    const vk::BufferMemoryBarrier beforeCopy{vertexRead | transferWrite, transferWrite,
-        VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, *vertexBuffer_, 0, bytes};
-    commands.pipelineBarrier(vertexStage | transferStage, transferStage, {}, {}, beforeCopy, {});
-    // vkCmdUpdateBuffer accepts at most 64 KiB per call, in whole 32-bit words.
-    constexpr std::size_t chunkBytes = 65'536;
-    const auto data = std::as_bytes(vertices);
-    for (std::size_t offset = 0; offset < bytes; offset += chunkBytes) {
-        commands.updateBuffer(*vertexBuffer_, offset, std::min(bytes - offset, chunkBytes), data.data() + offset);
-    }
-    const vk::BufferMemoryBarrier afterCopy{transferWrite, vertexRead,
-        VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, *vertexBuffer_, 0, bytes};
-    commands.pipelineBarrier(transferStage, vertexStage, {}, {}, afterCopy, {});
+    vertices_.upload(commands, std::as_bytes(vertices));
 }
 
 void DebugLinePass::draw(vk::CommandBuffer commands, const std::array<float, 16>& projection,
@@ -91,7 +69,7 @@ void DebugLinePass::draw(vk::CommandBuffer commands, const std::array<float, 16>
         return;
     }
     commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline_);
-    commands.bindVertexBuffers(0, *vertexBuffer_, vk::DeviceSize{0});
+    commands.bindVertexBuffers(0, *vertices_.buffer, vk::DeviceSize{0});
     commands.pushConstants(*pipelineLayout_, vk::ShaderStageFlagBits::eVertex, 0,
                            static_cast<std::uint32_t>(sizeof(projection)), projection.data());
     commands.draw(vertexCount, 1, 0, 0);

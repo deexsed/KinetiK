@@ -1,4 +1,5 @@
 #include <kinetik/rendering/camera.hpp>
+#include <kinetik/rendering/frustum.hpp>
 #include <kinetik/rendering/color_texture.hpp>
 #include <kinetik/rendering/surface_material.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
@@ -44,15 +45,14 @@ static_assert(offsetof(TrianglePushConstants, baseColor) == 80);
 static_assert(offsetof(TrianglePushConstants, lightDirectionAndAmbient) == 96);
 static_assert(sizeof(TrianglePushConstants) == 112);
 
-struct SolidPushConstants {
+struct SolidTransform {
     std::array<float, 16> clipFromModel;
     std::array<Float4, 3> normalFromModel;
-    Float4 towardCamera;
 };
-static_assert(offsetof(SolidPushConstants, clipFromModel) == 0);
-static_assert(offsetof(SolidPushConstants, normalFromModel) == 64);
-static_assert(offsetof(SolidPushConstants, towardCamera) == 112);
-static_assert(sizeof(SolidPushConstants) == 128);
+static_assert(offsetof(SolidTransform, clipFromModel) == 0);
+static_assert(offsetof(SolidTransform, normalFromModel) == 64);
+static_assert(sizeof(SolidTransform) == 112);
+constexpr std::uint32_t pageCapacity = 512;
 
 struct MaterialConstants {
     Float4 baseColor;
@@ -80,11 +80,11 @@ constexpr auto samplerType = vk::DescriptorType::eSampler;
 constexpr auto uniformType = vk::DescriptorType::eUniformBuffer;
 constexpr auto fragmentStage = vk::ShaderStageFlagBits::eFragment;
 constexpr vk::PushConstantRange pushConstants{shaderStages, 0, sizeof(TrianglePushConstants)};
-constexpr vk::PushConstantRange solidPushConstants{shaderStages, 0, sizeof(SolidPushConstants)};
+constexpr vk::PushConstantRange solidPushConstants{fragmentStage, 0, sizeof(Float4)};
 constexpr auto colorUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
 constexpr auto depthUsage = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
 
-SolidPushConstants solidTransform(const std::array<float, 16>& clipFromWorld,
+SolidTransform solidTransform(const std::array<float, 16>& clipFromWorld,
                                   const std::array<double, 16>& worldFromModel)
 {
     if (!std::ranges::all_of(worldFromModel, [](double value) { return std::isfinite(value); }) ||
@@ -93,8 +93,7 @@ SolidPushConstants solidTransform(const std::array<float, 16>& clipFromWorld,
         throw std::invalid_argument{"Solid mesh instance requires a finite affine transform"};
     }
 
-    SolidPushConstants result{};
-    result.towardCamera = {-clipFromWorld[3], -clipFromWorld[7], -clipFromWorld[11], 0};
+    SolidTransform result{};
     for (std::size_t column = 0; column < 4; ++column) {
         for (std::size_t row = 0; row < 4; ++row) {
             double value = 0.0;
@@ -230,14 +229,21 @@ vk::UniquePipeline createMeshPipeline(vk::Device device, vk::RenderPass renderPa
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eVertex, *vertex, textured ? "VSMain" : "VSSolid"},
         vk::PipelineShaderStageCreateInfo{{}, vk::ShaderStageFlagBits::eFragment, *fragment, textured ? "PSMain" : "PSSolid"}};
-    const vk::VertexInputBindingDescription binding{0, sizeof(Vertex), vk::VertexInputRate::eVertex};
-    const std::array attributes{
+    const std::array bindings{
+        vk::VertexInputBindingDescription{0, sizeof(Vertex), vk::VertexInputRate::eVertex},
+        vk::VertexInputBindingDescription{1, sizeof(SolidTransform), vk::VertexInputRate::eInstance}};
+    std::array<vk::VertexInputAttributeDescription, 11> attributes{
         vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
         vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)},
         vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, texcoord)},
         vk::VertexInputAttributeDescription{3, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(Vertex, tangent)}};
+    for (std::uint32_t i = 0; i < 7; ++i) {
+        attributes[4 + i] = vk::VertexInputAttributeDescription{
+            4 + i, 1, vk::Format::eR32G32B32A32Sfloat, static_cast<std::uint32_t>(i * sizeof(Float4))};
+    }
+    const auto inputBindings = std::span{bindings}.first(textured ? 1 : bindings.size());
     const auto inputAttributes = std::span{attributes}.first(textured ? 3 : attributes.size());
-    const vk::PipelineVertexInputStateCreateInfo vertexInput{{}, binding, inputAttributes};
+    const vk::PipelineVertexInputStateCreateInfo vertexInput{{}, inputBindings, inputAttributes};
     const vk::PipelineInputAssemblyStateCreateInfo assembly{{}, vk::PrimitiveTopology::eTriangleList};
     const vk::PipelineViewportStateCreateInfo viewport{{}, 1, nullptr, 1, nullptr};
     const vk::PipelineRasterizationStateCreateInfo rasterization{
@@ -290,11 +296,16 @@ struct detail::SolidMaterials {
 
 struct detail::SolidMesh {
     SolidMesh(vk::PhysicalDevice adapter, vk::Device device, const serialization::Mesh& mesh)
-        : geometry{adapter, device, mesh}
+        : geometry{adapter, device, mesh},
+          bounds{mesh.vertices[mesh.indices.front()].position, mesh.vertices[mesh.indices.front()].position}
     {
+        for (auto index : mesh.indices) {
+            bounds.include(mesh.vertices[index].position);
+        }
     }
 
     TriangleGeometry geometry;
+    MeshBounds bounds;
     SolidMaterials materials;
 };
 
@@ -575,21 +586,39 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
     record(commands, target, extent, projection, debugVertices);
 }
 
-void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
+SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target, vk::Extent2D extent,
                               const std::array<float, 16>& clipFromWorld,
                               std::span<const DebugVertex> debugVertices,
                               std::span<const SolidMeshInstance> instances) const
 {
+    SolidDrawStats stats;
     struct SolidDraw {
         const detail::SolidMesh& mesh;
-        SolidPushConstants transform;
-        vk::DescriptorSet finish{};
+        vk::DescriptorSet finish;
+        std::size_t page;
+        std::uint32_t first;
+        std::uint32_t count;
     };
     std::vector<SolidDraw> solidDraws;
+    std::vector<SolidTransform> transforms;
+    const auto append = [&](const detail::SolidMesh& mesh, const SolidTransform& transform, vk::DescriptorSet finish) {
+        if (mesh.bounds.outsideFrustum(transform.clipFromModel)) {
+            return;
+        }
+        const auto page = transforms.size() / pageCapacity;
+        const auto first = static_cast<std::uint32_t>(transforms.size() % pageCapacity);
+        if (first == 0 || &solidDraws.back().mesh != &mesh || solidDraws.back().finish != finish) {
+            solidDraws.push_back({mesh, finish, page, first, 0});
+        }
+        ++solidDraws.back().count;
+        transforms.push_back(transform);
+    };
     if (solidMesh_) {
-        solidDraws.push_back({*solidMesh_, solidTransform(clipFromWorld, identity)});
+        append(*solidMesh_, solidTransform(clipFromWorld, identity), {});
+        stats.meshes = transforms.size();
     } else {
-        solidDraws.reserve(instances.size());
+        std::vector<bool> used(solidScene_.size());
+        transforms.reserve(instances.size());
         for (const auto& instance : instances) {
             if (instance.meshIndex >= solidScene_.size()) {
                 throw std::invalid_argument{"Solid mesh instance references an unknown mesh"};
@@ -601,9 +630,24 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
                 }
                 finish = sharedMaterials_->sets[static_cast<std::size_t>(*instance.finish)];
             }
-            solidDraws.push_back({*solidScene_[instance.meshIndex], solidTransform(clipFromWorld, instance.worldFromModel),
-                                  finish});
+            const auto before = transforms.size();
+            append(*solidScene_[instance.meshIndex], solidTransform(clipFromWorld, instance.worldFromModel), finish);
+            if (transforms.size() != before && !used[instance.meshIndex]) {
+                used[instance.meshIndex] = true;
+                ++stats.meshes;
+            }
         }
+    }
+
+    auto remaining = std::span{transforms};
+    for (std::size_t page = 0; !remaining.empty(); ++page) {
+        if (page == instancePages_.size()) {
+            instancePages_.push_back(std::make_unique<detail::VertexStream>(
+                adapter_, device_, pageCapacity * sizeof(SolidTransform)));
+        }
+        const auto chunk = remaining.first(std::min<std::size_t>(remaining.size(), pageCapacity));
+        instancePages_[page]->upload(commands, std::as_bytes(chunk));
+        remaining = remaining.subspan(chunk.size());
     }
 
     const vk::Rect2D area{{0, 0}, extent};
@@ -637,11 +681,14 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
     }
     if (!solidDraws.empty()) {
         commands.bindPipeline(vk::PipelineBindPoint::eGraphics, *solidPipeline_);
+        const Float4 towardCamera{-clipFromWorld[3], -clipFromWorld[7], -clipFromWorld[11], 0};
+        commands.pushConstants(*solidPipelineLayout_, fragmentStage, 0, sizeof(towardCamera), &towardCamera);
         for (const auto& draw : solidDraws) {
+            if (draw.first == 0) {
+                commands.bindVertexBuffers(1, *instancePages_[draw.page]->buffer, vk::DeviceSize{0});
+            }
             const auto& geometry = draw.mesh.geometry;
             geometry.bind(commands);
-            commands.pushConstants(*solidPipelineLayout_, shaderStages, 0,
-                                   static_cast<std::uint32_t>(sizeof(draw.transform)), &draw.transform);
             for (const auto& primitive : geometry.primitives) {
                 auto set = draw.finish;
                 if (!set) {
@@ -649,12 +696,16 @@ void TriangleRenderer::record(vk::CommandBuffer commands, vk::Framebuffer target
                         ? sharedMaterials_->sets.back() : draw.mesh.materials.sets[primitive.materialSlot];
                 }
                 commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *solidPipelineLayout_, 0, set, {});
-                commands.drawIndexed(primitive.indexCount, 1, primitive.firstIndex, 0, 0);
+                commands.drawIndexed(primitive.indexCount, draw.count, primitive.firstIndex, 0, draw.first);
+                ++stats.draws;
+                stats.triangles += std::uint64_t{primitive.indexCount / 3} * draw.count;
             }
         }
     }
     debugLines_->draw(commands, clipFromWorld, static_cast<std::uint32_t>(debugVertices.size()));
     commands.endRenderPass();
+    stats.instances = transforms.size();
+    return stats;
 }
 
 } // namespace kinetik::rendering
