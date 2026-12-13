@@ -258,8 +258,8 @@ void VehicleDrive::afterStep()
     state_.speed = bodies.GetLinearVelocity(chassis_).Dot(heading);
     if (state_.contacts) {
         state_.surfaceFriction /= static_cast<float>(state_.contacts);
-        if (tuning_.kind == VehicleKind::wheeled && input_.throttle == 0 && input_.steering == 0 &&
-            input_.brake == 0 && bodies.IsActive(chassis_)) {
+        if (tuning_.kind == VehicleKind::wheeled && input_.throttle == 0 && input_.brake == 0 &&
+            bodies.IsActive(chassis_)) {
             const auto resistance = std::min(tuning_.rollingResistance, state_.surfaceFriction);
             const auto delta = resistance * system_.GetGravity().Length() * core::simulationStepSeconds;
             const auto loss = std::clamp(state_.speed, -delta, delta);

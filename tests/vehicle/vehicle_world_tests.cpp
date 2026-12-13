@@ -467,6 +467,33 @@ void supportRemoval(const JoltRuntime& runtime)
             "Vehicle remained supported after destruction or retained stale contact data");
 }
 
+void wheeledCoasting(const JoltRuntime& runtime)
+{
+    World source;
+    ground(source);
+    chassis(source, wheeledId, VehicleKind::wheeled);
+    const auto coast = [&](float rollingResistance, float steering) {
+        auto tuning = wheeled;
+        tuning.grip = 0; // Isolate rolling resistance from tire forces and yaw assist.
+        tuning.rollingResistance = rollingResistance;
+        SimulationWorld simulation{runtime, source};
+        require(simulation.attachVehicle(wheeledId, tuning), "Could not attach coasting vehicle");
+        drive(simulation, wheeledId, {}, 90);
+        require(simulation.applyImpulse(wheeledId, {0, 0, -5000}), "Could not start coasting");
+        drive(simulation, wheeledId, {.steering = steering}, 30);
+        const auto state = simulation.vehicleState(wheeledId).value();
+        require(state.contacts == 4 && state.speed > 0 && state.steering == steering,
+                "Coasting vehicle lost contact or ignored steering");
+        return state.speed;
+    };
+    constexpr float rollingResistance = 0.4f;
+    const auto freeSpeed = coast(0, 1);
+    const auto straightSpeed = coast(rollingResistance, 0);
+    const auto steeredSpeed = coast(rollingResistance, 1);
+    require(freeSpeed - steeredSpeed > 1.0f && std::abs(steeredSpeed - straightSpeed) < 0.01f,
+            "Steering disabled rolling resistance while coasting");
+}
+
 void rejectedCommands(const JoltRuntime& runtime)
 {
     World source;
@@ -525,6 +552,7 @@ int main() try
     fullThrottleImpact(runtime);
     surfaces(runtime);
     supportRemoval(runtime);
+    wheeledCoasting(runtime);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
