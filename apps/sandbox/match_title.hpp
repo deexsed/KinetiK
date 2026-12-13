@@ -4,44 +4,81 @@
 #include <kinetik/network/protocol.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
 
 namespace kinetik::sandbox {
 
-// Project one accepted server snapshot into a title. A featured participant is
-// identified by its confirmed seat, not by the actor currently in camera focus.
-[[nodiscard]] inline std::optional<std::string> matchTitle(const network::Snapshot& snapshot, network::NetworkId seat)
+struct MatchView {
+    network::MatchPhase phase{};
+    std::array<std::uint16_t, 2> scores{};
+    std::uint16_t scoreLimit{};
+    unsigned seconds{};
+    std::optional<std::uint8_t> team;
+    unsigned health{};
+    unsigned respawnSeconds{};
+
+    bool operator==(const MatchView&) const = default;
+};
+
+// Project one accepted server snapshot using the participant's confirmed seat.
+[[nodiscard]] inline std::optional<MatchView> matchView(const network::Snapshot& snapshot, network::NetworkId seat)
 {
     if (!snapshot.match) {
         return std::nullopt;
     }
     const auto& match = *snapshot.match;
-    const auto seconds = std::chrono::ceil<std::chrono::seconds>(core::SimulationTicks{match.remainingTicks}).count();
-    auto title = std::format("KinetiK - TDM | Team 1 {} - {} Team 2 (limit {}) | {}:{:02}",
-                             match.scores[0], match.scores[1], match.scoreLimit, seconds / 60, seconds % 60);
-    switch (match.phase) {
-    case network::MatchPhase::waiting:
-        title += " | Waiting for players";
-        break;
-    case network::MatchPhase::playing:
-        break;
-    case network::MatchPhase::finished:
-        title += match.scores[0] == match.scores[1] ? " | Draw"
-            : match.scores[0] > match.scores[1] ? " | Team 1 wins" : " | Team 2 wins";
-        break;
-    }
+    const auto seconds = [](std::uint32_t ticks) {
+        return static_cast<unsigned>(std::chrono::ceil<std::chrono::seconds>(core::SimulationTicks{ticks}).count());
+    };
+    MatchView view{match.phase, match.scores, match.scoreLimit, seconds(match.remainingTicks), std::nullopt};
     if (seat) {
         const auto actor = std::ranges::find(snapshot.actors, seat, &network::Actor::id);
         if (actor != snapshot.actors.end() && actor->participant) {
             const auto& local = *actor->participant;
-            title += std::format(" | You: Team {} | HP {}", static_cast<unsigned>(local.team) + 1, local.health);
-            if (match.phase == network::MatchPhase::playing && local.respawnTicks > 0) {
-                const auto delay = std::chrono::ceil<std::chrono::seconds>(core::SimulationTicks{local.respawnTicks});
-                title += std::format(" | Respawn in {}s", delay.count());
+            view.team = local.team;
+            view.health = local.health;
+            if (match.phase == network::MatchPhase::playing) {
+                view.respawnSeconds = seconds(local.respawnTicks);
             }
+        }
+    }
+    return view;
+}
+
+[[nodiscard]] inline std::string matchResult(const MatchView& view, bool compact = false)
+{
+    if (view.phase != network::MatchPhase::finished) {
+        return {};
+    }
+    if (view.scores[0] == view.scores[1]) {
+        return "DRAW";
+    }
+    const auto winner = view.scores[0] > view.scores[1] ? 0u : 1u;
+    if (view.team) {
+        return *view.team == winner ? "VICTORY" : "DEFEAT";
+    }
+    return compact ? std::format("T{} WINS", winner + 1) : std::format("TEAM {} WINS", winner + 1);
+}
+
+[[nodiscard]] inline std::string matchTitle(const MatchView& view)
+{
+    auto title = std::format("KinetiK - TDM | Team 1 {} - {} Team 2 (limit {}) | {}:{:02}",
+                             view.scores[0], view.scores[1], view.scoreLimit, view.seconds / 60, view.seconds % 60);
+    if (view.phase == network::MatchPhase::waiting) {
+        title += " | Waiting for players";
+    } else if (auto result = matchResult(view); !result.empty()) {
+        title += " | ";
+        title += result;
+    }
+    if (view.team) {
+        title += std::format(" | You: Team {} | HP {}", static_cast<unsigned>(*view.team) + 1, view.health);
+        if (view.respawnSeconds > 0) {
+            title += std::format(" | Respawn in {}s", view.respawnSeconds);
         }
     }
     return title;

@@ -1,4 +1,5 @@
-#include "match_title.hpp"
+#include "match_hud.hpp"
+#include <kinetik/rendering/overlay_pass.hpp>
 #include "network_scene.hpp"
 #include "vehicle_camera.hpp"
 #include <kinetik/rendering/effects.hpp>
@@ -22,12 +23,52 @@ void require(bool condition, const char* message)
     }
 }
 
-void matchTitle()
+void hudLayout()
 {
+    using enum network::MatchPhase;
+    using sandbox::MatchView;
+    const std::array views{
+        MatchView{waiting, {0, 0}, 1000, 3600, 0, 100},
+        MatchView{playing, {999, 998}, 1000, 3599, 1, 0, 600},
+        MatchView{playing, {45, 85}, 120, 1, 0, 1},
+        MatchView{playing, {1, 2}, 5, 59, std::nullopt},
+        MatchView{finished, {999, 1000}, 1000, 3569, std::nullopt},
+        MatchView{finished, {1, 2}, 5, 0, 0},
+        MatchView{finished, {1, 2}, 5, 0, 1},
+        MatchView{finished, {2, 2}, 5, 0, 1}};
+    for (const auto& view : views) {
+        for (const auto [w, h] : {std::pair{64u, 64u}, {183u, 103u}, {184u, 104u}, {320u, 180u},
+                                  {961u, 541u}, {1920u, 1080u}, {3840u, 2160u}}) {
+            for (const float scale : {1.0f, 1.5f, 2.0f}) {
+                const auto hud = sandbox::matchHud(view, w, h, scale);
+                require(!hud.empty() && hud.size() % 6 == 0 && hud.size() <= rendering::maxOverlayVertices,
+                        "HUD stream exceeds the Vulkan budget or has incomplete quads");
+                for (const auto& vertex : hud) {
+                    const auto [x, y, z] = vertex.position;
+                    require(x >= 0 && x <= w && y >= 0 && y <= h && z == 0 &&
+                            x == std::floor(x) && y == std::floor(y), "HUD left its native pixel grid");
+                }
+            }
+        }
+    }
+    const auto healthWidth = [](unsigned health) {
+        const auto hud = sandbox::matchHud({playing, {1, 2}, 10, 63, 1, health}, 960, 540, 1.0f);
+        const auto& right = hud.back().position;
+        return hud[hud.size() - 5].position[0] - right[0];
+    };
+    require(healthWidth(100) == 192 && healthWidth(50) == 96, "Health bar disagrees with the displayed HP");
+    require(sandbox::matchResult(views[4], true) == "T2 WINS", "Compact spectator label lost the winner");
+}
+
+void matchHud()
+{
+    using enum network::MatchPhase;
     network::Snapshot snapshot{};
-    require(!sandbox::matchTitle(snapshot, 0), "A snapshot without a match requested a new title");
-    snapshot.match = network::Match{network::MatchPhase::waiting, 3600, 5, {0, 0}};
-    require(sandbox::matchTitle(snapshot, 0) ==
+    require(!sandbox::matchView(snapshot, 0), "A snapshot without a match requested a match view");
+    snapshot.match = network::Match{waiting, 3600, 5, {0, 0}};
+    const auto waitingView = sandbox::matchView(snapshot, 0).value();
+    require(waitingView == sandbox::MatchView{waiting, {0, 0}, 5, 60, std::nullopt} &&
+                sandbox::matchResult(waitingView).empty() && sandbox::matchTitle(waitingView) ==
                 "KinetiK - TDM | Team 1 0 - 0 Team 2 (limit 5) | 1:00 | Waiting for players",
             "Waiting match title lost the timer, score limit or phase");
 
@@ -36,27 +77,37 @@ void matchTitle()
     network::Actor local{5};
     local.participant = network::Participant{1, 74, 0};
     snapshot.actors = {ally, local};
-    snapshot.match = network::Match{network::MatchPhase::playing, 3661, 5, {2, 4}};
-    require(sandbox::matchTitle(snapshot, 5) ==
+    snapshot.match = network::Match{playing, 3661, 5, {2, 4}};
+    const auto active = sandbox::matchView(snapshot, 5).value();
+    require(active == sandbox::MatchView{playing, {2, 4}, 5, 62, 1, 74, 0} &&
+                sandbox::matchResult(active).empty() && sandbox::matchTitle(active) ==
                 "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 1:02 | You: Team 2 | HP 74",
             "Active match title did not display the score, rounded timer or local participant");
-    require(sandbox::matchTitle(snapshot, 0) ==
-                "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 1:02" &&
-            sandbox::matchTitle(snapshot, 9) == sandbox::matchTitle(snapshot, 0),
+    const auto observer = sandbox::matchView(snapshot, 0).value();
+    require(observer == sandbox::MatchView{playing, {2, 4}, 5, 62, std::nullopt} &&
+                sandbox::matchView(snapshot, 9) == observer && sandbox::matchTitle(observer) ==
+                "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 1:02",
             "An observer or an absent seat received another participant's health");
     snapshot.actors.back().participant = network::Participant{1, 0, 1};
     snapshot.match->remainingTicks = 1;
-    require(sandbox::matchTitle(snapshot, 5) ==
+    const auto dead = sandbox::matchView(snapshot, 5).value();
+    require(dead.seconds == 1 && dead.respawnSeconds == 1 && sandbox::matchTitle(dead) ==
                 "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 0:01 | You: Team 2 | HP 0 | Respawn in 1s",
             "A pending sub-second timeout was shown as zero or the respawn state was lost");
-    snapshot.match = network::Match{network::MatchPhase::finished, 0, 5, {4, 4}};
-    require(sandbox::matchTitle(snapshot, 5) ==
-                "KinetiK - TDM | Team 1 4 - 4 Team 2 (limit 5) | 0:00 | Draw | You: Team 2 | HP 0",
+    snapshot.match = network::Match{finished, 0, 5, {4, 4}};
+    const auto tied = sandbox::matchView(snapshot, 5).value();
+    require(tied.respawnSeconds == 0 && sandbox::matchResult(tied) == "DRAW" && sandbox::matchTitle(tied) ==
+                "KinetiK - TDM | Team 1 4 - 4 Team 2 (limit 5) | 0:00 | DRAW | You: Team 2 | HP 0",
             "The result omitted a draw or kept the respawn countdown after the match");
     snapshot.match->scores = {5, 4};
-    require(sandbox::matchTitle(snapshot, 0)->ends_with(" | Team 1 wins"), "Team 1 win was not displayed");
+    require(sandbox::matchResult(sandbox::matchView(snapshot, 0).value()) == "TEAM 1 WINS" &&
+                sandbox::matchResult(sandbox::matchView(snapshot, 5).value()) == "DEFEAT",
+            "Team 1 win was not displayed for a spectator and a player on the losing team");
     snapshot.match->scores = {4, 5};
-    require(sandbox::matchTitle(snapshot, 0)->ends_with(" | Team 2 wins"), "Team 2 win was not displayed");
+    const auto won = sandbox::matchView(snapshot, 5).value();
+    require(sandbox::matchResult(sandbox::matchView(snapshot, 0).value()) == "TEAM 2 WINS" &&
+                sandbox::matchResult(won) == "VICTORY" && sandbox::matchTitle(won).contains(" | VICTORY | "),
+            "Team 2 win was not displayed for a spectator and a player on the winning team");
 }
 
 void posedScene()
@@ -361,7 +412,8 @@ void vehicleScene()
 
 int main() try
 {
-    matchTitle();
+    hudLayout();
+    matchHud();
     posedScene();
     destructionBurst();
     partAsset();

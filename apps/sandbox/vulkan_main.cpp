@@ -14,7 +14,7 @@
 #include <kinetik/serialization/mesh.hpp>
 
 #ifdef KINETIK_NETWORK_RUNTIME
-#include "match_title.hpp"
+#include "match_hud.hpp"
 #include "network_scene.hpp"
 #include "vehicle_camera.hpp"
 #include <kinetik/network/client.hpp>
@@ -420,6 +420,7 @@ struct Swapchain {
     vk::Extent2D output;
     vk::UniqueSwapchainKHR handle;
     std::unique_ptr<TriangleRenderer> renderer;
+    std::unique_ptr<kinetik::rendering::OverlayPass> overlay;
     std::vector<kinetik::sandbox::PresentationTarget> images;
 };
 
@@ -427,7 +428,7 @@ Swapchain createSwapchain(const Adapter& adapter, PipelineCache& cache, vk::Queu
                           vk::Extent2D requested, vk::SwapchainKHR previous,
                           const std::filesystem::path& resourceDirectory,
                           const kinetik::rendering::TriangleMaterials* materials, kinetik::rendering::Quality quality,
-                          unsigned percent)
+                          unsigned percent, bool withOverlay)
 {
     const auto device = cache.device();
     const auto capabilities = adapter.device.getSurfaceCapabilitiesKHR(surface);
@@ -479,17 +480,23 @@ Swapchain createSwapchain(const Adapter& adapter, PipelineCache& cache, vk::Queu
             throw std::runtime_error{"The presentation surface does not support filtered render scaling"};
         }
     }
-    const auto usage = scaled ? vk::ImageUsageFlagBits::eTransferDst : vk::ImageUsageFlagBits::eColorAttachment;
+    vk::ImageUsageFlags usage = scaled ? vk::ImageUsageFlagBits::eTransferDst : vk::ImageUsageFlagBits::eColorAttachment;
+    if (withOverlay) usage |= vk::ImageUsageFlagBits::eColorAttachment;
     result.handle = device.createSwapchainKHRUnique(
         {{}, surface, imageCount, format.format, format.colorSpace, extent, 1,
          usage, vk::SharingMode::eExclusive, {},
          capabilities.currentTransform, *alpha, vk::PresentModeKHR::eFifo, true, previous});
     using kinetik::rendering::FrameOutput;
-    const auto output = scaled ? FrameOutput::transfer : FrameOutput::present;
+    const auto output = scaled ? FrameOutput::transfer : withOverlay ? FrameOutput::overlay : FrameOutput::present;
+    if (withOverlay) {
+        result.overlay = std::make_unique<kinetik::rendering::OverlayPass>(adapter.device, cache, format.format,
+                                                                          scaled, resourceDirectory);
+    }
     result.renderer = std::make_unique<TriangleRenderer>(adapter.device, cache, queue, adapter.queueFamily, format.format,
                                                          output, resourceDirectory, materials, quality);
     for (const auto image : device.getSwapchainImagesKHR(*result.handle)) {
-        result.images.emplace_back(adapter.device, device, image, format.format, result.extent, scaled, *result.renderer);
+        result.images.emplace_back(adapter.device, device, image, format.format, result.extent, result.output,
+                                   *result.renderer, result.overlay.get());
     }
     std::println("render_extent={}x{}", result.extent.width, result.extent.height);
     std::cout << "swapchain=" << extent.width << 'x' << extent.height << " images=" << result.images.size()
@@ -552,6 +559,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     unsigned debugToggles = 0;
     unsigned colliderFrames = 0;
     bool debugDraw = options.debugDraw;
+    bool withOverlay = false;
     const auto windowId = SDL_GetWindowID(window);
     unsigned rendered = 0;
     kinetik::rendering::SolidDrawStats lastFrame;
@@ -575,8 +583,9 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     auto previousSample = Clock::now();
     auto nextReport = Clock::now();
     kinetik::network::NetworkId seat{};
-    std::uint64_t titleSnapshot{};
-    std::optional<std::string> matchTitle;
+    std::uint64_t viewSnapshot{};
+    std::optional<kinetik::sandbox::MatchView> match;
+    bool hudDirty = false;
     const auto controlsTitle = options.vehicle
         ? "KinetiK - WASD: drive | Shift: brake | Q/E: rotate pod | Space: interact | F3: colliders"
         : options.driver ? "KinetiK - Driver | A/D or arrows: move | Space: interact | F3: colliders"
@@ -685,14 +694,16 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                 continue;
             }
             const auto& snapshot = client->latest();
-            if (snapshot.sequence != titleSnapshot) {
-                titleSnapshot = snapshot.sequence;
-                auto title = kinetik::sandbox::matchTitle(snapshot, seat);
-                if (title != matchTitle) {
-                    if (!SDL_SetWindowTitle(window, title ? title->c_str() : controlsTitle)) {
-                        throw std::runtime_error{SDL_GetError()};
-                    }
-                    matchTitle = std::move(title);
+            if (snapshot.sequence != viewSnapshot) {
+                viewSnapshot = snapshot.sequence;
+                const auto next = kinetik::sandbox::matchView(snapshot, seat);
+                if (next != match) {
+                    rebuild |= next.has_value() != withOverlay;
+                    match = next;
+                    withOverlay = match.has_value();
+                    hudDirty = withOverlay;
+                    const auto title = match ? kinetik::sandbox::matchTitle(*match) : std::string{controlsTitle};
+                    if (!SDL_SetWindowTitle(window, title.c_str())) throw std::runtime_error{SDL_GetError()};
                 }
             }
         }
@@ -727,7 +738,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             auto next = createSwapchain(adapter, pipelineCache, queue, surface,
                 {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
                 swapchain ? *swapchain->handle : vk::SwapchainKHR{}, resourceDirectory,
-                materials ? &*materials : nullptr, options.quality, options.renderPercent);
+                materials ? &*materials : nullptr, options.quality, options.renderPercent, withOverlay);
             if (map) {
                 map->upload(*next.renderer);
                 const auto aspect = static_cast<float>(next.extent.width) / static_cast<float>(next.extent.height);
@@ -738,6 +749,9 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                 next.renderer->setShadowPivot(mapCamera.pivot());
             }
             swapchain.emplace(std::move(next));
+#ifdef KINETIK_NETWORK_RUNTIME
+            hudDirty = withOverlay;
+#endif
             rebuild = false;
             previousFrame = Clock::now();
         }
@@ -799,6 +813,18 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             swapchain->renderer->record(commands, target.framebuffer, swapchain->extent, guides);
         }
         target.resolve(commands, swapchain->extent, swapchain->output);
+#ifdef KINETIK_NETWORK_RUNTIME
+        if (swapchain->overlay) {
+            if (hudDirty) {
+                const auto output = swapchain->output;
+                const auto triangles = kinetik::sandbox::matchHud(*match, output.width, output.height,
+                                                                  SDL_GetWindowDisplayScale(window));
+                swapchain->overlay->upload(commands, triangles);
+                hudDirty = false;
+            }
+            swapchain->overlay->record(commands, *target.overlayFramebuffer, swapchain->output);
+        }
+#endif
         commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queries, 1);
         commands.end();
         const vk::PipelineStageFlags waitStage = target.scaled ? vk::PipelineStageFlagBits::eTransfer

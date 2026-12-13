@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kinetik/rendering/triangle_renderer.hpp>
+#include <kinetik/rendering/overlay_pass.hpp>
 
 #include <array>
 
@@ -14,13 +15,16 @@ struct PresentationTarget {
     vk::UniqueImage scaled;
     vk::UniqueImageView view;
     rendering::TriangleFramebuffer framebuffer;
+    vk::UniqueImageView outputView;
+    vk::UniqueFramebuffer overlayFramebuffer;
     vk::UniqueSemaphore rendered;
 
     PresentationTarget(vk::PhysicalDevice adapter, vk::Device device, vk::Image image, vk::Format format,
-                       vk::Extent2D renderSize, bool scale, const rendering::TriangleRenderer& renderer)
+                       vk::Extent2D renderSize, vk::Extent2D output, const rendering::TriangleRenderer& renderer,
+                       const rendering::OverlayPass* overlay)
         : destination{image}
     {
-        if (scale) {
+        if (renderSize != output) {
             constexpr auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc;
             scaled = device.createImageUnique({{}, vk::ImageType::e2D, format, {renderSize.width, renderSize.height, 1},
                 1, 1, vk::SampleCountFlagBits::e1, vk::ImageTiling::eOptimal, usage});
@@ -30,6 +34,13 @@ struct PresentationTarget {
         view = device.createImageViewUnique({{}, scaled ? *scaled : image, vk::ImageViewType::e2D, format, {},
                                              {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}});
         framebuffer = renderer.framebuffer(*view, renderSize);
+        if (overlay) {
+            if (scaled) {
+                outputView = device.createImageViewUnique({{}, image, vk::ImageViewType::e2D, format, {},
+                                                           {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}});
+            }
+            overlayFramebuffer = overlay->framebuffer(scaled ? *outputView : *view, output);
+        }
         rendered = device.createSemaphoreUnique({});
     }
 
@@ -50,6 +61,8 @@ struct PresentationTarget {
         };
         const vk::ImageBlit region{layer, corners(source), layer, corners(output)};
         commands.blitImage(*scaled, vk::ImageLayout::eTransferSrcOptimal, destination, dst, region, vk::Filter::eLinear);
+        // The overlay render pass consumes the transfer write and presents its result.
+        if (overlayFramebuffer) return;
         const vk::ImageMemoryBarrier after{write, {}, dst, vk::ImageLayout::ePresentSrcKHR, ignored, ignored, destination, range};
         commands.pipelineBarrier(transfer, vk::PipelineStageFlagBits::eBottomOfPipe, {}, {}, {}, after);
     }
