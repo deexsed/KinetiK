@@ -4,6 +4,7 @@
 #include <kinetik/rendering/debug_draw.hpp>
 #include <kinetik/rendering/editor_camera.hpp>
 #include <kinetik/rendering/quality.hpp>
+#include <kinetik/rendering/scene_bounds.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
 #include <kinetik/rendering/vulkan_validation.hpp>
@@ -37,7 +38,6 @@
 #include <iostream>
 #include <limits>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <print>
 #include <span>
@@ -208,41 +208,6 @@ SandboxOptions parseOptions(int argc, char** argv)
     return options;
 }
 
-struct Bounds {
-    static constexpr auto infinity = std::numeric_limits<double>::infinity();
-    std::array<double, 3> minimum{infinity, infinity, infinity};
-    std::array<double, 3> maximum{-infinity, -infinity, -infinity};
-
-    void include(const std::array<float, 3>& position)
-    {
-        for (std::size_t axis = 0; axis < position.size(); ++axis) {
-            const auto value = static_cast<double>(position[axis]);
-            minimum[axis] = std::min(minimum[axis], value);
-            maximum[axis] = std::max(maximum[axis], value);
-        }
-    }
-
-    void include(const Bounds& local, const std::array<double, 16>& worldFromModel)
-    {
-        for (std::size_t row = 0; row < 3; ++row) {
-            auto low = worldFromModel[12 + row];
-            auto high = low;
-            for (std::size_t column = 0; column < 3; ++column) {
-                const auto scale = worldFromModel[4 * column + row];
-                const auto first = scale * local.minimum[column];
-                const auto last = scale * local.maximum[column];
-                low += std::min(first, last);
-                high += std::max(first, last);
-            }
-            if (std::max(std::abs(low), std::abs(high)) > std::numeric_limits<float>::max()) {
-                throw std::runtime_error{"Map mesh world coordinates exceed the GPU float range"};
-            }
-            minimum[row] = std::min(minimum[row], low);
-            maximum[row] = std::max(maximum[row], high);
-        }
-    }
-};
-
 struct ClientMap {
     serialization::MapPackage manifest;
     std::vector<serialization::StaticBox> boxes;
@@ -303,7 +268,7 @@ ClientMap loadClientMap(const SandboxOptions& options)
         map.drawCollider(map.colliders, i, box);
     }
 
-    std::vector<Bounds> localBounds;
+    std::vector<kinetik::rendering::SceneBounds> localBounds;
     localBounds.reserve(map.manifest.meshes.size());
     map.meshes.reserve(map.manifest.meshes.size());
     auto remaining = serialization::maxMapClientResourceBytes;
@@ -332,7 +297,7 @@ ClientMap loadClientMap(const SandboxOptions& options)
         map.textures.push_back({map.manifest.textures[i].role, std::move(bytes)});
     }
 
-    Bounds worldBounds;
+    kinetik::rendering::SceneBounds worldBounds;
     // Verify every packaged resource above, but upload only meshes with surviving instances.
     std::vector<std::optional<std::size_t>> gpuIndices(map.meshes.size());
     const auto uploadIndex = [&](std::size_t index) {
@@ -366,21 +331,17 @@ ClientMap loadClientMap(const SandboxOptions& options)
                                                        &serialization::MapMesh::assetId);
         const auto index = static_cast<std::size_t>(resource - map.manifest.meshes.begin());
         map.instances.push_back({uploadIndex(index), instance.worldFromModel, instance.finish});
-        worldBounds.include(localBounds[index], instance.worldFromModel);
+        if (!worldBounds.include(localBounds[index], instance.worldFromModel)) {
+            throw std::runtime_error{"Map mesh world coordinates exceed the GPU float range"};
+        }
     }
     // Include collider-only entities in the initial view. F3 must not move the camera.
     for (const auto& vertex : map.colliders.vertices()) {
         worldBounds.include(vertex.position);
     }
-    if (!map.instances.empty() || !map.colliders.vertices().empty()) {
-        std::array<double, 3> extent{};
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-            const auto low = worldBounds.minimum[axis];
-            const auto high = worldBounds.maximum[axis];
-            map.centre[axis] = static_cast<float>(std::midpoint(low, high));
-            extent[axis] = std::max(high - map.centre[axis], map.centre[axis] - low);
-        }
-        map.radius = std::hypot(extent[0], extent[1], extent[2]);
+    if (const auto sphere = worldBounds.sphere()) {
+        map.centre = sphere->centre;
+        map.radius = sphere->radius;
     }
     return map;
 }

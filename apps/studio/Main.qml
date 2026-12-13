@@ -325,13 +325,14 @@ Controls.ApplicationWindow {
             EditorButton {
                 objectName: "frameSelectionControl"
                 text: qsTr("Frame")
-                enabled: studio.assets.previewActive || studio.document.hasSelectedTransform
+                enabled: studio.assets.previewActive || hierarchy.count > 0
                 onClicked: {
                     viewport.forceActiveFocus()
                     viewport.frameSelection()
                 }
                 Controls.ToolTip.visible: hovered
-                Controls.ToolTip.text: qsTr("Frame selection (F)")
+                Controls.ToolTip.text: studio.assets.previewActive ? qsTr("Frame preview (F)")
+                    : studio.document.hasSelectedTransform ? qsTr("Frame selection (F)") : qsTr("Frame scene (F)")
             }
             EditorButton {
                 objectName: "gridSnapControl"

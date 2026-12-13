@@ -1,4 +1,5 @@
 #include <kinetik/rendering/editor_camera.hpp>
+#include <kinetik/rendering/scene_bounds.hpp>
 
 #include <algorithm>
 #include <array>
@@ -146,6 +147,43 @@ void checkSphereFraming()
             "Preview sphere was not centred inside the narrow viewport");
 }
 
+void checkSceneFraming()
+{
+    using kinetik::rendering::SceneBounds;
+    SceneBounds scene;
+    require(!scene.sphere(), "An empty scene has no camera target");
+    SceneBounds local;
+    local.include({-2, -1, -3});
+    local.include({2, 1, 3});
+    // A quarter turn around Y, a negative scale on X and a translation.
+    std::array<double, 16> transform{0, 0, 2, 0, 0, 3, 0, 0, 1, 0, 0, 0, 50, 5, -30, 1};
+    require(scene.include(local, transform), "Could not transform model bounds");
+    scene.include({-7, 0, -30});
+    const auto sphere = scene.sphere();
+    require(sphere && sphere->centre == Position{23, 4, -30} &&
+                std::abs(sphere->radius - std::sqrt(932.0)) < 1e-6, "Framing omitted a model or collider");
+    transform[12] = std::numeric_limits<double>::infinity();
+    require(!scene.include(local, transform) && scene.sphere()->centre == sphere->centre,
+            "Rejected transform changed the camera target");
+    for (const float aspect : {0.7f, 1.8f}) {
+        EditorCamera camera;
+        require(camera.frameSphere(sphere->centre, sphere->radius, aspect), "Scene framing failed");
+        const auto projection = camera.viewProjection(aspect);
+        for (const float x : {-7.f, 53.f}) {
+            for (const float y : {0.f, 8.f}) {
+                for (const float z : {-34.f, -26.f}) {
+                    const Position corner{x, y, z};
+                    const auto w = clipCoordinate(projection, corner, 3);
+                    require(std::abs(clipCoordinate(projection, corner, 0)) < w &&
+                                std::abs(clipCoordinate(projection, corner, 1)) < w &&
+                                clipCoordinate(projection, corner, 2) > 0 && clipCoordinate(projection, corner, 2) < w,
+                            "A scene corner was clipped");
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() try
@@ -156,6 +194,7 @@ int main() try
     checkBoundsAndInvalidInput();
     checkAspectValidation();
     checkSphereFraming();
+    checkSceneFraming();
     std::cout << "Editor camera orbit, pan, dolly and focus passed\n";
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {

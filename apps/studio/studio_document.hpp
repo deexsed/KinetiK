@@ -198,6 +198,7 @@ public:
     Q_INVOKABLE bool redo();
 
 signals:
+    void sceneReplaced();
     void lightingChanged();
     void playStateChanged();
     void simulationChanged();

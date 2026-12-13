@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include <vector>
@@ -78,13 +79,20 @@ public:
     [[nodiscard]] bool orientedBox(const Position& center, const Position& halfExtents,
                                    const std::array<float, 4>& rotation, const std::array<float, 4>& colorLinear)
     {
+        const auto points = orientedCorners(center, halfExtents, rotation);
+        return points && appendBox(*points, colorLinear);
+    }
+
+    [[nodiscard]] static std::optional<Corners> orientedCorners(const Position& center, const Position& halfExtents,
+                                                                const std::array<float, 4>& rotation) noexcept
+    {
         double normSquared = 0;
         for (const double value : rotation) {
             normSquared += value * value;
         }
         if (!(std::abs(normSquared - 1.0) <= 1e-6) || !finite(center) || !finite(halfExtents) ||
             std::ranges::any_of(halfExtents, [](float value) { return value <= 0; })) {
-            return false;
+            return std::nullopt;
         }
         const auto& [x, y, z] = halfExtents;
         auto points = corners({-x, -y, -z}, halfExtents);
@@ -93,12 +101,12 @@ public:
             for (std::size_t axis = 0; axis < point.size(); ++axis) {
                 const auto world = center[axis] + rotated[axis];
                 if (std::abs(world) > std::numeric_limits<float>::max()) {
-                    return false;
+                    return std::nullopt;
                 }
                 point[axis] = static_cast<float>(world);
             }
         }
-        return appendBox(points, colorLinear);
+        return points;
     }
 
     [[nodiscard]] std::span<const DebugVertex> vertices() const noexcept { return storage_; }

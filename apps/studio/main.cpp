@@ -428,21 +428,27 @@ std::optional<std::array<int, 2>> renderedRedRows(Viewport& viewport, double log
         return std::nullopt;
     }
     const auto pixelsPerLogical = image.width() / viewport.width();
-    const auto left = std::max(0, qRound((logicalX + 5.0) * pixelsPerLogical));
-    const auto right = std::min(image.width(), qRound((logicalX + 13.0) * pixelsPerLogical));
+    // The highlighted scale handle can cover one side of the projected axis.
+    // Measure the silhouette on both sides, excluding the axis itself.
+    const auto band = [&](double offset) {
+        return std::clamp(qRound((logicalX + offset) * pixelsPerLogical), 0, image.width());
+    };
+    const std::array bands{std::pair{band(-13), band(-5)}, std::pair{band(5), band(13)}};
     std::optional<std::array<int, 2>> rows;
     for (int y = 0; y < image.height(); ++y) {
-        int matching = 0;
-        for (int x = left; x < right; ++x) {
-            const auto pixel = image.pixel(x, y);
-            const auto red = qRed(pixel);
-            matching += red > 80 && red > 2 * qGreen(pixel) && red > 2 * qBlue(pixel);
-        }
-        if (matching >= (right - left + 1) / 2 && right > left) {
+        for (const auto& [left, right] : bands) {
+            int matching = 0;
+            for (int x = left; x < right; ++x) {
+                const auto pixel = image.pixel(x, y);
+                const auto red = qRed(pixel);
+                matching += red > 80 && red > 2 * qGreen(pixel) && red > 2 * qBlue(pixel);
+            }
+            if (right == left || matching < (right - left + 1) / 2) continue;
             if (!rows) {
                 rows = std::array{y, y};
             }
             (*rows)[1] = y;
+            break;
         }
     }
     return rows;
@@ -492,7 +498,10 @@ bool exerciseScale(QQuickWindow& window, StudioDocument& document, bool verifyRe
         if (!expected) {
             return false;
         }
-        const auto beforeRows = verifyRedBox ? renderedRedRows(*viewport, start.x()) : std::nullopt;
+        const auto measureBox = [&] {
+            return verifyRedBox && waitForPreview(window) ? renderedRedRows(*viewport, start.x()) : std::nullopt;
+        };
+        const auto beforeRows = measureBox();
         const auto drag = [&] {
             QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, press);
             QTest::mouseMove(&window, release);
@@ -506,7 +515,7 @@ bool exerciseScale(QQuickWindow& window, StudioDocument& document, bool verifyRe
         finish();
         const bool cancelled = document.hasSelection() && document.selectedScale() == original &&
                                document.selectedPosition() == position;
-        const auto cancelledRows = verifyRedBox ? renderedRedRows(*viewport, start.x()) : std::nullopt;
+        const auto cancelledRows = measureBox();
         drag();
         finish();
         const auto scaled = document.selectedScale();
@@ -515,7 +524,7 @@ bool exerciseScale(QQuickWindow& window, StudioDocument& document, bool verifyRe
         const bool committed = (scaled - expectedScale).length() < 1e-5f &&
                                (document.selectedPosition() - expectedPosition).length() < 1e-5f &&
                                 document.selectedRotation() == rotation;
-        const auto committedRows = verifyRedBox ? renderedRedRows(*viewport, start.x()) : std::nullopt;
+        const auto committedRows = measureBox();
         const bool history = document.undo() && document.selectedScale() == original &&
                              document.selectedPosition() == position && document.selectedRotation() == rotation &&
                              document.redo() && document.selectedScale() == scaled;
@@ -530,6 +539,9 @@ bool exerciseScale(QQuickWindow& window, StudioDocument& document, bool verifyRe
             const auto topTravel = (*beforeRows)[0] - (*liveRows)[0];
             const auto bottomTravel = (*liveRows)[1] - (*beforeRows)[1];
             qInfo("scale_box_top_travel_px=%d bottom_travel_px=%d", topTravel, bottomTravel);
+            qInfo("scale_rows before=%d,%d live=%d,%d cancelled=%d,%d committed=%d,%d restored=%d",
+                  (*beforeRows)[0], (*beforeRows)[1], (*liveRows)[0], (*liveRows)[1],
+                  (*cancelledRows)[0], (*cancelledRows)[1], (*committedRows)[0], (*committedRows)[1], restored);
             return preview && cancelled && committed && restored && topTravel >= 5 && std::abs(bottomTravel) <= 3 &&
                    *beforeRows == *cancelledRows && *liveRows == *committedRows;
         }
@@ -753,12 +765,22 @@ bool authorSegment(QQuickWindow& window, StudioDocument& document, const AssetBr
     return segment;
 }
 
+kinetik::studio::ScreenPoint projectPoint(const Viewport& viewport, const kinetik::studio::WorldPoint& position)
+{
+    const auto pixels = (viewport.size() * viewport.window()->effectiveDevicePixelRatio()).toSize().expandedTo({1, 1});
+    const auto projection = viewport.camera().viewProjection(static_cast<float>(pixels.width()) /
+                                                            static_cast<float>(pixels.height()));
+    using namespace kinetik::studio;
+    return detail::screenPoint(detail::clipPoint(projection, position),
+                               {viewport.width() * 0.5, viewport.height() * 0.5});
+}
+
 bool exerciseDestruction(QQuickWindow& window, Viewport& viewport, StudioDocument& document,
                          const QString& source, const QString& cargo)
 {
     document.setSelectedId(source);
     const auto click = [&](const char* name) { return clickControl(window, name); };
-    const auto red = [&] { return renderedRedRows(viewport, viewport.width() / 2).has_value(); };
+    const auto red = [&] { return renderedRedRows(viewport, projectPoint(viewport, {0, 0, 0})[0]).has_value(); };
     if (!waitForPreview(window) || !red() || !click("playControl") || !waitForPreview(window) ||
         !click("pauseControl") || !document.paused()) {
         qCritical("Could not pause destruction scene: playing=%d paused=%d", document.playing(), document.paused());
@@ -1111,12 +1133,7 @@ bool exerciseAssetPanel(QQuickWindow& window, StudioDocument& document, AssetBro
                 if (!document.setSelectedSurfaceFinish(placed, 0)) {
                     return false;
                 }
-                const auto pixels = (viewport->size() * window.effectiveDevicePixelRatio()).toSize().expandedTo({1, 1});
-                const auto projection = viewport->camera().viewProjection(static_cast<float>(pixels.width()) /
-                                                                           static_cast<float>(pixels.height()));
-                using namespace kinetik::studio;
-                const auto point = detail::screenPoint(detail::clipPoint(projection, {1.8, 0.15, 0.25}),
-                                                        {viewport->width() * 0.5, viewport->height() * 0.5});
+                const auto point = projectPoint(*viewport, {1.8, 0.15, 0.25});
                 const auto clickViewport = [&](const QPointF& value) {
                     QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, viewport->mapToScene(value).toPoint());
                 };
@@ -1248,6 +1265,29 @@ bool exercisePlay(QQuickWindow& window, StudioDocument& document, const QString&
     return true;
 }
 
+bool exerciseSceneFraming(QQuickWindow& window, StudioDocument& document, const QTemporaryDir& directory)
+{
+    auto* viewport = window.findChild<Viewport*>(QStringLiteral("vulkanViewport"));
+    const auto path = QUrl::fromLocalFile(directory.filePath(QStringLiteral("Дальний двор.json")));
+    if (!viewport || !document.newScene() || !document.createEntity(false) ||
+        !document.setSelectedPosition(80, 2, -40) || !document.setSelectedBoxCollider(40, 2, 22) ||
+        !document.saveScene(path) || !document.openScene(path)) return false;
+
+    const auto opened = viewport->camera();
+    if (opened.pivot() != std::array{80.0, 2.0, -40.0} || document.hasSelection()) return false;
+    document.selectRow(0);
+    if (!document.setSelectedPosition(60, 2, -40) || viewport->camera() != opened) return false;
+    document.setSelectedId({});
+    if (!clickControl(window, "frameSelectionControl") ||
+        viewport->camera().pivot() != std::array{60.0, 2.0, -40.0}) return false;
+    if (!document.undo() || viewport->camera().pivot()[0] != 60.0) return false;
+    viewport->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Home);
+    const bool restored = viewport->camera() == opened;
+    qInfo("scene_open_frame_edit_home=%d", restored);
+    return restored;
+}
+
 bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser& assets,
                     const QTemporaryDir& directory, const QUrl& mapOutput, const QUrl& importSource)
 {
@@ -1286,7 +1326,7 @@ bool exerciseWindow(QQuickWindow& window, StudioDocument& document, AssetBrowser
         !exercisePrefab(window, document, directory) || !waitForFrames("prefab placement") ||
         !exerciseBodyInspector(window, document) || !waitForFrames("body inspector") ||
         !exerciseAssetPanel(window, document, assets, boxAsset, directory, mapOutput, importSource, deadline) ||
-        !exercisePlay(window, document, boxAsset)) {
+        !exercisePlay(window, document, boxAsset) || !exerciseSceneFraming(window, document, directory)) {
         qCritical("Studio input exercise failed");
         return false;
     }
@@ -1464,12 +1504,15 @@ int main(int argc, char** argv) try
                         visuals.push_back({mesh->second, instance.worldFromModel, instance.entityId, instance.finish});
                     }
                 }
-                viewport->setSceneVisuals(std::move(visuals));
+                const bool complete = visuals.size() == ids.size();
+                viewport->setSceneVisuals(std::move(visuals), complete);
                 assets.resolveSceneMeshes(std::move(ids));
             };
             QObject::connect(&document, &StudioDocument::worldChanged, viewport, refreshVisuals);
             QObject::connect(&assets, &AssetBrowser::sceneMeshesChanged, viewport, refreshVisuals);
             refreshVisuals();
+            QObject::connect(&document, &StudioDocument::sceneReplaced, viewport, &Viewport::frameOpenedScene);
+            viewport->frameOpenedScene();
         } else {
             qCritical("Studio viewport is unavailable");
             return EXIT_FAILURE;

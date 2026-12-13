@@ -1245,6 +1245,7 @@ void StudioDocument::replaceDocument(std::unique_ptr<SceneDocument> document, co
     selected_.reset();
     url_ = url;
     publishEdit(true);
+    emit sceneReplaced();
 }
 
 void StudioDocument::setError(QString error)

@@ -1,4 +1,5 @@
 #include <kinetik/rendering/collider_color.hpp>
+#include <kinetik/rendering/scene_bounds.hpp>
 #include <kinetik/rendering/triangle_renderer.hpp>
 #include <kinetik/rendering/timings.hpp>
 #include <kinetik/forge/gltf_visual.hpp>
@@ -29,7 +30,6 @@
 #include <limits>
 #include <map>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -924,26 +924,34 @@ bool Viewport::updateTransform(const QPointF& pointer)
 bool Viewport::frameSelection()
 {
     cancelTransform();
-    if (preview_) {
-        endCameraDrag();
-        return framePreview();
+    awaitingSceneFit_ = false;
+    endCameraDrag();
+    if (preview_ || !selectionOrigin_) {
+        return fitContent();
     }
-    if (!selectionOrigin_ || !camera_.frame({selectionOrigin_->x(), selectionOrigin_->y(), selectionOrigin_->z()})) {
+    if (!camera_.frame({selectionOrigin_->x(), selectionOrigin_->y(), selectionOrigin_->z()})) {
         return false;
     }
-    endCameraDrag();
     update();
     return true;
 }
 
+void Viewport::frameOpenedScene()
+{
+    awaitingSceneFit_ = false;
+    if (!document_ || document_->url().isEmpty()) return;
+    resetCamera();
+    // Initial scene loading may resolve meshes after the colliders are visible.
+    awaitingSceneFit_ = !visualsComplete_ || width() <= 0 || height() <= 0;
+}
+
 void Viewport::resetCamera()
 {
+    awaitingSceneFit_ = false;
     cancelTransform();
     endCameraDrag();
     camera_ = EditorCamera{};
-    if (preview_) {
-        framePreview();
-    }
+    fitContent();
     update();
 }
 
@@ -961,7 +969,7 @@ void Viewport::setPreview(std::shared_ptr<const kinetik::forge::CompiledGltfMode
     if (preview_) {
         camera_ = EditorCamera{};
         static_cast<void>(camera_.orbit(120.0, 0.0));
-        framePreview();
+        fitContent();
     } else if (sceneCamera_) {
         camera_ = *sceneCamera_;
         sceneCamera_.reset();
@@ -969,38 +977,50 @@ void Viewport::setPreview(std::shared_ptr<const kinetik::forge::CompiledGltfMode
     update();
 }
 
-void Viewport::setSceneVisuals(std::vector<SceneVisual> visuals)
+void Viewport::setSceneVisuals(std::vector<SceneVisual> visuals, bool complete)
 {
     if (transformTool_ == TransformTool::Scale) {
         cancelTransform();
     }
     sceneVisuals_ = std::move(visuals);
+    visualsComplete_ = complete;
     refreshSimulationVisuals();
+    if (awaitingSceneFit_ && complete && !preview_ && width() > 0 && height() > 0) {
+        awaitingSceneFit_ = false;
+        fitContent();
+    }
     update();
 }
 
-bool Viewport::framePreview()
+bool Viewport::fitContent()
 {
-    const auto& vertices = preview_->mesh.vertices;
-    if (vertices.empty() || width() <= 0.0 || height() <= 0.0) {
-        return false;
-    }
-    auto low = vertices.front().position;
-    auto high = low;
-    for (const auto& vertex : vertices) {
-        for (std::size_t axis = 0; axis < low.size(); ++axis) {
-            low[axis] = std::min(low[axis], vertex.position[axis]);
-            high[axis] = std::max(high[axis], vertex.position[axis]);
+    if (width() <= 0 || height() <= 0) return false;
+    using kinetik::rendering::SceneBounds;
+    const auto boundsOf = [](const auto& mesh) {
+        SceneBounds bounds;
+        for (const auto index : mesh.indices) bounds.include(mesh.vertices[index].position);
+        return bounds;
+    };
+    SceneBounds scene;
+    if (preview_) {
+        scene = boundsOf(preview_->mesh);
+    } else {
+        std::map<const kinetik::forge::CompiledGltfModel*, SceneBounds> models;
+        for (const auto& visual : displayedVisuals()) {
+            auto [it, added] = models.try_emplace(visual.model.get());
+            if (added) it->second = boundsOf(visual.model->mesh);
+            if (!scene.include(it->second, visual.worldFromModel)) return false;
+        }
+        for (const auto& collider : colliders_) {
+            const auto& box = collider.box;
+            const auto points = kinetik::rendering::DebugDraw::orientedCorners(
+                box.center, box.halfExtents, box.rotation);
+            if (!points) return false;
+            for (const auto& point : *points) scene.include(point);
         }
     }
-    std::array<float, 3> centre{};
-    std::array<double, 3> halfSize{};
-    for (std::size_t axis = 0; axis < centre.size(); ++axis) {
-        centre[axis] = std::midpoint(low[axis], high[axis]);
-        halfSize[axis] = (static_cast<double>(high[axis]) - low[axis]) / 2.0;
-    }
-    const auto radius = std::hypot(halfSize[0], halfSize[1], halfSize[2]);
-    if (!camera_.frameSphere(centre, radius, width() / height())) {
+    const auto sphere = scene.sphere();
+    if (!sphere || !camera_.frameSphere(sphere->centre, sphere->radius, width() / height())) {
         return false;
     }
     update();
@@ -1068,6 +1088,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
     const bool changed = cameraButton_ == Qt::RightButton
         ? camera_.orbit(movement.x(), movement.y()) : camera_.pan(movement.x(), movement.y(), height());
     if (changed) {
+        awaitingSceneFit_ = false;
         update();
     }
     event->accept();
@@ -1135,6 +1156,7 @@ void Viewport::wheelEvent(QWheelEvent* event)
         return;
     }
     if (camera_.zoom(steps)) {
+        awaitingSceneFit_ = false;
         update();
     }
     event->accept();
@@ -1145,6 +1167,10 @@ void Viewport::geometryChange(const QRectF& geometry, const QRectF& previous)
     QQuickItem::geometryChange(geometry, previous);
     if (geometry.size() != previous.size()) {
         cancelTransform();
+        if (awaitingSceneFit_ && !preview_ && width() > 0 && height() > 0) {
+            awaitingSceneFit_ = !visualsComplete_;
+            fitContent();
+        }
     }
 }
 

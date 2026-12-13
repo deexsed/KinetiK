@@ -61,7 +61,8 @@ public:
         kinetik::serialization::StaticBox box;
         kinetik::world::MotionType motion;
     };
-    void setSceneVisuals(std::vector<SceneVisual> visuals);
+    void setSceneVisuals(std::vector<SceneVisual> visuals, bool complete);
+    void frameOpenedScene();
     [[nodiscard]] const kinetik::rendering::EditorCamera& camera() const noexcept { return camera_; }
     Q_INVOKABLE bool frameSelection();
     Q_INVOKABLE void resetCamera();
@@ -98,7 +99,9 @@ private:
     void refreshSimulationVisuals();
     void refreshColliders(const kinetik::world::LocalTransform* preview = nullptr, bool captureDebrisSources = false);
     [[nodiscard]] const std::vector<SceneVisual>& displayedVisuals() const;
-    bool framePreview();
+    bool fitContent();
+    bool visualsComplete_{};
+    bool awaitingSceneFit_{};
     void endCameraDrag();
     bool beginTransform(const QPointF& pointer);
     bool updateTransform(const QPointF& pointer);
