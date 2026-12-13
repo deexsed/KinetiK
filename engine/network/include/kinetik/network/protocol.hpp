@@ -38,12 +38,20 @@ struct VehiclePose {
     bool operator==(const VehiclePose&) const = default;
 };
 
+struct Participant {
+    std::uint8_t team{}; // Index into Match::scores.
+    std::uint8_t health{}; // 0..100, zero means destroyed.
+    std::uint32_t respawnTicks{}; // Remaining simulation ticks, zero for a live vehicle.
+    bool operator==(const Participant&) const = default;
+};
+
 struct Actor {
     NetworkId id{};
     std::array<float, 3> position{}; // metres
     std::array<float, 4> rotation{0, 0, 0, 1}; // unit quaternion XYZW
     std::array<float, 3> velocity{}; // metres per second
     std::optional<VehiclePose> vehicle = std::nullopt;
+    std::optional<Participant> participant = std::nullopt;
     bool operator==(const Actor&) const = default;
 };
 
@@ -74,12 +82,23 @@ struct Input {
     bool operator==(const Input&) const = default;
 };
 
+enum class MatchPhase : std::uint8_t { waiting, playing, finished };
+
+struct Match {
+    MatchPhase phase{};
+    std::uint32_t remainingTicks{}; // Simulation ticks.
+    std::uint16_t scoreLimit{};
+    std::array<std::uint16_t, 2> scores{};
+    bool operator==(const Match&) const = default;
+};
+
 struct Snapshot {
     std::uint64_t sequence{};
     std::uint64_t tick{};
     std::uint32_t processed{};
     std::uint64_t generation{};
     std::vector<Actor> actors; // strictly increasing network IDs
+    std::optional<Match> match = std::nullopt; // When present, every vehicle has a Participant.
     bool operator==(const Snapshot&) const = default;
 };
 

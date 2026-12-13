@@ -265,6 +265,129 @@ void largeVehicleCorrection()
             "Display used a stale pose until the next input step");
 }
 
+Snapshot matchFrame()
+{
+    const VehiclePose vehicle{kinetik::physics::VehicleKind::tracked};
+    return {1, 10, 0, 0, {{.id = 1, .vehicle = vehicle, .participant = Participant{0, 100, 0}},
+                           {.id = 2, .vehicle = vehicle, .participant = Participant{1, 100, 0}}},
+            Match{MatchPhase::waiting, 120, 3, {0, 0}}};
+}
+
+void matchTransitions()
+{
+    Presentation view{0};
+    auto frame = matchFrame();
+    require(view.accept(frame), "Waiting baseline rejected");
+    ++frame.sequence;
+    ++frame.tick;
+    frame.match->remainingTicks = 119;
+    require(!view.accept(frame), "Waiting clock changed");
+    frame.match->remainingTicks = 120;
+    require(view.accept(frame), "Repeated waiting snapshot rejected");
+
+    frame.sequence += 3;
+    frame.tick += 9;
+    frame.match->phase = MatchPhase::playing;
+    frame.match->remainingTicks = 115;
+    frame.match->scores = {1, 1};
+    require(view.accept(frame), "Playing snapshot rejected after missing the start");
+    ++frame.sequence;
+    frame.tick += 3;
+    const auto rejects = [&](const auto& change) {
+        auto bad = frame;
+        change(bad);
+        require(!view.accept(bad), "Inconsistent match transition accepted");
+    };
+    rejects([](auto& bad) { bad.match->remainingTicks = 111; });
+    rejects([](auto& bad) { bad.match->remainingTicks = 116; });
+    rejects([](auto& bad) { bad.match->scores[0] = 0; });
+    rejects([](auto& bad) { bad.match->scoreLimit = 4; });
+    rejects([](auto& bad) { std::swap(bad.actors[0].participant->team, bad.actors[1].participant->team); });
+    rejects([](auto& bad) {
+        bad.match.reset();
+        for (auto& actor : bad.actors) actor.participant.reset();
+    });
+    rejects([](auto& bad) { bad.match = Match{MatchPhase::waiting, 115, 3, {0, 0}}; });
+
+    frame.match = Match{MatchPhase::finished, 113, 3, {1, 3}};
+    require(view.accept(frame), "Early clock stop at the score limit rejected");
+    ++frame.sequence;
+    ++frame.tick;
+    rejects([](auto& bad) { --bad.match->remainingTicks; });
+    rejects([](auto& bad) { ++bad.match->scores[0]; });
+    require(view.accept(frame), "Stable finished snapshot rejected");
+
+    Presentation shortMatch{0};
+    auto immediateFinish = matchFrame();
+    ++immediateFinish.sequence;
+    ++immediateFinish.tick;
+    immediateFinish.match->phase = MatchPhase::finished;
+    immediateFinish.match->scores[1] = immediateFinish.match->scoreLimit;
+    require(shortMatch.accept(matchFrame()) && shortMatch.accept(immediateFinish),
+            "Match start and finish in one snapshot interval rejected");
+    Presentation lateJoin{0};
+    require(lateJoin.accept(frame), "Late join after a match finished rejected");
+}
+
+void matchPlayback()
+{
+    auto frame = matchFrame();
+    Presentation local{1};
+    Presentation remote{0};
+    require(local.accept(frame) && remote.accept(frame) && local.predict({1, {1, 1, 0, 1}}) &&
+                local.sample(frame.tick, 0.5F).front() == frame.actors[0], "Waiting input moved the vehicle");
+
+    ++frame.sequence;
+    frame.tick += 3;
+    frame.match->phase = MatchPhase::playing;
+    frame.match->remainingTicks -= 2;
+    require(local.accept(frame) && remote.accept(frame) && local.sample(frame.tick).front() == frame.actors[0],
+            "Entering play replayed input sent while waiting");
+    require(local.predict({2, {1, 1, 0, 1}}) && local.sample(frame.tick).front().position[2] < 0,
+            "Playing input did not predict motion");
+
+    auto death = frame;
+    ++death.sequence;
+    death.tick += 3;
+    death.match->remainingTicks -= 3;
+    ++death.match->scores[1];
+    death.actors[0].participant = Participant{0, 0, 5};
+    death.actors[0].position[0] = 0.25F;
+    require(local.accept(death) && remote.accept(death) && local.sample(death.tick, 0.5F).front() == death.actors[0] &&
+                remote.sample(death.tick - 1).front() == frame.actors[0] && remote.sample(death.tick).front() == death.actors[0],
+            "Playback interpolated through death");
+    require(local.predict({3, {1, 1, 0, 1}}) && local.sample(death.tick, 0.5F).front() == death.actors[0],
+            "Dead input moved the vehicle or steering");
+
+    auto respawn = death;
+    respawn.sequence += 3;
+    respawn.tick += 9;
+    respawn.match->remainingTicks -= 9;
+    respawn.actors[0] = frame.actors[0];
+    respawn.actors[0].position[0] = 0.4F;
+    require(local.accept(respawn) && remote.accept(respawn) && local.sample(respawn.tick, 0.5F).front() == respawn.actors[0] &&
+                remote.sample(respawn.tick - 1).front() == death.actors[0] && remote.sample(respawn.tick).front() == respawn.actors[0],
+            "Playback interpolated through respawn or replayed pre-spawn input");
+    Presentation missedDeath{0};
+    require(missedDeath.accept(frame) && missedDeath.accept(respawn) &&
+                missedDeath.sample(respawn.tick - 1).front() == frame.actors[0],
+            "Playback blended through a death and respawn hidden by packet loss");
+
+    ++respawn.sequence;
+    ++respawn.tick;
+    --respawn.match->remainingTicks;
+    require(local.accept(respawn) && local.pendingCount() == 3 && local.sample(respawn.tick).front() == respawn.actors[0] &&
+                local.predict({4, {1, 1, 0, 1}}) && local.sample(respawn.tick).front().position[2] < 0,
+            "Reconciliation replayed pre-spawn commands or blocked fresh input");
+
+    ++respawn.sequence;
+    ++respawn.tick;
+    respawn.match->phase = MatchPhase::finished;
+    respawn.match->scores[1] = respawn.match->scoreLimit;
+    require(local.accept(respawn) && local.predict({5, {1, 1, 0, 1}}) &&
+                local.sample(respawn.tick, 0.5F).front() == respawn.actors[0], "Finished input moved the vehicle");
+}
+
 void boundsAndMetrics()
 {
     Presentation view{1};
@@ -299,6 +422,8 @@ int main() try
     framePacing();
     reconciliation();
     largeVehicleCorrection();
+    matchTransitions();
+    matchPlayback();
     boundsAndMetrics();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {

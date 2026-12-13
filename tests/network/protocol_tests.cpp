@@ -83,7 +83,7 @@ void handshake()
     require(wire.size() == 58 && wire[6] == std::byte{1} && wire[22] == std::byte{2} && wire[54] == std::byte{1} && wire[55] == std::byte{1},
             "Hello changed UUID, revision or role offsets");
     badByte(wire, 0, 0);
-    badByte(wire, 4, 1);
+    badByte(wire, 4, 2);
     badByte(wire, 5, 255);
     badByte(wire, 6, 0);
     badByte(wire, 22, 0);
@@ -99,7 +99,7 @@ void inputs()
 {
     const auto wire = check(Input{{{1, {-0.5F, 1, 0, 0, true}}, {2, {1.0F, 0, 0.5F, -1}}}}, false);
     constexpr unsigned char expected[]{
-        'K', 'N', 'E', 'T', 2, 4, 2,
+        'K', 'N', 'E', 'T', 3, 4, 2,
         1, 0, 0, 0, 0, 0, 0, 0xbf, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 1,
         2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf, 0};
     require(std::ranges::equal(wire, std::as_bytes(std::span{expected})), "Nonportable input encoding");
@@ -141,15 +141,15 @@ void snapshots()
     badByte(wire, 34, 17);
     badByte(wire, 35, 0);
     badByte(wire, 36, 17);
-    badByte(wire, 80, 1);
-    badByte(wire, 79, 5);
+    badByte(wire, 78, 1);
+    badByte(wire, 77, 5);
     badByte(wire, 35, 3);
-    badFloat(wire, 39, 100'001.0F);
-    badFloat(wire, 43, std::numeric_limits<float>::quiet_NaN());
-    badFloat(wire, 63, 0);
-    badFloat(wire, 51, std::numeric_limits<float>::infinity());
-    badFloat(wire, 71, 501);
-    badFloat(wire, 75, std::numeric_limits<float>::quiet_NaN());
+    badFloat(wire, 37, 100'001.0F);
+    badFloat(wire, 41, std::numeric_limits<float>::quiet_NaN());
+    badFloat(wire, 61, 0);
+    badFloat(wire, 49, std::numeric_limits<float>::infinity());
+    badFloat(wire, 69, 501);
+    badFloat(wire, 73, std::numeric_limits<float>::quiet_NaN());
     invalid(Snapshot{});
     frame.actors.clear();
     check(frame, false);
@@ -157,17 +157,17 @@ void snapshots()
         frame.actors.push_back(Actor{id, {-100'000, 0, 100'000}, {0, 1, 0, 0}, {300, 0, -400}});
     }
     frame.actors.back().id = 4096;
-    require(check(frame, false).size() == 755, "Full snapshot size changed");
+    require(check(frame, false).size() == 723, "Full snapshot size changed");
     for (auto& actor : frame.actors) {
         actor.vehicle = VehiclePose{kinetik::physics::VehicleKind::wheeled, 4, -1, 0.5f, -3, 3, 0.75f};
     }
     frame.actors.front().vehicle = VehiclePose{kinetik::physics::VehicleKind::tracked};
     const auto fleet = check(frame, false);
-    require(fleet.size() == 1075, "Full vehicle snapshot exceeded the datagram budget");
-    badByte(fleet, 79, 0);
-    badByte(fleet, 79, 5);
-    badFloat(fleet, 84, 3.2f);
-    badFloat(fleet, 96, -0.1f);
+    require(fleet.size() == 1043, "Full vehicle snapshot changed size");
+    badByte(fleet, 77, 0);
+    badByte(fleet, 77, 5);
+    badFloat(fleet, 82, 3.2f);
+    badFloat(fleet, 94, -0.1f);
     frame.actors.back().id = 4097;
     invalid(frame);
     frame.actors.back().id = 16;
@@ -177,6 +177,69 @@ void snapshots()
     invalid(frame);
     frame.actors = {{1, {}, {}}};
     invalid(frame);
+}
+
+void matchSnapshots()
+{
+    const VehiclePose vehicle{kinetik::physics::VehicleKind::tracked};
+    Snapshot frame{1, 2, 0, 0, {{.id = 1, .vehicle = vehicle, .participant = Participant{0, 100, 0}},
+                                {.id = 2, .vehicle = vehicle, .participant = Participant{1, 100, 0}}, {.id = 3}},
+                   Match{MatchPhase::waiting, 216'000, 1'000, {0, 0}}};
+    const auto waiting = check(frame, false);
+    require(waiting[34] == std::byte{0x43} && waiting[35] == std::byte{0xC0} && waiting[36] == std::byte{0x4B} &&
+            waiting[37] == std::byte{0x03} && waiting[38] == std::byte{0xE8} && waiting[39] == std::byte{0x03},
+            "Incorrect match header layout");
+    badByte(waiting, 37, 4); // Match clock exceeds the allowed range.
+    badByte(waiting, 40, 1); // Waiting scores must be zero.
+    badByte(waiting, 107, 101);
+    badByte(waiting, 171, 100); // A match requires both teams.
+
+    const auto rejects = [&](const auto& change) {
+        auto changed = frame;
+        change(changed);
+        invalid(changed);
+    };
+    rejects([](auto& value) { value.match.reset(); });
+    rejects([](auto& value) { value.match->phase = static_cast<MatchPhase>(3); });
+    rejects([](auto& value) { value.match->scoreLimit = 0; });
+    rejects([](auto& value) { value.match->scoreLimit = 1'001; });
+    rejects([](auto& value) { value.match->remainingTicks = 59; });
+    rejects([](auto& value) { value.actors[0].participant.reset(); });
+    rejects([](auto& value) { value.actors[0].vehicle.reset(); });
+    rejects([](auto& value) { value.actors[0].participant->team = 2; });
+    rejects([](auto& value) { value.actors[0].participant->health = 99; });
+    rejects([](auto& value) { value.actors[0].participant->respawnTicks = 1; });
+    frame.match->remainingTicks = 60;
+    check(frame, false);
+
+    frame.match = Match{MatchPhase::playing, 1, 2, {1, 1}};
+    frame.actors[0].participant = Participant{0, 0, 36'000};
+    frame.actors[1].participant->health = 1;
+    const auto playing = check(frame, false);
+    require(playing[107] == std::byte{} && playing[108] == std::byte{0xA0} && playing[109] == std::byte{0x8C},
+            "Destroyed participant timer has incorrect layout");
+    badByte(playing, 109, 0x8D); // Respawn timer exceeds the allowed range.
+    badByte(playing, 35, 0); // A playing match cannot have expired time.
+    rejects([](auto& value) { value.actors[0].participant->respawnTicks = 0; });
+    rejects([](auto& value) { value.actors[0].participant->respawnTicks = 36'001; });
+    rejects([](auto& value) { value.match->scores[0] = value.match->scoreLimit; });
+    rejects([](auto& value) { value.match->phase = MatchPhase::finished; });
+
+    frame.match->phase = MatchPhase::finished;
+    frame.match->scores[0] = 2;
+    check(frame, false);
+    rejects([](auto& value) { value.match->scores[1] = value.match->scoreLimit; });
+    rejects([](auto& value) { value.match->scores[0] = value.match->scoreLimit + 1; });
+    frame.match->remainingTicks = 0;
+    frame.match->scores[0] = 1;
+    check(frame, false);
+
+    frame.actors.clear();
+    for (NetworkId id = 1; id <= maxActors; ++id) {
+        frame.actors.push_back({.id = id, .vehicle = vehicle,
+                               .participant = Participant{static_cast<std::uint8_t>(id % 2), 0, 36'000}});
+    }
+    require(check(frame, false).size() == 1100, "Maximum match snapshot exceeded the datagram budget");
 }
 
 void destruction()
@@ -207,6 +270,7 @@ int main() try
     handshake();
     inputs();
     snapshots();
+    matchSnapshots();
     destruction();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {

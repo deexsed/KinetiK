@@ -14,17 +14,29 @@
 namespace kinetik::network {
 namespace {
 
-constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{2}};
+constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{3}};
 enum class Kind : std::uint8_t {
     hello = 1, welcome = 2, ready = 3, input = 4, snapshot = 5, destruction = 6, leave = 7
 };
 constexpr auto headerBytes = prefix.size() + 1;
 constexpr std::size_t commandBytes = 4 + 4 * 4 + 1;
-constexpr std::size_t actorBytes = 4 + 10 * 4 + 1;
+constexpr std::size_t actorBytes = 2 + 10 * 4 + 1;
 constexpr std::size_t vehicleBytes = 5 * 4;
+constexpr std::size_t matchBytes = 3 + 2 + 2 * 2;
+constexpr std::size_t participantBytes = 1 + 2; // Team and health, plus a timer if destroyed.
+// The actor count shares a byte with the phase tag. Zero tag means no match.
+constexpr auto phaseShift = 6;
+constexpr auto countMask = (1u << phaseShift) - 1;
+constexpr auto teamShift = 7;
+constexpr auto healthMask = (1u << teamShift) - 1;
+constexpr std::uint32_t maxRemainingTicks = 216'000;
+constexpr std::uint32_t maxRespawnTicks = 36'000;
 constexpr std::size_t snapshotFields = 8 + 8 + 4 + 8 + 1;
-constexpr std::size_t largestSnapshot = headerBytes + snapshotFields + maxActors * (actorBytes + vehicleBytes);
+constexpr std::size_t largestSnapshot = headerBytes + snapshotFields + matchBytes +
+    maxActors * (actorBytes + vehicleBytes + participantBytes);
 static_assert(largestSnapshot <= 1100 && headerBytes + 1 + recentInputs * commandBytes == maxInputBytes);
+static_assert(maxActors <= countMask && serialization::maxCollisionBoxes <= std::numeric_limits<std::uint16_t>::max());
+static_assert(maxRemainingTicks < (1u << 24) && maxRespawnTicks <= std::numeric_limits<std::uint16_t>::max());
 static_assert(maxMessageBytes == headerBytes + 4 + 8 + 4 + serialization::maxDestructionStateBytes);
 static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4);
 static_assert(std::endian::native == std::endian::little || std::endian::native == std::endian::big);
@@ -53,6 +65,22 @@ bool validHello(const Hello& hello)
 {
     return hello.seat <= serialization::maxCollisionBoxes &&
            hello.map != core::Uuid{} && hello.revision != serialization::Revision{};
+}
+
+bool validMatch(const Match& match)
+{
+    const auto [first, second] = match.scores;
+    if (match.remainingTicks > maxRemainingTicks || match.scoreLimit == 0 || match.scoreLimit > 1'000 ||
+        first > match.scoreLimit || second > match.scoreLimit || (first == match.scoreLimit && second == match.scoreLimit)) {
+        return false;
+    }
+    const bool ended = match.remainingTicks == 0 || first == match.scoreLimit || second == match.scoreLimit;
+    switch (match.phase) {
+    case MatchPhase::waiting: return match.remainingTicks >= 60 && first == 0 && second == 0;
+    case MatchPhase::playing: return !ended;
+    case MatchPhase::finished: return ended;
+    }
+    return false;
 }
 
 template <std::unsigned_integral T>
@@ -138,6 +166,13 @@ bool validActor(const Actor& actor) noexcept
         !std::ranges::all_of(actor.position, validCoordinate)) {
         return false;
     }
+    if (actor.participant) {
+        const auto& [team, health, respawnTicks] = *actor.participant;
+        if (!actor.vehicle || team > 1 || health > 100 ||
+            (health == 0 ? respawnTicks == 0 || respawnTicks > maxRespawnTicks : respawnTicks != 0)) {
+            return false;
+        }
+    }
     if (actor.vehicle) {
         const auto& v = *actor.vehicle;
         const bool tracked = v.kind == physics::VehicleKind::tracked && v.axles == 0;
@@ -163,17 +198,26 @@ bool validActor(const Actor& actor) noexcept
 
 bool validSnapshot(const Snapshot& snapshot) noexcept
 {
-    if (snapshot.sequence == 0 || snapshot.actors.size() > maxActors) {
+    if (snapshot.sequence == 0 || snapshot.actors.size() > maxActors ||
+        (snapshot.match && !validMatch(*snapshot.match))) {
         return false;
     }
     NetworkId previous = 0;
+    std::array<bool, 2> teams{};
     for (const auto& actor : snapshot.actors) {
-        if (actor.id <= previous || !validActor(actor)) {
+        if (actor.id <= previous || !validActor(actor) ||
+            actor.participant.has_value() != (snapshot.match.has_value() && actor.vehicle.has_value())) {
             return false;
+        }
+        if (actor.participant) {
+            teams[actor.participant->team] = true;
+            if (snapshot.match->phase == MatchPhase::waiting && actor.participant->health != 100) {
+                return false;
+            }
         }
         previous = actor.id;
     }
-    return true;
+    return !snapshot.match || (teams[0] && teams[1]);
 }
 
 bool reliable(const Message& message) noexcept
@@ -223,14 +267,24 @@ std::vector<std::byte> encode(const Message& message)
             if (!validSnapshot(value)) {
                 throw std::invalid_argument{"Invalid snapshot"};
             }
-            writer.begin(Kind::snapshot, snapshotFields + value.actors.size() * (actorBytes + vehicleBytes));
+            const auto maxActorBytes = actorBytes + vehicleBytes + (value.match ? participantBytes : 0);
+            writer.begin(Kind::snapshot, snapshotFields + (value.match ? matchBytes : 0) + value.actors.size() * maxActorBytes);
             writer.integer(value.sequence);
             writer.integer(value.tick);
             writer.integer(value.processed);
             writer.integer(value.generation);
-            writer.byte(static_cast<std::uint8_t>(value.actors.size()));
+            const auto phase = value.match ? std::to_underlying(value.match->phase) + 1u : 0u;
+            writer.byte(static_cast<std::uint8_t>((phase << phaseShift) | value.actors.size()));
+            if (value.match) {
+                const auto& match = *value.match;
+                writer.integer(static_cast<std::uint16_t>(match.remainingTicks));
+                writer.byte(static_cast<std::uint8_t>(match.remainingTicks >> 16));
+                writer.integer(match.scoreLimit);
+                writer.integer(match.scores[0]);
+                writer.integer(match.scores[1]);
+            }
             for (const auto& actor : value.actors) {
-                writer.integer(actor.id);
+                writer.integer(static_cast<std::uint16_t>(actor.id));
                 for (float v : actor.position) {
                     writer.scalar(v);
                 }
@@ -250,6 +304,13 @@ std::vector<std::byte> encode(const Message& message)
                     writer.scalar(pose.suspensionCompression);
                 } else {
                     writer.byte(0);
+                }
+                if (actor.participant) {
+                    const auto& participant = *actor.participant;
+                    writer.byte(static_cast<std::uint8_t>((participant.team << teamShift) | participant.health));
+                    if (participant.health == 0) {
+                        writer.integer(static_cast<std::uint16_t>(participant.respawnTicks));
+                    }
                 }
             }
         } else if constexpr (std::same_as<T, Destruction>) {
@@ -342,9 +403,22 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
         snapshot.tick = reader.integer<std::uint64_t>();
         snapshot.processed = reader.integer<std::uint32_t>();
         snapshot.generation = reader.integer<std::uint64_t>();
-        const auto count = reader.integer<std::uint8_t>();
+        const auto layoutByte = reader.integer<std::uint8_t>();
+        const auto phase = layoutByte >> phaseShift;
+        const auto count = layoutByte & countMask;
+        if (phase) {
+            if (reader.bytes.size() < matchBytes) {
+                return std::nullopt;
+            }
+            const auto ticksLow = reader.integer<std::uint16_t>();
+            const auto ticksHigh = reader.integer<std::uint8_t>();
+            const auto ticks = (static_cast<std::uint32_t>(ticksHigh) << 16) | ticksLow;
+            snapshot.match = Match{static_cast<MatchPhase>(phase - 1), ticks, reader.integer<std::uint16_t>(),
+                                   {reader.integer<std::uint16_t>(), reader.integer<std::uint16_t>()}};
+        }
+        const auto maxActorBytes = actorBytes + vehicleBytes + (snapshot.match ? participantBytes : 0);
         if (count > maxActors || reader.bytes.size() < count * actorBytes ||
-            reader.bytes.size() > count * (actorBytes + vehicleBytes)) {
+            reader.bytes.size() > count * maxActorBytes) {
             return std::nullopt;
         }
         snapshot.actors.resize(count);
@@ -352,7 +426,7 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
             if (reader.bytes.size() < actorBytes) {
                 return std::nullopt;
             }
-            actor.id = reader.integer<NetworkId>();
+            actor.id = reader.integer<std::uint16_t>();
             std::ranges::generate(actor.position, [&] { return reader.scalar(); });
             std::ranges::generate(actor.rotation, [&] { return reader.scalar(); });
             std::ranges::generate(actor.velocity, [&] { return reader.scalar(); });
@@ -365,6 +439,20 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
                 actor.vehicle = VehiclePose{layout == 1 ? VehicleKind::tracked : VehicleKind::wheeled,
                     layout == 1 ? 0U : layout, reader.scalar(), reader.scalar(), reader.scalar(),
                     reader.scalar(), reader.scalar()};
+                if (snapshot.match) {
+                    if (reader.bytes.empty()) {
+                        return std::nullopt;
+                    }
+                    const auto status = reader.integer<std::uint8_t>();
+                    actor.participant = Participant{static_cast<std::uint8_t>(status >> teamShift),
+                                                    static_cast<std::uint8_t>(status & healthMask), 0};
+                    if (actor.participant->health == 0) {
+                        if (reader.bytes.size() < sizeof(std::uint16_t)) {
+                            return std::nullopt;
+                        }
+                        actor.participant->respawnTicks = reader.integer<std::uint16_t>();
+                    }
+                }
             }
         }
         if (reader.bytes.empty() && validSnapshot(snapshot)) {

@@ -51,6 +51,7 @@ private:
     std::optional<Actor> displayFrom_;
     std::optional<Actor> displayTo_;
     std::vector<Command> pending_;
+    std::uint32_t predictionSuppressedThrough_{};
     std::array<float, 1024> corrections_{};
     std::uint64_t correctionCount_{};
 };

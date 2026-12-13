@@ -26,6 +26,47 @@ float positionDistance(const Actor& a, const Actor& b)
                       a.position[2] - b.position[2]);
 }
 
+bool consistentMatch(const Snapshot& previous, const Snapshot& next)
+{
+    if (!previous.match || !next.match) {
+        return previous.match.has_value() == next.match.has_value();
+    }
+    const auto& from = *previous.match;
+    const auto& to = *next.match;
+    if (to.phase < from.phase || to.scoreLimit != from.scoreLimit ||
+        to.scores[0] < from.scores[0] || to.scores[1] < from.scores[1] ||
+        to.remainingTicks > from.remainingTicks || from.remainingTicks - to.remainingTicks > next.tick - previous.tick) {
+        return false;
+    }
+    if (from.phase == MatchPhase::finished) {
+        return from == to;
+    }
+    return to.phase != MatchPhase::waiting || to.remainingTicks == from.remainingTicks;
+}
+
+bool canPredict(const Snapshot& baseline, const Actor& actor)
+{
+    return !baseline.match || (baseline.match->phase == MatchPhase::playing &&
+                               actor.participant && actor.participant->health != 0);
+}
+
+bool separateLife(const Snapshot& previous, const Actor& from, const Snapshot& next, const Actor& to)
+{
+    if (!from.participant || !to.participant) {
+        return false;
+    }
+    const bool beforeDead = from.participant->health == 0;
+    const bool afterDead = to.participant->health == 0;
+    if (beforeDead != afterDead || to.participant->respawnTicks > from.participant->respawnTicks) {
+        return true;
+    }
+    // Lost snapshots can hide a death and respawn. A point for the opposing team
+    // makes that possible for every member of this actor's team.
+    const auto opponent = 1u - from.participant->team;
+    return next.match->scores[opponent] > previous.match->scores[opponent] &&
+        (!beforeDead || from.participant->respawnTicks <= next.tick - previous.tick);
+}
+
 // Short-horizon prediction starts at the last measured velocity. Only the
 // authority resolves suspension, contacts and changes to the drivable surface.
 void predictVehicle(Actor& actor, const physics::VehicleControl& control)
@@ -159,7 +200,7 @@ bool Presentation::accept(const Snapshot& snapshot)
     }
     const auto* previous = history_.empty() ? nullptr : &history_.back();
     if (previous && (snapshot.sequence <= previous->sequence || snapshot.tick <= previous->tick ||
-                     snapshot.generation < previous->generation)) {
+                     snapshot.generation < previous->generation || !consistentMatch(*previous, snapshot))) {
         return false;
     }
     if (previous) {
@@ -167,7 +208,8 @@ bool Presentation::accept(const Snapshot& snapshot)
             if (const auto* old = findActor(*previous, actor.id); old &&
                 (actor.vehicle.has_value() != old->vehicle.has_value() ||
                  (actor.vehicle && (actor.vehicle->kind != old->vehicle->kind ||
-                                    actor.vehicle->axles != old->vehicle->axles)))) {
+                                    actor.vehicle->axles != old->vehicle->axles)) ||
+                 (actor.participant && old->participant && actor.participant->team != old->participant->team))) {
                 return false;
             }
         }
@@ -183,17 +225,29 @@ bool Presentation::accept(const Snapshot& snapshot)
 
     // Never blend a remote pose through a reliable change in collision geometry.
     const bool changed = previous && snapshot.generation != previous->generation;
+    const auto* oldLocal = previous && local ? findActor(*previous, controlled_) : nullptr;
+    const bool localDiscontinuity = oldLocal && snapshot.match &&
+        (previous->match->phase != snapshot.match->phase || separateLife(*previous, *oldLocal, snapshot, *local));
     history_.push_back(snapshot);
     while (history_.size() > (changed ? 1U : historyLimit)) {
         history_.pop_front();
     }
     if (local) {
         pending_.erase(pending_.begin(), pending_.begin() + acknowledged);
-        Actor corrected = *local;
-        for (const auto& command : pending_) {
-            advance(corrected, command);
+        const bool allowPrediction = canPredict(snapshot, *local);
+        if ((localDiscontinuity || !allowPrediction) && !pending_.empty()) {
+            // Preserve sequence accounting but do not replay controls from before the new life or phase.
+            predictionSuppressedThrough_ = pending_.back().sequence;
         }
-        if (predicted_) {
+        Actor corrected = *local;
+        if (allowPrediction) {
+            for (const auto& command : pending_) {
+                if (command.sequence > predictionSuppressedThrough_) {
+                    advance(corrected, command);
+                }
+            }
+        }
+        if (predicted_ && !localDiscontinuity) {
             const auto metres = positionDistance(corrected, *predicted_);
             if (metres > 0.001F) {
                 corrections_[correctionCount_ % corrections_.size()] = metres;
@@ -201,7 +255,8 @@ bool Presentation::accept(const Snapshot& snapshot)
             }
         }
         predicted_ = corrected;
-        if (changed || (displayTo_ && positionDistance(corrected, *displayTo_) > displayResetDistance)) {
+        if (changed || localDiscontinuity || !allowPrediction ||
+            (displayTo_ && positionDistance(corrected, *displayTo_) > displayResetDistance)) {
             displayFrom_.reset();
             displayTo_.reset();
         }
@@ -219,6 +274,10 @@ bool Presentation::predict(Command command)
         return false;
     }
     pending_.push_back(command);
+    if (!canPredict(history_.back(), *predicted_)) {
+        predictionSuppressedThrough_ = command.sequence;
+        return true;
+    }
     if (predicted_->vehicle) {
         displayFrom_ = displayTo_.value_or(*predicted_);
         displayTo_ = displayFrom_;
@@ -258,9 +317,11 @@ std::vector<Actor> Presentation::sample(double tick, std::optional<float> localF
             if (localFraction && displayFrom_ && displayTo_) {
                 actor = *displayFrom_;
                 interpolate(actor, *displayTo_, *localFraction);
+                actor.participant = predicted_->participant;
             }
         } else if (fraction > 0.0F) {
-            if (const auto* next = findActor(*after, actor.id)) {
+            if (const auto* next = findActor(*after, actor.id); next &&
+                !separateLife(before, actor, *after, *next)) {
                 interpolate(actor, *next, fraction);
             }
         }
