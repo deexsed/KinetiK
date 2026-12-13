@@ -69,10 +69,23 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
 
     $null = New-Item -ItemType File -Path "$logs/start"
     Wait-SessionStage $drivers 12 'moved=1 destroyed=8 '
+    Wait-SessionStage $drivers 10 ' slalom=1 '
+    $summary.SlalomDrivers = $drivers.Count
+    $summary.LastSlalomTick = 0L
+    foreach ($driver in $drivers) {
+        $output = Read-NetworkLog "$logs/$($driver.Role).out"
+        if ($output -cnotmatch ' slalom=1 tick=([0-9]+)') { throw "Missing slalom tick for $($driver.Role)" }
+        $summary.LastSlalomTick = [Math]::Max($summary.LastSlalomTick, [long]$Matches[1])
+    }
     if (!$Headless) {
         Wait-SessionStage $view 120
         if (!$view.CopyOut.Wait(5000)) { throw 'Sandbox output did not drain' }
         $report = Read-NetworkLog "$logs/sandbox.out"
+        if ($report -cnotmatch '(?m)^tick=([0-9]+) .* visible_colliders=') { throw 'Missing final Sandbox tick' }
+        $summary.LastSandboxTick = [long]$Matches[1]
+        if ($summary.LastSandboxTick -lt $summary.LastSlalomTick) {
+            throw 'Sandbox recording ended before the final driver straightened'
+        }
         if (($report -split '\r?\n') -cnotcontains "map=$($summary.Map) revision=$($summary.Revision)") {
             throw 'Sandbox and server map revisions differ'
         }

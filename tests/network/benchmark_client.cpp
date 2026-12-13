@@ -34,7 +34,11 @@ void drive(const std::filesystem::path& package, const std::string& endpoint, ne
     std::uint64_t previous{}, firstBreak{}, lastBreak{};
     unsigned broken{};
     bool ready{}, running{}, reversing{}, moved{}, reported{};
-    float startZ{};
+    const auto kind = seat % 2 ? physics::VehicleKind::tracked : physics::VehicleKind::wheeled;
+    float startX{}, startZ{};
+    enum class Maneuver { left, right, center, complete };
+    auto maneuver = Maneuver::left;
+    float left{}, right{};
     physics::VehicleControl control{.brake = 1};
     while (core::MonotonicClock::now() < deadline) {
         client.update(control);
@@ -57,6 +61,7 @@ void drive(const std::filesystem::path& package, const std::string& endpoint, ne
                 continue;
             }
             ready = true;
+            startX = vehicle.position[0];
             startZ = vehicle.position[2];
             std::cout << "seat=" << seat << " ready=1 tick=" << frame.tick << std::endl;
         }
@@ -85,12 +90,41 @@ void drive(const std::filesystem::path& package, const std::string& endpoint, ne
         const float z = vehicle.position[2];
         if (z < (front ? -20.f : 2.f)) {
             reversing = true;
-        } else if (z > (front ? -6.f : 12.f)) {
+        } else if (z > (front ? -6.f : startZ)) {
             reversing = false;
         }
         control.brake = 0;
         control.throttle = reversing ? -0.45f : 0.45f;
         control.interact = front && !client.destroyed(map.entityIds[drivers + seat - 1]);
+        if (vehicle.vehicle->kind != kind) {
+            throw std::runtime_error{"Incorrect benchmark chassis"};
+        }
+        const float offset = vehicle.position[0] - startX;
+        const auto& [x, y, axisZ, w] = vehicle.rotation;
+        // Project local -Z onto world X. Positive steering turns right while advancing.
+        const float forwardX = -2 * (x * axisZ + y * w);
+        if (broken == gates && !reversing && vehicle.velocity[2] < -0.5f) {
+            if (maneuver == Maneuver::left && offset < -0.30f && forwardX < -0.08f && vehicle.velocity[0] < -0.25f) {
+                left = offset;
+                maneuver = Maneuver::right;
+            } else if (maneuver == Maneuver::right && offset > 0.30f && forwardX > 0.08f && vehicle.velocity[0] > 0.25f) {
+                right = offset;
+                maneuver = Maneuver::center;
+            } else if (maneuver == Maneuver::center && std::abs(offset) < 0.20f && std::abs(forwardX) < 0.10f) {
+                maneuver = Maneuver::complete;
+                std::cout << "seat=" << seat << " left_m=" << left << " right_m=" << right
+                          << " centered_m=" << offset << " slalom=1 tick=" << frame.tick << std::endl;
+            }
+        }
+        // Both controllers reverse their steering response when backing up.
+        float target{};
+        if (broken == gates && !reversing) {
+            if (maneuver == Maneuver::left) target = -0.65f;
+            if (maneuver == Maneuver::right) target = 0.65f;
+        }
+        const float desired = std::clamp((target - offset) * 0.6f, -0.32f, 0.32f);
+        const float travelX = reversing ? -forwardX : forwardX;
+        control.steering = std::clamp(4.f * (desired - travelX), -1.f, 1.f);
         moved |= std::abs(z - startZ) > 0.25f && std::abs(vehicle.velocity[2]) > 0.5f;
         if (!reported && moved && broken == gates) {
             reported = true;
@@ -98,8 +132,8 @@ void drive(const std::filesystem::path& package, const std::string& endpoint, ne
                       << " last_snapshot_tick=" << lastBreak << std::endl;
         }
         if (std::filesystem::exists(signals / "stop")) {
-            if (!reported || lastBreak - firstBreak > 60 || !client.leave()) {
-                throw std::runtime_error{"Missing movement, gate burst or clean disconnect"};
+            if (!reported || maneuver != Maneuver::complete || lastBreak - firstBreak > 60 || !client.leave()) {
+                throw std::runtime_error{"Missing movement, slalom, gate burst or clean disconnect"};
             }
             std::cout << "seat=" << seat << " result=passed" << std::endl;
             return;

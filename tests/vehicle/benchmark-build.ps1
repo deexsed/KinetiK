@@ -45,7 +45,8 @@ foreach ($seat in 1..16) {
     $body = $templates[(Get-BenchmarkId (1 + ($seat - 1) % 2))]
     $position = $body.components[0].position
     $x = ((($seat - 1) % 8) - 3.5) * 4
-    $z = if ($seat -le 8) { 1.88 } else { 10.0 }
+    # Leave the second row 13 metres to steer both ways and straighten before reversing.
+    $z = if ($seat -le 8) { 1.88 } else { 15.0 }
     $id = Get-BenchmarkId $seat
     $null = Copy-BenchmarkEntity $body $id $x $z
     foreach ($binding in $bindings) {
