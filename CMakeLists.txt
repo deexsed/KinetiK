@@ -57,6 +57,7 @@ if(KINETIK_NETWORK_RUNTIME OR KINETIK_NETWORK_SPIKE)
     endif()
 endif()
 add_subdirectory(engine/network)
+add_subdirectory(game/modes)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     option(KINETIK_VULKAN_SPIKE "Build the Windows SDL3/Vulkan prototype" OFF)
