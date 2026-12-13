@@ -14,6 +14,7 @@
 #include <kinetik/serialization/mesh.hpp>
 
 #ifdef KINETIK_NETWORK_RUNTIME
+#include "match_title.hpp"
 #include "network_scene.hpp"
 #include "vehicle_camera.hpp"
 #include <kinetik/network/client.hpp>
@@ -45,6 +46,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -569,8 +571,15 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     bool announcedFrame = false;
     auto previousSample = Clock::now();
     auto nextReport = Clock::now();
+    kinetik::network::NetworkId seat{};
+    std::uint64_t titleSnapshot{};
+    std::optional<std::string> matchTitle;
+    const auto controlsTitle = options.vehicle
+        ? "KinetiK - WASD: drive | Shift: brake | Q/E: rotate pod | Space: interact | F3: colliders"
+        : options.driver ? "KinetiK - Driver | A/D or arrows: move | Space: interact | F3: colliders"
+                         : "KinetiK - Spectator | F3: colliders";
     if (!options.endpoint.empty()) {
-        const auto seat = options.driver ? kinetik::network::Roster{map->manifest}.seat : options.vehicle;
+        seat = options.driver ? kinetik::network::Roster{map->manifest}.seat : options.vehicle;
         if (options.driver && !seat) {
             throw std::runtime_error{"--driver requires a kinematic body"};
         }
@@ -585,11 +594,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             }
         }
         client.emplace(map->manifest, options.endpoint.c_str(), seat);
-        const auto title = options.vehicle
-            ? "KinetiK - WASD: drive | Shift: brake | Q/E: rotate pod | Space: interact | F3: colliders"
-            : options.driver ? "KinetiK - Driver | A/D or arrows: move | Space: interact | F3: colliders"
-                             : "KinetiK - Spectator | F3: colliders";
-        if (!SDL_SetWindowTitle(window, title)) {
+        if (!SDL_SetWindowTitle(window, controlsTitle)) {
             throw std::runtime_error{SDL_GetError()};
         }
     }
@@ -675,6 +680,17 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             if (!client->ready()) {
                 SDL_Delay(2);
                 continue;
+            }
+            const auto& snapshot = client->latest();
+            if (snapshot.sequence != titleSnapshot) {
+                titleSnapshot = snapshot.sequence;
+                auto title = kinetik::sandbox::matchTitle(snapshot, seat);
+                if (title != matchTitle) {
+                    if (!SDL_SetWindowTitle(window, title ? title->c_str() : controlsTitle)) {
+                        throw std::runtime_error{SDL_GetError()};
+                    }
+                    matchTitle = std::move(title);
+                }
             }
         }
 #endif

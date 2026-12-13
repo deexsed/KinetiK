@@ -1,3 +1,4 @@
+#include "match_title.hpp"
 #include "network_scene.hpp"
 #include "vehicle_camera.hpp"
 #include <kinetik/rendering/effects.hpp>
@@ -19,6 +20,43 @@ void require(bool condition, const char* message)
     if (!condition) {
         throw std::runtime_error{message};
     }
+}
+
+void matchTitle()
+{
+    network::Snapshot snapshot{};
+    require(!sandbox::matchTitle(snapshot, 0), "A snapshot without a match requested a new title");
+    snapshot.match = network::Match{network::MatchPhase::waiting, 3600, 5, {0, 0}};
+    require(sandbox::matchTitle(snapshot, 0) ==
+                "KinetiK - TDM | Team 1 0 - 0 Team 2 (limit 5) | 1:00 | Waiting for players",
+            "Waiting match title lost the timer, score limit or phase");
+
+    network::Actor ally{2};
+    ally.participant = network::Participant{0, 19, 0};
+    network::Actor local{5};
+    local.participant = network::Participant{1, 74, 0};
+    snapshot.actors = {ally, local};
+    snapshot.match = network::Match{network::MatchPhase::playing, 3661, 5, {2, 4}};
+    require(sandbox::matchTitle(snapshot, 5) ==
+                "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 1:02 | You: Team 2 | HP 74",
+            "Active match title did not display the score, rounded timer or local participant");
+    require(sandbox::matchTitle(snapshot, 0) ==
+                "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 1:02" &&
+            sandbox::matchTitle(snapshot, 9) == sandbox::matchTitle(snapshot, 0),
+            "An observer or an absent seat received another participant's health");
+    snapshot.actors.back().participant = network::Participant{1, 0, 1};
+    snapshot.match->remainingTicks = 1;
+    require(sandbox::matchTitle(snapshot, 5) ==
+                "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 0:01 | You: Team 2 | HP 0 | Respawn in 1s",
+            "A pending sub-second timeout was shown as zero or the respawn state was lost");
+    snapshot.match = network::Match{network::MatchPhase::finished, 0, 5, {4, 4}};
+    require(sandbox::matchTitle(snapshot, 5) ==
+                "KinetiK - TDM | Team 1 4 - 4 Team 2 (limit 5) | 0:00 | Draw | You: Team 2 | HP 0",
+            "The result omitted a draw or kept the respawn countdown after the match");
+    snapshot.match->scores = {5, 4};
+    require(sandbox::matchTitle(snapshot, 0)->ends_with(" | Team 1 wins"), "Team 1 win was not displayed");
+    snapshot.match->scores = {4, 5};
+    require(sandbox::matchTitle(snapshot, 0)->ends_with(" | Team 2 wins"), "Team 2 win was not displayed");
 }
 
 void posedScene()
@@ -323,6 +361,7 @@ void vehicleScene()
 
 int main() try
 {
+    matchTitle();
     posedScene();
     destructionBurst();
     partAsset();
