@@ -4,6 +4,8 @@
 !game/
 !game/modes/
 !game/modes/**
+!game/bots/
+!game/bots/**
 !engine/
 !engine/core/
 !engine/core/**
