@@ -86,6 +86,7 @@ void handshake()
     badByte(wire, 4, 4);
     badByte(wire, 4, 5);
     badByte(wire, 4, 6);
+    badByte(wire, 4, maxActors == 32 ? 7 : 0xf7); // No mixed stress/production sessions.
     badByte(wire, 5, 255);
     badByte(wire, 6, 0);
     badByte(wire, 22, 0);
@@ -101,7 +102,7 @@ void inputs()
 {
     const auto wire = check(Input{{{1, {-0.5F, 1, 0, 0, true}, 1'000}, {2, {1.0F, 0, 0.5F, -1}, 0}}}, false);
     constexpr unsigned char expected[]{
-        'K', 'N', 'E', 'T', 7, 4, 2,
+        'K', 'N', 'E', 'T', maxActors == 32 ? 0xf7 : 7, 4, 2,
         1, 0, 0, 0, 0, 0, 0, 0xbf, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 0xd1, 0x07,
         2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf, 0, 0};
     require(std::ranges::equal(wire, std::as_bytes(std::span{expected})), "Nonportable input encoding");
@@ -166,13 +167,13 @@ void snapshots()
         frame.actors.push_back(Actor{id, {-100'000, 0, 100'000}, {0, 1, 0, 0}, {300, 0, -400}});
     }
     frame.actors.back().id = 4096;
-    require(check(frame, false).size() == 723, "Full snapshot size changed");
+    require(check(frame, false).size() == 35 + maxActors * 43, "Full snapshot size changed");
     for (auto& actor : frame.actors) {
         actor.vehicle = VehiclePose{kinetik::physics::VehicleKind::wheeled, 4, -1, 0.5f, -3, 3, 0.75f};
     }
     frame.actors.front().vehicle = VehiclePose{kinetik::physics::VehicleKind::tracked};
     const auto fleet = check(frame, false);
-    require(fleet.size() == 1043, "Full vehicle snapshot changed size");
+    require(fleet.size() == 35 + maxActors * 63, "Full vehicle snapshot changed size");
     badByte(fleet, 77, 0);
     badByte(fleet, 77, 5);
     badByte(fleet, 77, 9); // Team and life bits are absent outside a match.
@@ -180,8 +181,8 @@ void snapshots()
     badFloat(fleet, 94, -0.1f);
     frame.actors.back().id = 4097;
     invalid(frame);
-    frame.actors.back().id = 16;
-    frame.actors.push_back(Actor{17});
+    frame.actors.back().id = maxActors;
+    frame.actors.push_back(Actor{maxActors + 1});
     invalid(frame);
     frame.actors = {{1}, {1}};
     invalid(frame);
@@ -309,18 +310,19 @@ void matchSnapshots()
     invalid(longMatch);
 
     frame.actors.clear();
-    frame.match = Match{MatchPhase::finished, 0, 1'000, {8, 8}};
+    frame.match = Match{MatchPhase::finished, 0, 1'000, {maxActors / 2, maxActors / 2}};
     for (NetworkId id = 1; id <= maxActors; ++id) {
         frame.actors.push_back({.id = id, .vehicle = vehicle,
                                .participant = Participant{static_cast<std::uint8_t>(id % 2), 0, 36'000}});
     }
-    require(check(frame, false).size() == 1100, "Maximum match snapshot exceeded the datagram budget");
+    constexpr auto snapshotBytes = maxActors == 32 ? 2156 : 1100;
+    require(check(frame, false).size() == snapshotBytes, "Maximum match snapshot exceeded the datagram budget");
     frame.match->phase = MatchPhase::playing;
     frame.match->remainingTicks = 216'000;
     frame.match->feedback = ContactFeedback::segment;
     frame.match->shielded = true;
     frame.match->equipped = true;
-    require(check(frame, false).size() == 1100, "Private status exceeded the datagram budget");
+    require(check(frame, false).size() == snapshotBytes, "Private status exceeded the datagram budget");
 }
 
 void destruction()

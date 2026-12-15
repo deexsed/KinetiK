@@ -1,4 +1,5 @@
 #include <kinetik/game/team_deathmatch.hpp>
+#include <session_limits.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -73,7 +74,7 @@ TeamDeathmatch::TeamDeathmatch(MatchConfig config, std::span<const SeatId> seats
         shield_ = Effect{respawnShieldSource, EffectOp::multiply, static_cast<int>(shield->damagePercent),
                          255, shield->duration, Stacking::refresh, Removal::onDeath};
     }
-    if (seats.size() < 2 || seats.size() > 16) throw std::invalid_argument{"TDM requires 2..16 vehicles"};
+    if (seats.size() < 2 || seats.size() > contracts::maxSeats) throw std::invalid_argument{"Invalid TDM seat count"};
     SeatId previous = 0;
     for (const auto id : seats) {
         if (id <= previous) throw std::invalid_argument{"TDM seats must be positive and strictly increasing"};

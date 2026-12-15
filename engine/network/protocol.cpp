@@ -14,7 +14,8 @@
 namespace kinetik::network {
 namespace {
 
-constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{7}};
+constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'},
+                            std::byte{maxActors == 32 ? 0xf7 : 7}};
 enum class Kind : std::uint8_t {
     hello = 1, welcome = 2, ready = 3, input = 4, snapshot = 5, destruction = 6, leave = 7
 };
@@ -47,7 +48,8 @@ constexpr std::uint32_t maxRespawnTicks = 36'000;
 constexpr std::size_t snapshotFields = 8 + 8 + 4 + 8 + 1;
 constexpr std::size_t largestSnapshot = headerBytes + snapshotFields + matchBytes +
     maxActors * (actorBytes + vehicleBytes + participantBytes);
-static_assert(largestSnapshot <= 1100 && headerBytes + 1 + recentInputs * commandBytes == maxInputBytes);
+static_assert(largestSnapshot <= (maxActors == 32 ? 2156 : 1100) &&
+              headerBytes + 1 + recentInputs * commandBytes == maxInputBytes);
 static_assert(maxActors <= countMask && serialization::maxCollisionBoxes <= std::numeric_limits<std::uint16_t>::max());
 static_assert(maxRemainingTicks <= ticksMask && maxHealth + maxRespawnTicks <= std::numeric_limits<std::uint16_t>::max());
 static_assert(static_cast<std::uint32_t>(ContactFeedback::segment) <= (feedbackMask >> feedbackShift));

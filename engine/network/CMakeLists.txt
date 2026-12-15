@@ -1,6 +1,6 @@
 add_library(kinetik-replication STATIC protocol.cpp presentation.cpp replication.cpp)
 target_include_directories(kinetik-replication PUBLIC include)
-target_link_libraries(kinetik-replication PUBLIC kinetik-destruction-state kinetik-vehicle-control)
+target_link_libraries(kinetik-replication PUBLIC kinetik-destruction-state kinetik-vehicle-control kinetik-session-limits)
 
 if(KINETIK_NETWORK_RUNTIME OR KINETIK_NETWORK_SPIKE)
     add_library(kinetik-transport STATIC transport.cpp)

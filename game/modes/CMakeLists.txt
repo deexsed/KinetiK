@@ -1,7 +1,7 @@
 add_library(kinetik-game-modes STATIC team_deathmatch.cpp effects.cpp lineup.cpp admission.cpp)
-target_include_directories(kinetik-game-modes PUBLIC include PRIVATE "${PROJECT_SOURCE_DIR}/contracts")
+target_include_directories(kinetik-game-modes PUBLIC include)
 target_link_libraries(kinetik-game-modes PUBLIC kinetik-core kinetik-map-package kinetik-vehicle-control
-    PRIVATE nlohmann_json::nlohmann_json)
+    PRIVATE nlohmann_json::nlohmann_json kinetik-session-limits)
 
 if(BUILD_TESTING)
     add_executable(kinetik-lineup-tests lineup_tests.cpp)

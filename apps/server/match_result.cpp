@@ -1,4 +1,5 @@
 #include "match_result.hpp"
+#include <session_limits.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -15,7 +16,7 @@ using Json = nlohmann::json;
 constexpr unsigned schemaVersion = 1;
 constexpr auto matchMode = "tdm";
 constexpr std::size_t minPlayers = 2;
-constexpr std::size_t maxPlayers = 16;
+constexpr std::size_t maxPlayers = contracts::maxSeats;
 constexpr auto fullHealth = game::Player{}.health;
 
 unsigned deaths(const game::Player& player)

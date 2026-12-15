@@ -3,6 +3,7 @@
 #include <kinetik/core/uuid.hpp>
 #include <kinetik/physics/vehicle.hpp>
 #include <kinetik/serialization/destruction_state.hpp>
+#include <session_limits.hpp>
 
 #include <array>
 #include <cstddef>
@@ -17,7 +18,7 @@ namespace kinetik::network {
 using NetworkId = std::uint32_t;
 inline constexpr std::size_t recentInputs = 8;
 inline constexpr std::size_t maxInputBytes = 7 + recentInputs * 22;
-inline constexpr std::size_t maxActors = 16;
+inline constexpr std::size_t maxActors = contracts::maxSeats;
 // Check before narrowing a cast endpoint to float, just as SimulationWorld does.
 [[nodiscard]] constexpr bool validCoordinate(double metres) noexcept
 {

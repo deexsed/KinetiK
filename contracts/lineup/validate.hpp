@@ -3,6 +3,7 @@
 #include <kinetik/core/label.hpp>
 #include <kinetik/core/uuid.hpp>
 #include <kinetik/serialization/strict_json.hpp>
+#include <session_limits.hpp>
 
 #include <array>
 #include <charconv>
@@ -122,8 +123,8 @@ inline std::map<core::Uuid, LineupProfile> validateLineup(const nlohmann::json& 
     requireFields(json, {"version", "vehicles"}, "lineup");
     lineup_detail::number(json, "version", 1, 1);
     const auto& vehicles = json.at("vehicles");
-    if (!vehicles.is_array() || vehicles.size() < 2 || vehicles.size() > 16) {
-        throw std::invalid_argument{"Expected 2..16 vehicle profiles"};
+    if (!vehicles.is_array() || vehicles.size() < 2 || vehicles.size() > maxSeats) {
+        throw std::invalid_argument{"Invalid vehicle profile count"};
     }
     std::map<core::Uuid, LineupProfile> profiles;
     for (const auto& v : vehicles) {

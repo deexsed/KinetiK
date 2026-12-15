@@ -1,4 +1,5 @@
 #include "result_contract.hpp"
+#include <session_limits.hpp>
 
 #include <google/protobuf/io/coded_stream.h>
 #include <google/protobuf/unknown_field_set.h>
@@ -31,7 +32,7 @@ void validateResult(const v1::MatchResult& match)
     if (hasUnknownFields(match) || match.schema_version() != schemaVersion || match.mode() != v1::MODE_TEAM_DEATHMATCH ||
         !validId(match.match_id(), uuidBytes) || !validId(match.map_id(), uuidBytes) || !validId(match.revision(), revisionBytes) ||
         match.finish_tick() == 0 || !match.has_config() || match.scores_size() != 2 ||
-        match.participants_size() < 2 || match.participants_size() > 16) {
+        match.participants_size() < 2 || match.participants_size() > static_cast<int>(contracts::maxSeats)) {
         throw std::invalid_argument{"Invalid result identity, version or roster"};
     }
     const auto& config = match.config();
