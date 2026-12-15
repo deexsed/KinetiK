@@ -181,6 +181,8 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
         runFull(map, client, seat, late);
         return;
     }
+    const bool shield = scenario == "shield";
+    unsigned shieldHealth = 100;
     const bool draw = scenario == "draw";
     const bool moving = scenario == "moving";
     const std::size_t attackerIndex = moving ? 1 : 0;
@@ -324,6 +326,10 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
                 const auto expectedLife = points == 1 && target.health != 0 ? 1u : 0u;
                 require(target.life == expectedLife && (!respawned || target.life == 1),
                         "The replicated life counter changed outside a successful respawn");
+                if (shield && target.life == 1 && shieldHealth != target.health) {
+                    require(shieldHealth == target.health + 25u, "Shield did not halve the incoming hit");
+                    shieldHealth = target.health;
+                }
                 if (target.health == 50 && points == 0) {
                     require(target.respawnTicks == 0, "A live target started its respawn timer");
                     damaged = true;
@@ -351,6 +357,7 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
         } else {
             require(late || damaged, "Missing 50 HP before the first elimination");
             require(late || killed, "Missing the first elimination");
+            require(late || !shield || shieldHealth == 25, "Missing protected health sequence");
             require(late || respawned, "Missing the restored 100 HP after respawn");
             require(!arena || gateOpened, "Missing the destroyed gate");
             if (attacks) {
@@ -388,7 +395,7 @@ int main(int argc, char** argv) try
 {
     const bool impaired = argc == 6 && asciiArgument(argv[5]) == "impaired";
     require(argc == 5 || impaired,
-            "Usage: kinetik-tdm-client <package> <endpoint> <seat|watch> <combat|draw|hud|full|moving> [impaired]");
+            "Usage: kinetik-tdm-client <package> <endpoint> <seat|watch> <combat|shield|draw|hud|full|moving> [impaired]");
     const auto endpoint = asciiArgument(argv[2]);
     const auto role = asciiArgument(argv[3]);
     const auto scenario = asciiArgument(argv[4]);
@@ -401,7 +408,7 @@ int main(int argc, char** argv) try
         require(error == std::errc{} && pos == end, "Invalid TDM seat");
     }
     require((seat <= fullSeats && scenario == "full") ||
-                (seat <= 2 && (scenario == "combat" || scenario == "draw" || scenario == "moving")) ||
+                (seat <= 2 && (scenario == "combat" || scenario == "shield" || scenario == "draw" || scenario == "moving")) ||
                 (seat == 1 && scenario == "hud"),
             "Unknown TDM seat or scenario");
     run(std::filesystem::path{argv[1]}, endpoint.c_str(), seat, scenario, liveObserver, impaired);

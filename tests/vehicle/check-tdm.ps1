@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)]
     [string] $BuildDirectory,
-    [ValidateRange(1, 65532)]
+    [ValidateRange(1, 65531)]
     [int] $Port = 28832,
     [switch] $Impaired,
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '../../temp/phase11/tdm')
@@ -35,9 +35,11 @@ for ($index = 0; $index -lt $tdmCases.Count; ++$index) {
             '9d7417d0-9ce3-4793-83be-{0:d12}' -f $seat
         }
     }
+    $options = $assignments + @('--tdm', $case.Rule)
+    if ($case.ContainsKey('Shield')) { $options += @('--respawn-shield', $case.Shield) }
     $runLogs = Join-Path $stage $mode
     Invoke-NetworkSession $BuildDirectory $sessionPackage $runLogs ($Port + $index) '' $Impaired -ClientFile 'kinetik-tdm-client.exe' `
-        -ServerOptions ($assignments + @('--tdm', $case.Rule)) -Scenario {
+        -ServerOptions $options -Scenario {
             $profileArgs = @()
             if ($Impaired) { $profileArgs += 'impaired' }
             # Start before the drivers to observe the whole match without occupying a seat.

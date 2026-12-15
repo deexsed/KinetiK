@@ -48,7 +48,8 @@ int main(int argc, char** argv) try
         std::filesystem::path resultDatabase;
         std::string endpoint;
         VehicleAssignments vehicles;
-        std::optional<kinetik::game::MatchConfig> mode;
+        std::optional<MatchRules> mode;
+        std::optional<kinetik::game::RespawnShield> shield;
 #endif
         if (argc < 3 || argc % 2 == 0 || (argc > 3 && option != "--map")) {
             throw std::invalid_argument{"Expected --map <server directory> or --collision <map.kcol>"};
@@ -66,7 +67,9 @@ int main(int argc, char** argv) try
             } else if (flag == "--result-db" && resultDatabase.empty()) {
                 resultDatabase = argv[i + 1];
             } else if (flag == "--tdm" && !mode) {
-                mode = kinetik::game::MatchConfig::parse(kinetik::network::asciiArgument(argv[i + 1]));
+                mode = MatchRules{kinetik::game::MatchConfig::parse(kinetik::network::asciiArgument(argv[i + 1])), {}};
+            } else if (flag == "--respawn-shield" && !shield) {
+                shield = kinetik::game::RespawnShield::parse(kinetik::network::asciiArgument(argv[i + 1]));
             } else if (flag == "--tracked" || flag == "--wheeled" ||
                        flag == "--wheeled-6x6" || flag == "--wheeled-8x8") {
                 using namespace kinetik::physics;
@@ -86,6 +89,10 @@ int main(int argc, char** argv) try
             }
         }
 #ifdef KINETIK_NETWORK_RUNTIME
+        if (shield) {
+            if (!mode) throw std::invalid_argument{"--respawn-shield requires --tdm"};
+            mode->shield = shield;
+        }
         if (mode.has_value() == resultDatabase.empty()) {
             throw std::invalid_argument{"Specify --tdm and --result-db <local database path> together"};
         }

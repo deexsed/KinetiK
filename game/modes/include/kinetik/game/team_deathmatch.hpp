@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -18,6 +19,16 @@ struct MatchConfig {
     // Decimal duration seconds, score limit and respawn seconds separated by commas.
     // Invalid or out-of-range arguments throw std::invalid_argument.
     [[nodiscard]] static MatchConfig parse(std::string_view argument);
+    void validate() const;
+};
+
+// Optional server rule. A successful respawn starts a fresh interval.
+struct RespawnShield {
+    core::SimulationTicks duration;
+    unsigned damagePercent; // Fraction of incoming damage retained, 1..99 percent.
+
+    // Decimal seconds and retained percent. Invalid input throws std::invalid_argument.
+    [[nodiscard]] static RespawnShield parse(std::string_view argument);
     void validate() const;
 };
 
@@ -37,7 +48,8 @@ struct Player {
 // order and stays fixed across reconnects. The server starts after all seats are ready.
 class TeamDeathmatch final {
 public:
-    TeamDeathmatch(MatchConfig config, std::span<const SeatId> seats);
+    TeamDeathmatch(MatchConfig config, std::span<const SeatId> seats,
+                   std::optional<RespawnShield> shield = std::nullopt);
 
     [[nodiscard]] Phase phase() const noexcept { return phase_; }
     [[nodiscard]] const MatchConfig& config() const noexcept { return config_; }
@@ -69,12 +81,16 @@ public:
                 player.respawnIn = {};
                 // The maximum match duration and minimum respawn delay bound this count.
                 ++player.life;
+                if (shield_) shieldExpiry_.at(id) = config_.duration - remaining_ + shield_->duration;
             }
         }
     }
 
 private:
     MatchConfig config_;
+    std::optional<RespawnShield> shield_;
+    // Exclusive deadlines in elapsed match ticks. No allocation during simulation.
+    std::map<SeatId, core::SimulationTicks> shieldExpiry_;
     Phase phase_{Phase::waiting};
     core::SimulationTicks remaining_;
     std::array<std::uint16_t, 2> scores_{};

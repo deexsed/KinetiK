@@ -177,10 +177,40 @@ void finalTick()
               "Final player statistics changed after the match");
     }
 }
+void respawnShield()
+{
+    constexpr std::array<SeatId, 2> seats{3, 7};
+    const auto config = MatchConfig::parse("60,3,1");
+    for (const auto input : {"", "1", "0,50", "601,50", "1,0", "1,100", "1,50,", "1,-1", "1,5x"}) {
+        rejects([&] { (void)RespawnShield::parse(input); });
+    }
+    rejects([&] { (void)MatchConfig::parse("60,65537,1"); });
+    rejects([&] { TeamDeathmatch invalid{config, seats, RespawnShield{SimulationTicks{1}, 50}}; });
+
+    TeamDeathmatch match{config, seats, RespawnShield::parse("1,50")};
+    const auto& target = match.players().at(7);
+    match.start();
+    check(match.damage(3, 7, 100) && !target.health, "Shield applied to initial spawn");
+    for (int i = 0; i < 125; ++i) match.advance([](SeatId) { return false; });
+    check(!target.life && !match.active(7), "Blocked spawn activated a player");
+    match.advance([](SeatId) { return true; });
+    check(target.life == 1 && match.damage(3, 7, 51) && target.health == 74, "First shield tick or rounding");
+    check(match.damage(7, 3, 10) && match.players().at(3).health == 90, "Shield leaked to another seat");
+    for (int i = 0; i < 59; ++i) match.advance([](SeatId) { return false; });
+    check(match.damage(3, 7, 50) && target.health == 49, "Shield expired early");
+    match.advance([](SeatId) { return false; });
+    check(match.damage(3, 7, 49) && !target.health && match.players().at(3).damageDealt == 200,
+          "Shield outlived its duration or inflated damage statistics");
+    for (int i = 0; i < 60; ++i) match.advance([](SeatId) { return true; });
+    check(target.life == 2 && match.damage(3, 7, 50) && target.health == 75, "Shield failed to renew");
+    check(match.damage(3, 7, std::numeric_limits<unsigned>::max()) && match.phase() == Phase::finished &&
+          match.players().at(3).damageDealt == 300, "Protected final elimination or damage cap");
+}
 } // namespace
 
 int main() try {
     configuration();
+    respawnShield();
     scoring();
     consecutiveRespawns();
     statisticsSurviveRespawn();

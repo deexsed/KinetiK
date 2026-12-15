@@ -3,6 +3,7 @@ $tdmCases = @(
     @{ Mode = 'draw'; Rule = '2,2,1'; Seats = 2; Kills = @(0,0); Cause = 'timeLimit' }
     @{ Mode = 'full'; Rule = '15,8,10'; Seats = 16; Kills = @(1,0); Cause = 'scoreLimit' }
     @{ Mode = 'moving'; Rule = '7,2,1'; Seats = 2; Kills = @(0,1); Cause = 'timeLimit' }
+    @{ Mode = 'shield'; Rule = '15,2,1'; Shield = '10,50'; Seats = 2; Kills = @(2,0); Cause = 'scoreLimit' }
 )
 
 function Assert-TdmResult([hashtable] $Case, [string] $Report, $Record) {

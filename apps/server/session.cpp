@@ -38,7 +38,7 @@ class Session {
 public:
     Session(const serialization::MapPackage& map, const serialization::CollisionAsset& collision,
             physics::SimulationWorld& simulation, const VehicleAssignments& vehicles,
-            std::optional<game::MatchConfig> mode, const std::filesystem::path& resultDatabase)
+            std::optional<MatchRules> mode, const std::filesystem::path& resultDatabase)
         : map_{map}, roster_{map}, world_{simulation}
     {
         const auto addSeat = [&](NetworkId id, std::optional<physics::VehicleTuning> tuning) {
@@ -66,7 +66,7 @@ public:
         if (mode) {
             std::vector<NetworkId> ids;
             for (const auto& [seat, _] : seats_) ids.push_back(seat);
-            match_.emplace(*mode, ids);
+            match_.emplace(mode->config, ids, mode->shield);
             results_.emplace(resultDatabase);
             matchId_ = server::newMatchId();
             std::cout << "match_id=" << core::uuidString(matchId_) << std::endl;
@@ -467,7 +467,7 @@ private:
 
 void serve(const char* endpoint, const serialization::MapPackage& map,
            const serialization::CollisionAsset& collision, physics::SimulationWorld& simulation,
-           const VehicleAssignments& vehicles, std::optional<kinetik::game::MatchConfig> mode,
+           const VehicleAssignments& vehicles, std::optional<MatchRules> mode,
            const std::filesystem::path& resultDatabase)
 {
     std::signal(SIGINT, stop);

@@ -10,9 +10,14 @@
 
 using VehicleAssignments = std::map<kinetik::core::Uuid, kinetik::physics::VehicleTuning>;
 
+struct MatchRules {
+    kinetik::game::MatchConfig config;
+    std::optional<kinetik::game::RespawnShield> shield;
+};
+
 // Runs on the caller thread until a termination signal. The caller retains
 // ownership of the validated package, collision table and authoritative world.
 void serve(const char* endpoint, const kinetik::serialization::MapPackage& map,
            const kinetik::serialization::CollisionAsset& collision, kinetik::physics::SimulationWorld& simulation,
-           const VehicleAssignments& vehicles, std::optional<kinetik::game::MatchConfig> mode,
+           const VehicleAssignments& vehicles, std::optional<MatchRules> mode,
            const std::filesystem::path& resultDatabase);

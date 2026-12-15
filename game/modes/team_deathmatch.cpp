@@ -15,37 +15,66 @@ void MatchConfig::validate() const
     }
 }
 
-MatchConfig MatchConfig::parse(std::string_view argument)
+namespace {
+template<std::size_t N>
+std::array<unsigned, N> parseValues(std::string_view argument, const char* usage)
 {
-    std::array<unsigned, 3> values{};
+    std::array<unsigned, N> values{};
     for (std::size_t i = 0; i < values.size(); ++i) {
         const auto end = argument.find(',');
         const auto token = argument.substr(0, end);
         if (token.empty() || (end == argument.npos) != (i == values.size() - 1)) {
-            throw std::invalid_argument{"Expected --tdm durationSeconds,scoreLimit,respawnSeconds"};
+            throw std::invalid_argument{usage};
         }
         const auto* last = token.data() + token.size();
         const auto [ptr, error] = std::from_chars(token.data(), last, values[i]);
-        if (error != std::errc{} || ptr != last || values[i] > 3600) {
-            throw std::invalid_argument{"Invalid TDM configuration value"};
+        if (error != std::errc{} || ptr != last) {
+            throw std::invalid_argument{usage};
         }
         if (end != argument.npos) argument.remove_prefix(end + 1);
     }
+    return values;
+}
+} // namespace
+
+MatchConfig MatchConfig::parse(std::string_view argument)
+{
+    const auto values = parseValues<3>(argument, "Expected --tdm durationSeconds,scoreLimit,respawnSeconds");
+    if (values[1] > 1000) throw std::invalid_argument{"Invalid TDM score limit"};
     const MatchConfig config{std::chrono::seconds{values[0]}, static_cast<std::uint16_t>(values[1]),
                              std::chrono::seconds{values[2]}};
     config.validate();
     return config;
 }
 
-TeamDeathmatch::TeamDeathmatch(MatchConfig config, std::span<const SeatId> seats)
-    : config_{config}, remaining_{config.duration}
+void RespawnShield::validate() const
+{
+    using namespace std::chrono_literals;
+    if (duration < 1s || duration > 10min || !damagePercent || damagePercent >= 100) {
+        throw std::invalid_argument{"Respawn shield requires 1..600 s and 1..99 percent incoming damage"};
+    }
+}
+
+RespawnShield RespawnShield::parse(std::string_view argument)
+{
+    const auto values = parseValues<2>(argument, "Expected --respawn-shield durationSeconds,damagePercent");
+    const RespawnShield shield{std::chrono::seconds{values[0]}, values[1]};
+    shield.validate();
+    return shield;
+}
+
+TeamDeathmatch::TeamDeathmatch(MatchConfig config, std::span<const SeatId> seats,
+                               std::optional<RespawnShield> shield)
+    : config_{config}, shield_{shield}, remaining_{config.duration}
 {
     config_.validate();
+    if (shield_) shield_->validate();
     if (seats.size() < 2 || seats.size() > 16) throw std::invalid_argument{"TDM requires 2..16 vehicles"};
     SeatId previous = 0;
     for (const auto id : seats) {
         if (id <= previous) throw std::invalid_argument{"TDM seats must be positive and strictly increasing"};
         players_.emplace(id, Player{static_cast<std::uint8_t>(players_.size() % 2)});
+        if (shield_) shieldExpiry_.emplace(id, core::SimulationTicks{});
         previous = id;
     }
 }
@@ -68,6 +97,10 @@ bool TeamDeathmatch::damage(SeatId source, SeatId target, unsigned amount) noexc
     auto& victim = players_.at(target);
     if (attacker.team == victim.team) return false;
 
+    if (shield_ && config_.duration - remaining_ < shieldExpiry_.at(target)) {
+        // Round up before clamping to health, including for a one-point hit.
+        amount = static_cast<unsigned>((std::uint64_t{amount} * shield_->damagePercent + 99) / 100);
+    }
     const auto removed = std::min(amount, static_cast<unsigned>(victim.health));
     victim.health = static_cast<std::uint8_t>(victim.health - removed);
     attacker.damageDealt += removed;
