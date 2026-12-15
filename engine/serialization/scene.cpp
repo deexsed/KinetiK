@@ -4,17 +4,15 @@
 #include <kinetik/core/file.hpp>
 #include <kinetik/world/component_schema.hpp>
 
-#include <nlohmann/json.hpp>
+#include <kinetik/serialization/strict_json.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <ostream>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -24,8 +22,9 @@
 namespace kinetik::serialization {
 namespace {
 
-using Json = nlohmann::json;
-constexpr int maxJsonDepth = 16;
+using detail::Json;
+using detail::parseDocument;
+using detail::requireFields;
 
 struct DocumentSchema {
     std::string_view name;
@@ -52,48 +51,6 @@ struct EntityRecord {
     std::optional<world::DestructibleSegment> segment;
     std::optional<std::string> name;
 };
-
-void requireFields(const Json& value, std::initializer_list<std::string_view> fields, std::string_view context)
-{
-    if (!value.is_object() || value.size() != fields.size() ||
-        !std::ranges::all_of(fields, [&](std::string_view field) { return value.contains(field); })) {
-        throw std::runtime_error{"Invalid fields in " + std::string{context}};
-    }
-}
-
-Json parseDocument(const std::vector<std::byte>& bytes, std::string_view name)
-{
-    if (std::ranges::contains(bytes, std::byte{0})) {
-        throw std::runtime_error{std::string{name} + " JSON contains a NUL byte"};
-    }
-    std::vector<std::set<std::string>> objectKeys;
-    const auto* first = reinterpret_cast<const char*>(bytes.data());
-    try {
-        return Json::parse(first, first + bytes.size(), [&](int depth, Json::parse_event_t event, Json& token) {
-            if (depth > maxJsonDepth) {
-                throw std::runtime_error{std::string{name} + " JSON nesting exceeds the depth limit"};
-            }
-            switch (event) {
-            case Json::parse_event_t::object_start:
-                objectKeys.emplace_back();
-                break;
-            case Json::parse_event_t::object_end:
-                objectKeys.pop_back();
-                break;
-            case Json::parse_event_t::key:
-                if (!objectKeys.back().insert(token.get_ref<const std::string&>()).second) {
-                    throw std::runtime_error{"Duplicate key in " + std::string{name} + " JSON"};
-                }
-                break;
-            default:
-                break;
-            }
-            return true;
-        });
-    } catch (const Json::exception&) {
-        throw std::runtime_error{"Invalid UTF-8 JSON in " + std::string{name}};
-    }
-}
 
 core::Uuid readUuid(const Json& value)
 {

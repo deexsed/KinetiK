@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace kinetik::world {
 
@@ -115,6 +116,8 @@ struct DestructibleSegment {
 }
 
 inline constexpr std::size_t maxEntityNameBytes = 256;
+// Nonempty bounded UTF-8, excluding control characters and line separators.
+[[nodiscard]] bool validEntityName(std::string_view name) noexcept;
 
 // Column-major 4x4 matrix, indexed by column * 4 + row, acting on column vectors.
 using AffineMatrix = std::array<double, 16>;

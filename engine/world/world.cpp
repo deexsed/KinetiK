@@ -11,33 +11,6 @@
 #include <vector>
 
 namespace kinetik::world {
-namespace {
-
-struct WorldIdentity final {};
-
-struct EntityIdentity {
-    core::Uuid uuid;
-    std::uint64_t incarnation;
-    bool pendingDestroy = false;
-};
-
-struct TransformComponent {
-    LocalTransform local;
-    entt::entity parent = entt::null;
-};
-
-struct MeshComponent {
-    core::Uuid asset;
-    std::optional<SurfaceFinish> finish;
-};
-
-struct BoxColliderComponent {
-    BoxHalfExtents halfExtents;
-};
-
-struct NameComponent {
-    std::string name;
-};
 
 bool validEntityName(std::string_view name) noexcept
 {
@@ -82,6 +55,35 @@ bool validEntityName(std::string_view name) noexcept
     }
     return true;
 }
+
+
+namespace {
+
+struct WorldIdentity final {};
+
+struct EntityIdentity {
+    core::Uuid uuid;
+    std::uint64_t incarnation;
+    bool pendingDestroy = false;
+};
+
+struct TransformComponent {
+    LocalTransform local;
+    entt::entity parent = entt::null;
+};
+
+struct MeshComponent {
+    core::Uuid asset;
+    std::optional<SurfaceFinish> finish;
+};
+
+struct BoxColliderComponent {
+    BoxHalfExtents halfExtents;
+};
+
+struct NameComponent {
+    std::string name;
+};
 
 bool allFinite(const auto& values)
 {
