@@ -12,7 +12,9 @@ function Start-FleetDrivers {
     Start-SessionClient 'wheeled'
 }
 
-function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFixture, [switch] $BlockedSpawn) {
+function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFixture, [switch] $BlockedSpawn,
+                              [switch] $FullRoster) {
+    if ($FullRoster -and ($HudFixture -or $BlockedSpawn)) { throw 'Full roster requires the gate arena' }
     $source = Join-Path $stage 'Арена.scene.json'
     $packages = Join-Path $stage 'Пакеты карты'
     $scene = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fleet.scene.json') | ConvertFrom-Json
@@ -45,6 +47,26 @@ function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFix
         $scene.entities[2].components[0].position = @(0, 1, 5.4)
         $scene.entities[2].components[0].scale[2] = 0.1
         $scene.entities[3].components[0].position = @(7, 1, -24)
+    }
+    if ($FullRoster) {
+        # Keep the entity order deterministic across both packages and all clients.
+        $templates = $scene.entities[0..2] | ConvertTo-Json -Depth 12
+        $floor = $scene.entities[4]
+        $floor.id = '9d7417d0-9ce3-4793-83be-000000000025'
+        $gates = @()
+        $vehicles = foreach ($lane in 0..7) {
+            $pair = $templates | ConvertFrom-Json
+            foreach ($entity in $pair) {
+                $entity.components[0].position[0] = ($lane - 3.5) * 2.5
+            }
+            $pair[0].id = '9d7417d0-9ce3-4793-83be-{0:d12}' -f (2 * $lane + 1)
+            $pair[1].id = '9d7417d0-9ce3-4793-83be-{0:d12}' -f (2 * $lane + 2)
+            $pair[2].id = '9d7417d0-9ce3-4793-83be-{0:d12}' -f (17 + $lane)
+            $pair[2].components[0].scale[0] = 2
+            $gates += $pair[2]
+            $pair[0, 1]
+        }
+        $scene.entities = $vehicles + $gates + $floor
     }
     $scene | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $source -Encoding utf8NoBOM
 

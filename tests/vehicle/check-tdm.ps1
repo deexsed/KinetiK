@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)]
     [string] $BuildDirectory,
-    [ValidateRange(1, 65534)]
+    [ValidateRange(1, 65533)]
     [int] $Port = 28832,
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '../../temp/phase11/tdm')
 )
@@ -16,17 +16,36 @@ $stage = Join-Path $output "Карта командного боя $([guid]::New
 $null = [IO.Directory]::CreateDirectory($stage)
 $packages = New-TeamMatchPackage $forge $stage
 
-foreach ($mode in 'combat', 'draw') {
-    $rule = if ($mode -eq 'combat') { '15,2,1' } else { '2,2,1' }
-    $sessionPort = if ($mode -eq 'combat') { $Port } else { $Port + 1 }
-    $expectedScore = if ($mode -eq 'combat') { '2:0' } else { '0:0' }
+$cases = @(
+    @{ Mode = 'combat'; Rule = '15,2,1'; Seats = 2; Kills = 2 }
+    @{ Mode = 'draw'; Rule = '2,2,1'; Seats = 2; Kills = 0 }
+    @{ Mode = 'full'; Rule = '15,8,10'; Seats = 16; Kills = 1 }
+)
+for ($index = 0; $index -lt $cases.Count; ++$index) {
+    $case = $cases[$index]
+    $mode = $case.Mode
+    $seats = $case.Seats
+    $expectedKills = $case.Kills
+    $expectedScore = "$($seats / 2 * $expectedKills):0"
+    $assignments = $fleet
+    $sessionPackage = $packages
+    if ($mode -eq 'full') {
+        $arena = [IO.Directory]::CreateDirectory((Join-Path $stage 'Полный состав')).FullName
+        $sessionPackage = New-TeamMatchPackage $forge $arena -FullRoster
+        $assignments = foreach ($seat in 1..$seats) {
+            if ($seat % 2) { '--tracked' } else { '--wheeled' }
+            '9d7417d0-9ce3-4793-83be-{0:d12}' -f $seat
+        }
+    }
     $runLogs = Join-Path $stage $mode
-    Invoke-NetworkSession $BuildDirectory $packages $runLogs $sessionPort '' $false -ClientFile 'kinetik-tdm-client.exe' `
-        -ServerOptions ($fleet + @('--tdm', $rule)) -Scenario {
-            $first = Start-SessionChild 'team-one' $client @($clientPackage, $endpoint, '1', $mode)
-            Wait-SessionStage $first 10 'seat=1 waiting=1'
-            $second = Start-SessionChild 'team-two' $client @($clientPackage, $endpoint, '2', $mode)
-            Wait-SessionStage @($first, $second) 25
+    Invoke-NetworkSession $BuildDirectory $sessionPackage $runLogs ($Port + $index) '' $false -ClientFile 'kinetik-tdm-client.exe' `
+        -ServerOptions ($assignments + @('--tdm', $case.Rule)) -Scenario {
+            $drivers = foreach ($seat in 1..$seats) {
+                $peer = Start-SessionChild "seat-$seat" $client @($clientPackage, $endpoint, [string] $seat, $mode)
+                if ($seat -lt $seats) { Wait-SessionStage $peer 10 "seat=$seat waiting=1" }
+                $peer
+            }
+            Wait-SessionStage $drivers 25
             $observer = Start-SessionChild 'late-observer' $client @($clientPackage, $endpoint, '0', $mode)
             Wait-SessionStage $observer 10
             $report = Read-NetworkLog (Join-Path $logs 'server.out')
@@ -36,6 +55,15 @@ foreach ($mode in 'combat', 'draw') {
             $score = "$($fields[2].Value):$($fields[3].Value)"
             if ($score -cne $expectedScore) { throw "Unexpected server score $score" }
             $generation = if ($mode -eq 'combat') { 1 } else { 0 }
+            if ($mode -eq 'full') {
+                $events = [regex]::Matches($report, '(?m)^destruction_tick=\d+ generation=(\d+)\s*$')
+                if ($events.Count -lt 1 -or $events.Count -gt 8 -or
+                    $events[-1].Groups[1].Value -ne [string] $events.Count -or
+                    $report -notmatch '\bsnapshot_bytes=1100\b' -or $report -match 'snapshots_over_1100=[1-9]') {
+                    throw 'Unexpected destruction generations or full snapshot size'
+                }
+                $generation = $events.Count
+            }
             # Reopen from a separate process twice. A missing acknowledgement must
             # preserve the exact result, even after every player has disconnected.
             $pending = & $server --pending-result $resultDatabase
@@ -43,20 +71,29 @@ foreach ($mode in 'combat', 'draw') {
             $retry = & $server --pending-result $resultDatabase
             if ($LASTEXITCODE -or $retry -cne $pending) { throw 'Result changed before acknowledgement' }
             $record = $pending | ConvertFrom-Json
-            $expectedKills = if ($mode -eq 'combat') { 2 } else { 0 }
-            $cause = if ($mode -eq 'combat') { 'scoreLimit' } else { 'timeLimit' }
+            $cause = if ($mode -ne 'draw') { 'scoreLimit' } else { 'timeLimit' }
             if (!$report.Contains("match_id=$($record.matchId)") -or
                 !$report.Contains("map=$($record.mapId) revision=$($record.revision)") -or
                 $record.finishTick -ne [long] $fields[1].Value -or $record.remainingTicks -ne [int] $fields[4].Value -or
                 ($record.scores -join ':') -cne $score -or $record.endReason -cne $cause -or
-                $record.players.Count -ne 2 -or $record.players[0].kills -ne $expectedKills -or
-                $record.players[1].deaths -ne $expectedKills -or $record.players[0].damageDealt -ne (100 * $expectedKills)) {
+                $record.players.Count -ne $seats) {
                 throw 'Persisted result does not match the completed session'
             }
+            foreach ($seat in 1..$seats) {
+                $player = $record.players[$seat - 1]
+                $team = ($seat - 1) % 2
+                $kills = if ($team -eq 0) { $expectedKills } else { 0 }
+                if ($player.seat -ne $seat -or $player.team -ne $team -or $player.kills -ne $kills -or
+                    $player.deaths -ne ($expectedKills - $kills) -or $player.damageDealt -ne (100 * $kills)) {
+                    throw "Unexpected persisted statistics for seat $seat"
+                }
+            }
+            $summary.Drivers = $seats
+            $summary.Generation = $generation
             $summary.MatchId = $record.matchId
             $summary.FinalScore = $score
             $summary.RemainingTicks = [int] $fields[4].Value
-            foreach ($peer in $first, $second, $observer) {
+            foreach ($peer in ($drivers + $observer)) {
                 $result = Read-SessionOutput $peer
                 if (!$result.Contains("score=$score ") -or
                     !$result.Contains("remaining_ticks=$($summary.RemainingTicks) generation=$generation ")) {
