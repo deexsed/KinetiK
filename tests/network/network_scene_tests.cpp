@@ -619,6 +619,27 @@ void vehicleScene()
                     "Bot spawns are clipped or overlap near the middle of the spectator view");
         }
     }
+    sandbox::NetworkScene square;
+    square.boxes.resize(1);
+    auto& pillar = square.boxes.front();
+    pillar.center = {16, 4, 0};
+    pillar.rotation = {0, 0, 0, 1};
+    pillar.halfExtents = {4.5F, 4, 4.5F};
+    square.visibleBoxes = {0};
+    constexpr float aspect = 1.6F;
+    require(spectator.update(actors, 0, square, aspect, 1) && spectator.viewProjection(aspect)[7] < -0.98F,
+            "Spectator did not rise over the tower base");
+    square.visibleBoxes.clear();
+    require(spectator.update(actors, 0, square, aspect, 0.01) && spectator.viewProjection(aspect)[7] < -0.98F,
+            "Spectator snapped down when the obstruction cleared");
+    require(spectator.update(actors, 0, square, aspect, 1) && spectator.viewProjection(aspect)[7] > -0.8F,
+            "Spectator stayed overhead after the obstruction cleared");
+    // The centre ray is clear, but the near wall hides the first vehicle.
+    pillar.center = {19, 4, 12};
+    pillar.halfExtents = {1, 4, 2};
+    square.visibleBoxes = {0};
+    require(spectator.update(actors, 0, square, aspect, 1) && spectator.viewProjection(aspect)[7] < -0.98F,
+            "Spectator ignored an obstruction away from the group centre");
 }
 
 void vehicleCameraRespawn()

@@ -44,6 +44,7 @@ public:
         if (!target) {
             follow_.reset();
             spectatorYaw_.reset();
+            spectatorPitch_.reset();
             return false;
         }
         Position pivot{};
@@ -61,12 +62,27 @@ public:
             const rendering::SceneBox group{pivot, {2.0 + (high[0] - low[0]) * 0.5,
                                                     1.5 + (high[1] - low[1]) * 0.5,
                                                     2.0 + (high[2] - low[2]) * 0.5}};
-            (void)camera_.setOrbit(*spectatorYaw_, 0.88, 6);
+            // A tall structure between the teams can hide the far side of
+            // the action. Check the group centre as well as individual hulls.
+            constexpr double normalPitch = 0.88;
+            constexpr double overheadPitch = 1.5;
+            (void)camera_.setOrbit(*spectatorYaw_, normalPitch, 6);
+            (void)camera_.frameBox(group, aspect);
+            const auto eye = camera_.eye();
+            const bool covered = obstructed(scene, std::nullopt, pivot, eye) ||
+                std::ranges::any_of(actors, [&](const auto& actor) {
+                    return actor.vehicle && obstructed(scene, scene.boxIndex(actor.id), actor.position, eye);
+                });
+            const double desired = covered ? overheadPitch : normalPitch;
+            const auto blend = 1.0 - std::exp(-6.0 * seconds);
+            spectatorPitch_ = std::lerp(spectatorPitch_.value_or(desired), desired, blend);
+            (void)camera_.setOrbit(*spectatorYaw_, *spectatorPitch_, 6);
             (void)camera_.frameBox(group, aspect);
             return true;
         }
 
         spectatorYaw_.reset();
+        spectatorPitch_.reset();
         const auto back = rendering::rotateOffset(target->rotation, Position{0, 0, 1});
         const auto heading = std::atan2(back[0], back[2]);
         const double blend = 1.0 - std::exp(-8.0 * seconds);
@@ -85,12 +101,14 @@ public:
         // they move away or the authoritative segment has disappeared.
         const auto ownBox = scene.boxIndex(target->id);
         double elevation = 0.39;
-        while (elevation < 1.4 && obstructed(scene, ownBox, pivot, azimuth, elevation, range)) {
+        (void)camera_.frame(pivot);
+        while (elevation < 1.4) {
+            (void)camera_.setOrbit(azimuth, elevation, range);
+            if (!obstructed(scene, ownBox, pivot, camera_.eye())) break;
             elevation += 0.10;
         }
         const auto pitch = continuous ? std::max(elevation, std::lerp(follow_->pitch, elevation, blend)) : elevation;
         follow_ = Follow{target->id, seat, yaw, pitch, destroyed, life};
-        (void)camera_.frame(pivot);
         (void)camera_.setOrbit(azimuth, pitch, range);
         return true;
     }
@@ -111,9 +129,9 @@ private:
     };
 
     static bool obstructed(const NetworkScene& scene, std::optional<std::size_t> ownBox, const Position& pivot,
-                           double yaw, double pitch, double range)
+                           const std::array<double, 3>& eye)
     {
-        const std::array ray{std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
+        const std::array ray{eye[0] - pivot[0], eye[1] - pivot[1], eye[2] - pivot[2]};
         for (const auto index : scene.visibleBoxes) {
             if (index == ownBox) {
                 continue;
@@ -124,7 +142,7 @@ private:
             const Position offset{pivot[0] - box.center[0], pivot[1] - box.center[1], pivot[2] - box.center[2]};
             const auto origin = rendering::rotateOffset(inverse, offset);
             const auto direction = rendering::rotateOffset(inverse, ray);
-            double enter = 0, exit = range;
+            double enter = 0, exit = 1;
             for (std::size_t axis = 0; axis < 3 && enter <= exit; ++axis) {
                 const double half = box.halfExtents[axis] + 0.12;
                 if (std::abs(direction[axis]) < 1e-9) {
@@ -148,6 +166,7 @@ private:
     rendering::EditorCamera camera_;
     std::optional<Follow> follow_;
     std::optional<double> spectatorYaw_;
+    std::optional<double> spectatorPitch_;
 };
 
 } // namespace kinetik::sandbox

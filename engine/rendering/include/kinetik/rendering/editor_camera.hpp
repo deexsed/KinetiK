@@ -20,6 +20,13 @@ public:
 
     [[nodiscard]] std::array<double, 3> pivot() const noexcept { return pivot_; }
 
+    // World-space eye position in metres for line-of-sight tests.
+    [[nodiscard]] std::array<double, 3> eye() const noexcept
+    {
+        const auto back = basis()[2];
+        return {pivot_[0] + back[0] * distance_, pivot_[1] + back[1] * distance_, pivot_[2] + back[2] * distance_};
+    }
+
     // Absolute yaw around +Y and elevation in radians, distance in metres.
     // Clamp elevation and distance to the same limits as interactive orbit.
     [[nodiscard]] bool setOrbit(double yaw, double pitch, double distance) noexcept
