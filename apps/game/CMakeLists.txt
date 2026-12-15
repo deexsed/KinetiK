@@ -1,4 +1,10 @@
 include(FetchContent)
+if(BUILD_TESTING)
+    add_executable(kinetik-frame-window-tests ../../tests/alpha/frame_window.cpp)
+    target_include_directories(kinetik-frame-window-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(kinetik-frame-window-tests PRIVATE kinetik-vulkan)
+    add_test(NAME game.frame-window COMMAND kinetik-frame-window-tests)
+endif()
 # Use the native Windows certificate implementation and only HTTPS.
 set(BUILD_SHARED_LIBS OFF)
 set(BUILD_STATIC_LIBS ON)

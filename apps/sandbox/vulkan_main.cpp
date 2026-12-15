@@ -17,6 +17,7 @@
 #include "match_hud.hpp"
 #ifdef KINETIK_ALPHA_CLIENT
 #include "feedback.hpp"
+#include "frame_window.hpp"
 #include "session.hpp"
 #include <kinetik/core/file.hpp>
 #define SDL_MAIN_HANDLED
@@ -657,6 +658,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     kinetik::sandbox::MatchDisplay matchDisplay;
 #ifdef KINETIK_ALPHA_CLIENT
     std::optional<kinetik::client::Feedback> feedback;
+    kinetik::client::FrameWindow frameWindow;
     try { feedback.emplace(); }
     catch (const std::runtime_error&) { std::cerr << "Audio device unavailable\n"; }
 #else
@@ -1023,6 +1025,10 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         if (rendered == warmupFrames && map) {
             std::cout << "warmup_complete=1" << std::endl;
         }
+#ifdef KINETIK_ALPHA_CLIENT
+        if (options.assignment->diagnostics && match && match->phase == kinetik::network::MatchPhase::playing)
+            frameWindow.record(end);
+#else
         const bool capture = options.benchmarkMatch ? captureStart.has_value() : rendered > warmupFrames && !rebuild;
         if (capture && frameMs.size() < limit) {
             using Milliseconds = std::chrono::duration<double, std::milli>;
@@ -1059,6 +1065,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             captureStart = end;
             std::cout << "benchmark_started=1" << std::endl;
         }
+#endif
         previousFrame = end;
         if (exercise && (rendered == 24 || rendered == 32)) {
             pushExerciseInput(windowId, SDL_EVENT_WINDOW_FOCUS_GAINED);
@@ -1104,7 +1111,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     }
 #endif
 #ifdef KINETIK_ALPHA_CLIENT
-    *options.report = {rendered, static_cast<unsigned>(std::clamp(frameMs.p95()*1000.,0.,60000000.)), duelEnd.has_value()};
+    *options.report = {frameWindow.frames(), frameWindow.p95Us(), duelEnd.has_value()};
 #else
     if (map) {
         std::println("frames={} rendered_meshes={} rendered_instances={} draw_calls_per_frame={} triangles_per_frame={}",

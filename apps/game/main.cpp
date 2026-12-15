@@ -308,6 +308,7 @@ struct Lobby {
         try {
             std::optional<CrashRecorder> crash;
             if (diagnostics) crash.emplace(matchId);
+            match->diagnostics=diagnostics;
             report=client::play(*match);
         } catch (...) { report={}; }
         match.reset();

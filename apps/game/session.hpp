@@ -8,6 +8,7 @@ struct Match {
     std::filesystem::path root;
     std::string map, revision, endpoint, lineup, ticket;
     std::uint32_t seat;
+    bool diagnostics{};
 };
 struct Report {
     unsigned frames{};
