@@ -1,0 +1,5 @@
+#pragma once
+
+namespace kinetik::distribution {
+inline constexpr unsigned char publisherKey[]{@publisher@};
+}
