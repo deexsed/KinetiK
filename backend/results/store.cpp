@@ -1,7 +1,7 @@
 #include "store.hpp"
 #include <result_contract.hpp>
 
-#include <libpq-fe.h>
+#include "db.hpp"
 
 #include <array>
 #include <cstddef>
@@ -12,17 +12,6 @@ namespace kinetik::backend {
 namespace {
 
 constexpr std::size_t uuidBytes = 16;
-
-using Connection = std::unique_ptr<PGconn, decltype(&PQfinish)>;
-using QueryResult = std::unique_ptr<PGresult, decltype(&PQclear)>;
-
-void command(PGconn* db, const char* sql, const char* failure)
-{
-    const QueryResult result{PQexec(db, sql), PQclear};
-    if (!result || PQresultStatus(result.get()) != PGRES_COMMAND_OK) {
-        throw std::runtime_error{failure};
-    }
-}
 
 QueryResult binaryQuery(PGconn* db, const char* sql, std::string_view id, std::string_view wire = {})
 {
@@ -46,22 +35,7 @@ SaveResult saveResult(std::string_view matchId, std::string_view wire)
         throw std::invalid_argument{"Invalid match result UUID or protobuf size"};
     }
 
-    constexpr const char* keys[]{"connect_timeout", nullptr};
-    constexpr const char* values[]{"3", nullptr};
-    const Connection db{PQconnectdbParams(keys, values, 0), PQfinish};
-    if (!db || PQstatus(db.get()) != CONNECTION_OK) {
-        throw std::runtime_error{"Could not connect to the match result database"};
-    }
-    // Keep server-provided notices and diagnostics out of application logs.
-    PQsetNoticeProcessor(db.get(), [](void*, const char*) {}, nullptr);
-
-    command(db.get(), "BEGIN ISOLATION LEVEL READ COMMITTED", "Could not begin match result transaction");
-    command(db.get(),
-            "SET LOCAL search_path TO pg_catalog; "
-            "SET LOCAL statement_timeout TO '2500ms'; "
-            "SET LOCAL lock_timeout TO '750ms'; "
-            "SET LOCAL synchronous_commit TO on",
-            "Could not configure match result transaction");
+    Transaction db;
     const auto inserted = binaryQuery(db.get(),
         "INSERT INTO kinetik_results.match_results (match_id, wire) VALUES ($1::uuid, $2::bytea) "
         "ON CONFLICT (match_id) DO NOTHING RETURNING 1",
@@ -83,7 +57,7 @@ SaveResult saveResult(std::string_view matchId, std::string_view wire)
     }
     // Closing the connection rolls back on error. Return a status only once
     // PostgreSQL confirms that the transaction completed.
-    command(db.get(), "COMMIT", "Could not commit match result transaction");
+    db.commit();
     return status;
 }
 
