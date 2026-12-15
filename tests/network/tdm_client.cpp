@@ -205,8 +205,10 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
     while (Clock::now() < deadline) {
         const auto now = Clock::now();
         const bool readyToPulse = moved.all() && turned && (!offAxisMiss || centered) && !killed;
-        const bool interact = attacks && playing && now >= nextInteract &&
-                              (!moving || readyToPulse || finishedTick.has_value());
+        // After the expected miss, wait for the server to confirm the next
+        // life. A periodic input can otherwise land on the respawn tick.
+        const bool ready = moving ? readyToPulse : !killed || !missConfirmed || respawned;
+        const bool interact = attacks && playing && now >= nextInteract && (ready || finishedTick);
         if (interact) {
             nextInteract = now + 350ms;
             postMatchInputs += finishedTick.has_value();
@@ -331,10 +333,12 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
                             "First kill did not award exactly one point and start the configured respawn");
                     killed = true;
                 }
-                if (killed && target.health == 100) {
+                if (killed && !respawned && target.health == 100) {
                     require(target.respawnTicks == 0 && points == 1,
                             "Respawn did not restore full health and preserve the score");
                     respawned = true;
+                    // Give every recipient a full input interval at 100 HP.
+                    if (attacks && !moving) nextInteract = now + 350ms;
                 }
             }
             continue;
@@ -345,8 +349,10 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
         if (draw) {
             require(match.remainingTicks == 0, "The scoreless match ended before its time limit");
         } else {
-            require((late || (damaged && killed && respawned)) && (!arena || gateOpened),
-                    "Match ended without the expected damage, kill and respawn");
+            require(late || damaged, "Missing 50 HP before the first elimination");
+            require(late || killed, "Missing the first elimination");
+            require(late || respawned, "Missing the restored 100 HP after respawn");
+            require(!arena || gateOpened, "Missing the destroyed gate");
             if (attacks) {
                 require(!arena || segmentConfirmed, "Driver missed segment contact confirmation");
                 require(hitConfirmed, "Driver missed damage confirmation");
