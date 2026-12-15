@@ -564,6 +564,14 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     unsigned rendered = 0;
     kinetik::rendering::SolidDrawStats lastFrame;
     Timings frameMs, cpuMs, gpuMs;
+    Timings prepareMs, acquireMs, presentMs, fenceMs, readbackMs;
+    constexpr unsigned warmupFrames = 30;
+    struct SlowFrame {
+        unsigned frame;
+        double total, prepare, acquire, recordSubmit, present, fence, readback, gpu;
+    };
+    std::vector<SlowFrame> slowFrames;
+    slowFrames.reserve(std::min<std::size_t>(frameLimit, Timings::capacity));
     const auto tickMask = UINT64_MAX >> (64 - adapter.timestampBits);
     std::optional<Clock::time_point> restoreAt;
     EditorCamera mapCamera;
@@ -788,6 +796,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         ZoneScopedN("Sandbox frame");
 #endif
         std::uint32_t index{};
+        const auto acquiring = Clock::now();
         const auto acquireResult = device->acquireNextImageKHR(*swapchain->handle, UINT64_MAX,
                                                                *acquired, {}, &index);
         if (acquireResult == vk::Result::eErrorOutOfDateKHR) {
@@ -860,9 +869,11 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             pushExerciseInput(windowId, SDL_EVENT_KEY_DOWN);
             continue;
         }
+        const auto beforeFence = Clock::now();
         if (device->waitForFences(*fence, true, UINT64_MAX) != vk::Result::eSuccess) {
             throw std::runtime_error{"Vulkan frame fence wait failed"};
         }
+        const auto afterFence = Clock::now();
         device->resetFences(*fence);
         const auto timestamps = device->getQueryPoolResults<std::uint64_t>(
             *queries, 0, 2, 2 * sizeof(std::uint64_t), sizeof(std::uint64_t),
@@ -872,16 +883,31 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         }
         const auto end = Clock::now();
         ++rendered;
-        constexpr unsigned warmupFrames = 30;
         if (rendered == warmupFrames && map) {
             std::cout << "warmup_complete=1" << std::endl;
         }
-        if (rendered > warmupFrames && !rebuild) {
+        if (rendered > warmupFrames && !rebuild && frameMs.size() < Timings::capacity) {
             using Milliseconds = std::chrono::duration<double, std::milli>;
             const auto elapsed = (timestamps.value[1] - timestamps.value[0]) & tickMask;
-            cpuMs.add(Milliseconds{submit - begin}.count());
-            frameMs.add(Milliseconds{end - previousFrame}.count());
-            gpuMs.add(static_cast<double>(elapsed) * properties.limits.timestampPeriod / 1'000'000.0);
+            const double total = Milliseconds{end - previousFrame}.count();
+            const double prepare = Milliseconds{acquiring - previousFrame}.count();
+            const double acquire = Milliseconds{begin - acquiring}.count();
+            const double recordSubmit = Milliseconds{submit - begin}.count();
+            const double presentTime = Milliseconds{beforeFence - submit}.count();
+            const double wait = Milliseconds{afterFence - beforeFence}.count();
+            const double readback = Milliseconds{end - afterFence}.count();
+            const double gpu = static_cast<double>(elapsed) * properties.limits.timestampPeriod / 1'000'000.0;
+            frameMs.add(total);
+            prepareMs.add(prepare);
+            acquireMs.add(acquire);
+            cpuMs.add(recordSubmit);
+            presentMs.add(presentTime);
+            fenceMs.add(wait);
+            readbackMs.add(readback);
+            gpuMs.add(gpu);
+            if (total > 16.67) {
+                slowFrames.push_back({rendered, total, prepare, acquire, recordSubmit, presentTime, wait, readback, gpu});
+            }
         }
         previousFrame = end;
         if (exercise && (rendered == 24 || rendered == 32)) {
@@ -933,8 +959,20 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     std::println("pipelines_created={} pipeline_feedback={} pipeline_cache_hits={}",
                  pipelineCache.created(), pipelineCache.reported(), pipelineCache.hits());
     frameMs.report("frame");
+    prepareMs.report("prepare");
+    acquireMs.report("acquire");
     cpuMs.report("cpu_record_submit");
+    presentMs.report("present");
+    fenceMs.report("fence_wait");
+    readbackMs.report("readback");
     gpuMs.report("gpu");
+    std::println("frames_over_budget={}", slowFrames.size());
+    for (const auto& sample : slowFrames) {
+        std::println("slow_frame={} total_ms={:.5f} prepare_ms={:.5f} acquire_ms={:.5f} "
+                     "cpu_record_submit_ms={:.5f} present_ms={:.5f} fence_wait_ms={:.5f} readback_ms={:.5f} gpu_ms={:.5f}",
+                     sample.frame, sample.total, sample.prepare, sample.acquire, sample.recordSubmit,
+                     sample.present, sample.fence, sample.readback, sample.gpu);
+    }
     return rendered;
 }
 

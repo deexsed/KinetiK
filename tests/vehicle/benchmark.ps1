@@ -149,7 +149,13 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
         if ($report -cnotmatch '(?m)^peak_debris_triangles=([1-9]\d*)\s*$') { throw 'No debris submitted' }
         $summary.PeakDebrisTriangles = [int]$Matches[1]
         if ($summary.PeakDebrisTriangles -gt 32 * 6) { throw 'Low debris budget exceeded' }
-        foreach ($metric in 'frame', 'cpu_record_submit', 'gpu') {
+        if ($report -cnotmatch '(?m)^frames_over_budget=(\d+)\s*$') { throw 'Missing slow frame count' }
+        $summary.FramesOverBudget = [int]$Matches[1]
+        $slowFrames = [regex]::Matches($report, '(?m)^slow_frame=\d+ ')
+        if ($summary.FramesOverBudget -gt $TimedFrames -or $slowFrames.Count -ne $summary.FramesOverBudget) {
+            throw 'Inconsistent slow frame diagnostics'
+        }
+        foreach ($metric in 'frame', 'prepare', 'acquire', 'cpu_record_submit', 'present', 'fence_wait', 'readback', 'gpu') {
             if ($report -notmatch "(?m)^${metric}_ms n=$TimedFrames p50=([0-9.]+) p95=([0-9.]+) p99=([0-9.]+)") {
                 throw "Missing $TimedFrames samples for $metric"
             }
