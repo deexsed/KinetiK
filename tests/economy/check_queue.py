@@ -60,6 +60,11 @@ def test(root, backend, client, certs, arena, api):
             check(not request("other","report",report)["accepted"],"Unrelated account reported")
             check(request("one","report",report)["accepted"],"Metrics missing")
             check(not request("one","report",report)["accepted"],"Duplicate metrics")
+            crash={**report,"kind":"crash","code":0xC0000005,"frames":0,"p95Us":0}
+            request("one","report",{**crash,"code":2**32},False)
+            request("one","report",{**crash,"dump":"private"},False)
+            check(request("one","report",crash)["accepted"],"Missing crash report")
+            check(not request("one","report",crash)["accepted"],"Duplicate crash report")
             request("one","join",group,False)
         finally:
             invoke(backend,"--instance",body={"matchId":match_id,"state":"closed"})
