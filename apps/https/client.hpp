@@ -134,7 +134,10 @@ public:
         set(CURLOPT_SSL_VERIFYHOST, 2L);
         set(CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
         set(CURLOPT_CAINFO, ca);
+#ifndef _WIN32
+        // Schannel accepts CA files but has no directory-based trust store.
         set(CURLOPT_CAPATH, static_cast<const char*>(nullptr));
+#endif
         set(CURLOPT_NOSIGNAL, 1L);
         set(CURLOPT_CONNECTTIMEOUT_MS, 1500L);
         set(CURLOPT_HTTP_CONTENT_DECODING, 0L);

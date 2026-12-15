@@ -623,7 +623,9 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     kinetik::sandbox::VehicleCamera vehicleCamera;
     bool announcedFrame = false;
     auto previousSample = Clock::now();
+#ifndef KINETIK_ALPHA_CLIENT
     auto nextReport = Clock::now();
+#endif
     kinetik::network::NetworkId seat{};
     std::optional<kinetik::game::Lineup> lineup;
     std::string profileTitle;
@@ -639,10 +641,14 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     std::optional<Clock::time_point> duelEnd;
     std::optional<kinetik::sandbox::MatchView> match;
     bool hudDirty = false;
+#ifdef KINETIK_ALPHA_CLIENT
+    constexpr auto controlsTitle = "KinetiK — Team Deathmatch";
+#else
     const auto controlsTitle = options.vehicle
         ? "KinetiK - WASD: drive | Shift: brake | Q/E: rotate pod | Space: interact | F3: colliders"
         : options.driver ? "KinetiK - Driver | A/D or arrows: move | Space: interact | F3: colliders"
                          : "KinetiK - Spectator | F3: colliders";
+#endif
     if (!options.endpoint.empty()) {
         seat = options.driver ? kinetik::network::Roster{map->manifest}.seat : options.vehicle;
         if (options.driver && !seat) {
@@ -762,10 +768,12 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                 control.interact = client->ready() && interact;
             }
             client->update(control);
+#ifndef KINETIK_ALPHA_CLIENT
             if (Clock::now() >= nextReport) {
                 std::println("{}", client->diagnostics());
                 nextReport = Clock::now() + std::chrono::seconds{1};
             }
+#endif
             // A late joiner must never see the intact map before the initial state.
             if (!client->ready()) {
                 SDL_Delay(2);
@@ -782,7 +790,9 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                 const bool closeOnResult = options.duel;
 #endif
                 if (closeOnResult && !duelEnd && next && next->phase == kinetik::network::MatchPhase::finished) {
+#ifndef KINETIK_ALPHA_CLIENT
                     std::println("duel_final={}:{} result={}", next->scores[0], next->scores[1], matchResult(*next));
+#endif
                     duelEnd = Clock::now() + std::chrono::seconds{5};
                 }
                 if (next != match) {
@@ -1023,14 +1033,19 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     }
 #ifdef KINETIK_NETWORK_RUNTIME
     if (client) {
+#ifndef KINETIK_ALPHA_CLIENT
         std::println("peak_debris_triangles={}", peakDebrisTriangles);
         std::println("{} visible_colliders={} hidden_segments={}", client->diagnostics(), scene.visibleBoxes.size(),
                      scene.generation ? map->boxes.size() - scene.visibleBoxes.size() : 0);
+#endif
         if (!client->leave()) {
             std::cerr << "Server did not confirm session exit in time\n";
         }
     }
 #endif
+#ifdef KINETIK_ALPHA_CLIENT
+    *options.report = {rendered, static_cast<unsigned>(std::clamp(frameMs.p95()*1000.,0.,60000000.)), duelEnd.has_value()};
+#else
     if (map) {
         std::println("frames={} rendered_meshes={} rendered_instances={} draw_calls_per_frame={} triangles_per_frame={}",
                      rendered, lastFrame.meshes, lastFrame.instances, lastFrame.draws, lastFrame.triangles);
@@ -1038,9 +1053,6 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     }
     std::println("pipelines_created={} pipeline_feedback={} pipeline_cache_hits={}",
                  pipelineCache.created(), pipelineCache.reported(), pipelineCache.hits());
-#ifdef KINETIK_ALPHA_CLIENT
-    *options.report = {rendered, static_cast<unsigned>(std::clamp(frameMs.p95()*1000.,0.,60000000.)), duelEnd.has_value()};
-#endif
     frameMs.report("frame");
     prepareMs.report("prepare");
     acquireMs.report("acquire");
@@ -1056,6 +1068,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                      sample.frame, sample.total, sample.prepare, sample.acquire, sample.recordSubmit,
                      sample.present, sample.fence, sample.readback, sample.gpu);
     }
+#endif
     return rendered;
 }
 
