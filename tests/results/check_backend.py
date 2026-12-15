@@ -1,4 +1,4 @@
-"""Run against a disposable PostgreSQL database with migration 001 applied."""
+"""Run against a disposable migrated PostgreSQL database as the receiver role."""
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager

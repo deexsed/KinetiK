@@ -110,9 +110,12 @@ def run(a, root):
             with ThreadPoolExecutor(2) as pool:
                 tasks = [pool.submit(sp.run, bot(i, t), capture_output=True, timeout=45)
                          for i, t in enumerate(tickets, 1)]
-                for task in tasks:
+                for seat, task in enumerate(tasks, 1):
                     result = task.result()
-                    check(not result.returncode and b"result=passed" in result.stdout, "Bot failed")
+                    if result.returncode or b"result=passed" not in result.stdout:
+                        detail = result.stderr.decode("utf-8", errors="replace")[-300:]
+                        summary = log.read_text(encoding="utf-8").splitlines()[-4:]
+                        raise RuntimeError(f"Bot {seat} exited {result.returncode}: {detail}, server {summary}")
         check("match_finished_tick=" in log.read_text(), "TDM did not finish")
         duplicate = root / "retry.sqlite"
         shutil.copyfile(db, duplicate)
