@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)] [string] $BuildDirectory,
     [Parameter(Mandatory)] [string] $OutputDirectory,
-    [ValidateSet('Alley', 'Pavilion', 'Tower')] [string] $Route = 'Alley',
+    [ValidateSet('Alley', 'Pavilion', 'Tower', 'Bridge', 'Slope')] [string] $Route = 'Alley',
     [switch] $Teams
 )
 
@@ -21,11 +21,13 @@ $fleetPackage = Join-Path $run 'fleet'
 $vehicleSource = & (Join-Path $PSScriptRoot 'build-btr-fleet.ps1') -BuildDirectory $build `
     -PackageDirectory $fleetPackage -Duel -PassThru
 $parts = @(Get-FleetParts $fleetPackage)
-# World-space centres of the three encounters on the lower square.
-$centreX, $centreZ = switch ($Route) {
-    'Alley'    { 16, 0 }
-    'Pavilion' { 0, 0 }
-    'Tower'    { 21, 21 }
+# X centre, then Z and road elevation for the two opposing starts (metres).
+$centreX, $firstZ, $firstY, $secondZ, $secondY = switch ($Route) {
+    'Alley'    { 16, 14, 0, -14, 0 }
+    'Pavilion' { 0, 14, 0, -14, 0 }
+    'Tower'    { 21, 35, 0, 7, 0 }
+    'Bridge'   { 57, 30, 10, -30, 10 }
+    'Slope'    { 0, 120, 10, 30, 0 }
 }
 $owners = @{ $fleet[1] = $fleet[1]; $fleet[3] = $fleet[3] }
 $bindings = [Collections.Generic.List[string]]::new()
@@ -50,13 +52,14 @@ $offsets = @{}
 foreach ($vehicle in $vehicles) {
     if ($vehicle.id -notin @($fleet[1], $fleet[3])) { continue }
     $pose = $vehicle.components | Where-Object type -eq 'kinetik.transform'
-    $spawnZ = $centreZ + ($vehicle.id -eq $fleet[1] ? 14 : -14)
-    $offsets[$vehicle.id] = @{ X = $centreX - $pose.position[0]; Z = $spawnZ - $pose.position[2] }
+    $spawnZ, $roadY = $vehicle.id -eq $fleet[1] ? ($firstZ, $firstY) : ($secondZ, $secondY)
+    $offsets[$vehicle.id] = @{ X = $centreX - $pose.position[0]; Y = $roadY; Z = $spawnZ - $pose.position[2] }
 }
 foreach ($vehicle in $vehicles) {
     $pose = $vehicle.components | Where-Object type -eq 'kinetik.transform'
     $offset = $offsets[$owners[$vehicle.id]]
     $pose.position[0] += $offset.X
+    $pose.position[1] += $offset.Y
     $pose.position[2] += $offset.Z
 }
 if ($Teams) {

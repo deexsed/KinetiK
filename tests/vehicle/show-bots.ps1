@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $BuildDirectory,
     [Parameter(ParameterSetName = 'Package', Mandatory)] [string] $PackageDirectory,
-    [Parameter(ParameterSetName = 'Build')] [ValidateSet('Alley', 'Pavilion', 'Tower')] [string] $Route = 'Alley',
+    [Parameter(ParameterSetName = 'Build')] [ValidateSet('Alley', 'Pavilion', 'Tower', 'Bridge', 'Slope')] [string] $Route = 'Alley',
     [string] $Lineup,
     [switch] $Teams,
     [switch] $CloseAfterMatch,
