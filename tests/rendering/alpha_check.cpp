@@ -10,6 +10,7 @@
 #include <QColor>
 #include <QImage>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -175,6 +176,40 @@ void checkAlpha(ThumbnailRenderer& renderer)
     require(overridden[1] > background[1] + 0.05f, "Opaque surface finish must cover the background");
     expectPixel(center(render(renderer, blendModel)), background, "BLEND asset before applying a finish");
     expectPixel(center(render(renderer, blendModel, finish)), overridden, "Opaque finish overrides BLEND");
+}
+
+void checkShadowFiltering(ThumbnailRenderer& renderer)
+{
+    // Mask out the raised quad for the reference without changing the model bounds or framing.
+    const auto draw = [&](float alpha) {
+        auto model = modelFor({{0.f, AlphaMode::opaque, 1.f, {}}, {0.5f, AlphaMode::mask, alpha, {}}});
+        model->materials.front().baseColor = {0.8f, 0.8f, 0.8f, 1.f};
+        model->materials.front().metallic = 0.f;
+        for (auto& vertex : std::span{model->mesh.vertices}.subspan(4)) {
+            vertex.position[0] *= 0.35f;
+            vertex.position[1] *= 0.35f;
+        }
+        return render(renderer, model);
+    };
+    const auto lit = draw(0.f);
+    const auto shadow = draw(1.f);
+    // The shadow lies below and left of the caster. Stay inside the neutral receiver
+    // and measure the loss of light, isolating the edge from the underlying shading.
+    const auto attenuation = [&](int x, int y) {
+        return qGray(lit.pixel(x, y)) - qGray(shadow.pixel(x, y));
+    };
+    int peak = 0;
+    int step = 0;
+    for (int y = 66; y <= 79; ++y) {
+        for (int x = 36; x <= 54; ++x) {
+            const int value = attenuation(x, y);
+            peak = std::max(peak, value);
+            step = std::max({step, std::abs(value - attenuation(x - 1, y)), std::abs(value - attenuation(x, y - 1))});
+        }
+    }
+    std::cout << "Shadow attenuation peak=" << peak << " maximum adjacent step=" << step << '\n';
+    require(peak >= 35, "Masked quad did not cast a distinct shadow");
+    require(step <= 16, "Shadow edge has visible steps between adjacent pixels");
 }
 
 MeshTexture dataTexture(TextureRole role, int red)
@@ -343,11 +378,12 @@ int wmain(int argc, wchar_t** argv) try
         kinetik::rendering::PipelineCache cache{*device};
         ThumbnailRenderer renderer{adapter, cache, device->getQueue(family, 0), family, argv[1]};
         checkAlpha(renderer);
+        checkShadowFiltering(renderer);
         checkOcclusion(renderer);
         checkSceneMemory(adapter, cache, device->getQueue(family, 0), family, argv[1]);
     }
     require(validation.errors() == 0, "Vulkan validation failed");
-    std::cout << "Vulkan thumbnail alpha, AO and scene memory checks passed\n";
+    std::cout << "Vulkan thumbnail alpha, shadow filtering, AO and scene memory checks passed\n";
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
