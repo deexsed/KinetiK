@@ -56,6 +56,11 @@ foreach ($invalid in '../secret.exe','maps/../KinetiK.exe','kinetik.exe','Studio
     Write-SignedFixture $body.Replace('KinetiK.exe',$invalid)
     $null = Invoke-Installer $update -Reject
 }
+foreach ($size in '0','268435457','18446744073709551616') {
+    Write-SignedFixture ($body -creplace ' [0-9]+ KinetiK\.exe', " $size KinetiK.exe")
+    $null = Invoke-Installer $update -Reject
+}
+Assert-Check (!(Test-Path -LiteralPath "$install/beta/a")) 'Invalid manifest reached staging'
 [IO.File]::WriteAllText($head, $initial.Replace('0.15.1','1.0.0'))
 $null = Invoke-Installer $update -Reject
 [IO.File]::WriteAllText($head, $initial)
@@ -83,6 +88,11 @@ Publish-TestRelease 2
 $second = [IO.File]::ReadAllText($head)
 $object = Join-Path $mirror ('objects/' + (Get-FileHash -LiteralPath $changed).Hash.ToLowerInvariant())
 $bytes = [IO.File]::ReadAllBytes($object)
+$damaged = $bytes.Clone()
+$damaged[0] = $damaged[0] -bxor 1
+[IO.File]::WriteAllBytes($object,$damaged)
+$null = Invoke-Installer $update -Reject
+Assert-Check ((Invoke-Installer $active) -eq $one) 'Incorrect digest switched active version'
 [IO.File]::WriteAllBytes($object, $bytes[0..511])
 $null = Invoke-Installer $update -Reject
 Assert-Check ((Invoke-Installer $active) -eq $one) 'Interrupted transfer switched active version'
@@ -92,6 +102,15 @@ Assert-Check ($updated -match 'downloaded=1 reused=23 resumed=1') "Not increment
 $two = Invoke-Installer $active
 Assert-Check ($one -ne $two) 'Activation did not switch directories'
 Assert-Check ((Invoke-Installer @('root',$install,'dev')) -eq $dev) 'Beta update modified dev'
+# A corrupted partial prefix must not poison every subsequent resume.
+Publish-TestRelease 2 'dev'
+$devUpdate = @('update',$install,'dev',$mirror)
+[IO.File]::WriteAllBytes($object,$damaged[0..511])
+$null = Invoke-Installer $devUpdate -Reject
+[IO.File]::WriteAllBytes($object,$bytes)
+Assert-Check ((Invoke-Installer $devUpdate) -match 'downloaded=1 reused=23 resumed=0') 'Corrupt prefix blocked full retry'
+$devFixed = Invoke-Installer @('root',$install,'dev')
+Assert-Check ((Get-FileHash "$devFixed/service.json").Hash -eq (Get-FileHash $changed).Hash) 'Retry did not restore original object'
 [IO.File]::WriteAllText($head,$initial)
 $null = Invoke-Installer $update -Reject
 $null = Invoke-Installer $rollback
@@ -119,6 +138,7 @@ try { $null = Invoke-Installer $update -Reject } finally { $lock.Dispose() }
 Assert-Check ((Invoke-Installer $active) -eq $clean) 'Busy installation changed'
 Assert-Check ((Invoke-Installer $update) -match 'active=0.15.3') 'Damaged slot blocked subsequent updates'
 $latest = [IO.File]::ReadAllText($head)
+Assert-Check ([IO.File]::ReadAllText("$install/beta/quarantine-$(Split-Path -Leaf $fixed)/debug.pdb") -ceq 'unlisted') 'Foreign file lost'
 
 $linked = Join-Path $root 'Переадресация'
 $other = Join-Path $root 'Вне установки'
