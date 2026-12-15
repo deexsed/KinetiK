@@ -178,6 +178,10 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
         return;
     }
     const bool draw = scenario == "draw";
+    const bool moving = scenario == "moving";
+    const std::size_t attackerIndex = moving ? 1 : 0;
+    const std::size_t targetIndex = 1 - attackerIndex;
+    const bool attacks = !draw && seat == attackerIndex + 1;
     const bool arena = scenario != "hud";
     const bool late = seat == 0;
     require(!arena || map.entityIds.size() >= 4, "Missing arena gates");
@@ -187,17 +191,22 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
     std::optional<std::uint64_t> finishedTick;
     bool waiting{}, playing{}, damaged{}, killed{}, respawned{};
     bool gateOpened{}, segmentConfirmed{}, hitConfirmed{}, missConfirmed{};
+    std::bitset<2> moved;
+    bool driving = false;
     auto nextInteract = Clock::now();
-    const auto initialTicks = second * (draw ? 2 : 15);
-    const auto expected = draw ? std::array<std::uint16_t, 2>{0, 0} : std::array<std::uint16_t, 2>{2, 0};
+    const auto initialTicks = second * (draw ? 2 : moving ? 7 : 15);
+    std::array<std::uint16_t, 2> expected{};
+    if (!draw) expected[attackerIndex] = moving ? 1 : 2;
     while (Clock::now() < deadline) {
         const auto now = Clock::now();
-        const bool interact = !draw && seat == 1 && playing && now >= nextInteract;
+        const bool interact = attacks && playing && now >= nextInteract &&
+                              (!moving || (moved.all() && !killed) || finishedTick.has_value());
         if (interact) {
             nextInteract = now + 350ms;
             postMatchInputs += finishedTick.has_value();
         }
-        client.update({.interact = interact});
+        client.update({.throttle = driving ? 0.45f : 0.f, .brake = moving && !late && !driving ? 1.f : 0.f,
+                       .interact = interact});
         std::this_thread::sleep_for(2ms);
         const auto& frame = client.latest();
         if (!client.ready() || frame.sequence == sequence) {
@@ -208,14 +217,14 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
         require(frame.actors.size() == 2 && frame.actors[0].id == 1 && frame.actors[1].id == 2 &&
                     frame.actors[0].participant && frame.actors[1].participant,
                 "TDM snapshot lost a vehicle participant");
-        const auto& attacker = *frame.actors[0].participant;
-        const auto& target = *frame.actors[1].participant;
+        const auto& attacker = *frame.actors[attackerIndex].participant;
+        const auto& target = *frame.actors[targetIndex].participant;
         const auto& match = *frame.match;
-        require(attacker.team == 0 && target.team == 1 && attacker.health == 100 && attacker.respawnTicks == 0 &&
-                    attacker.life == 0,
+        require(attacker.team == attackerIndex && target.team == targetIndex && attacker.health == 100 &&
+                    attacker.respawnTicks == 0 && attacker.life == 0,
                 "Unexpected team assignment or health loss of the idle or attacking vehicle");
 
-        if (seat != 1 || draw || match.phase != MatchPhase::playing) {
+        if (!attacks || match.phase != MatchPhase::playing) {
             require(match.feedback == ContactFeedback::none, "Unexpected private contact feedback");
         } else {
             if (match.feedback == ContactFeedback::segment) {
@@ -233,10 +242,10 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
                 require(!open, "Gate was destroyed without a playing driver");
             }
             if (frame.generation == 0) {
-                require(target.health == 100 && match.scores[0] == 0, "Contact bypassed the closed gate");
+                require(target.health == 100 && match.scores[attackerIndex] == 0, "Contact bypassed the closed gate");
             } else if (!gateOpened) {
                 if (!late) {
-                    require(match.phase == MatchPhase::playing && target.health == 100 && match.scores[0] == 0,
+                    require(match.phase == MatchPhase::playing && target.health == 100 && match.scores[attackerIndex] == 0,
                             "Opening the gate changed health or awarded a point");
                 }
                 gateOpened = true;
@@ -264,22 +273,40 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
             require(!finishedTick && match.remainingTicks > 0 && match.remainingTicks <= initialTicks,
                     "TDM timer left its allowed range or the finished match resumed");
             playing = true;
+            if (moving) {
+                for (std::size_t i = 0; i < moved.size(); ++i) {
+                    const auto& actor = frame.actors[i];
+                    const auto kind = i == 0 ? physics::VehicleKind::tracked : physics::VehicleKind::wheeled;
+                    require(actor.vehicle && actor.vehicle->kind == kind, "Incorrect chassis in moving match");
+                    // Both spawn seven metres from the gate, facing each other.
+                    const float direction = i == 0 ? -1.f : 1.f;
+                    const float distance = 7.f + direction * actor.position[2];
+                    if (!moved.test(i) && distance > 0.25f && direction * actor.velocity[2] > 0.5f) {
+                        moved.set(i);
+                        std::cout << "moving_seat=" << actor.id << " approach_m=" << distance
+                                  << " speed_mps=" << direction * actor.velocity[2] << " tick=" << frame.tick << '\n';
+                    }
+                    if (i + 1 == seat) driving = !killed && distance < 1.25f;
+                }
+                require(!gateOpened || moved.all(), "Gate opened before both drivers approached it");
+            }
             if (!draw) {
-                require(match.scores[0] <= 1 && match.scores[1] == 0, "Unexpected score in running TDM match");
-                const auto expectedLife = match.scores[0] == 1 && target.health != 0 ? 1u : 0u;
+                const auto points = match.scores[attackerIndex];
+                require(points <= 1 && match.scores[targetIndex] == 0, "Unexpected score in running TDM match");
+                const auto expectedLife = points == 1 && target.health != 0 ? 1u : 0u;
                 require(target.life == expectedLife && (!respawned || target.life == 1),
                         "The replicated life counter changed outside a successful respawn");
-                if (target.health == 50 && match.scores[0] == 0) {
+                if (target.health == 50 && points == 0) {
                     require(target.respawnTicks == 0, "A live target started its respawn timer");
                     damaged = true;
                 }
                 if (target.health == 0) {
-                    require(damaged && match.scores[0] == 1 && target.respawnTicks > 0 && target.respawnTicks <= second,
+                    require(damaged && points == 1 && target.respawnTicks > 0 && target.respawnTicks <= second,
                             "First kill did not award exactly one point and start the configured respawn");
                     killed = true;
                 }
                 if (killed && target.health == 100) {
-                    require(target.respawnTicks == 0 && match.scores[0] == 1,
+                    require(target.respawnTicks == 0 && points == 1,
                             "Respawn did not restore full health and preserve the score");
                     respawned = true;
                 }
@@ -292,19 +319,26 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
         if (draw) {
             require(match.remainingTicks == 0, "The scoreless match ended before its time limit");
         } else {
-            require((late || (damaged && killed && respawned)) && match.remainingTicks > 0 && (!arena || gateOpened),
-                    "The score limit did not finish combat after damage, a kill and a respawn");
-            if (seat == 1) {
+            require((late || (damaged && killed && respawned)) && (!arena || gateOpened),
+                    "Match ended without the expected damage, kill and respawn");
+            if (attacks) {
                 require(!arena || segmentConfirmed, "Driver missed segment contact confirmation");
                 require(hitConfirmed, "Driver missed damage confirmation");
-                require(missConfirmed, "No miss reported when contacting an inactive vehicle");
+                if (!moving) require(missConfirmed, "No miss reported when contacting an inactive vehicle");
             }
-            require(target.health == 0 && target.life == 1, "The final kill changed the replicated respawn count");
+            if (moving) {
+                require((late || moved.all()) && match.remainingTicks == 0 && target.life == 1 &&
+                            target.health == 100 && target.respawnTicks == 0,
+                        "Team two did not retain its lead until timeout after the respawn");
+            } else {
+                require(match.remainingTicks > 0 && target.health == 0 && target.life == 1,
+                        "The final kill did not finish combat before timeout");
+            }
         }
         if (!finishedTick) {
             finishedTick = frame.tick;
         }
-        if (frame.tick - *finishedTick >= second && (seat != 1 || draw || postMatchInputs >= 2)) {
+        if (frame.tick - *finishedTick >= second && (!attacks || postMatchInputs >= 2)) {
             report(client, seat, frame, draw, damaged, killed, respawned, postMatchInputs);
             return;
         }
@@ -321,7 +355,7 @@ int main(int argc, char** argv) try
 #endif
 {
     const bool impaired = argc == 6 && asciiArgument(argv[5]) == "impaired";
-    require(argc == 5 || impaired, "Usage: kinetik-tdm-client <package> <endpoint> <seat> <combat|draw|hud|full> [impaired]");
+    require(argc == 5 || impaired, "Usage: kinetik-tdm-client <package> <endpoint> <seat> <combat|draw|hud|full|moving> [impaired]");
     const auto endpoint = asciiArgument(argv[2]);
     const auto role = asciiArgument(argv[3]);
     const auto scenario = asciiArgument(argv[4]);
@@ -330,7 +364,7 @@ int main(int argc, char** argv) try
     const auto [pos, error] = std::from_chars(role.data(), end, seat);
     require(error == std::errc{} && pos == end &&
                 ((seat <= fullSeats && scenario == "full") ||
-                 (role.size() == 1 && ((seat <= 2 && (scenario == "combat" || scenario == "draw")) ||
+                 (role.size() == 1 && ((seat <= 2 && (scenario == "combat" || scenario == "draw" || scenario == "moving")) ||
                                        (seat == 1 && scenario == "hud")))),
             "Unknown TDM seat or scenario");
     run(std::filesystem::path{argv[1]}, endpoint.c_str(), seat, scenario, impaired);

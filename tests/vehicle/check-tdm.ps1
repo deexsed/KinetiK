@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)]
     [string] $BuildDirectory,
-    [ValidateRange(1, 65533)]
+    [ValidateRange(1, 65532)]
     [int] $Port = 28832,
     [switch] $Impaired,
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '../../temp/phase11/tdm')
@@ -18,19 +18,22 @@ $null = [IO.Directory]::CreateDirectory($stage)
 $packages = New-TeamMatchPackage $forge $stage
 
 $cases = @(
-    @{ Mode = 'combat'; Rule = '15,2,1'; Seats = 2; Kills = 2 }
-    @{ Mode = 'draw'; Rule = '2,2,1'; Seats = 2; Kills = 0 }
-    @{ Mode = 'full'; Rule = '15,8,10'; Seats = 16; Kills = 1 }
+    @{ Mode = 'combat'; Rule = '15,2,1'; Seats = 2; Kills = @(2,0); Cause = 'scoreLimit' }
+    @{ Mode = 'draw'; Rule = '2,2,1'; Seats = 2; Kills = @(0,0); Cause = 'timeLimit' }
+    @{ Mode = 'full'; Rule = '15,8,10'; Seats = 16; Kills = @(1,0); Cause = 'scoreLimit' }
+    @{ Mode = 'moving'; Rule = '7,2,1'; Seats = 2; Kills = @(0,1); Cause = 'timeLimit' }
 )
 for ($index = 0; $index -lt $cases.Count; ++$index) {
     $case = $cases[$index]
     $mode = $case.Mode
     $seats = $case.Seats
-    $expectedKills = $case.Kills
-    $expectedScore = "$($seats / 2 * $expectedKills):0"
+    $expectedScore = ($case.Kills | ForEach-Object { $_ * ($seats / 2) }) -join ':'
     $assignments = $fleet
     $sessionPackage = $packages
-    if ($mode -eq 'full') {
+    if ($mode -eq 'moving') {
+        $arena = [IO.Directory]::CreateDirectory((Join-Path $stage 'Встречное движение')).FullName
+        $sessionPackage = New-TeamMatchPackage $forge $arena -Moving
+    } elseif ($mode -eq 'full') {
         $arena = [IO.Directory]::CreateDirectory((Join-Path $stage 'Полный состав')).FullName
         $sessionPackage = New-TeamMatchPackage $forge $arena -FullRoster
         $assignments = foreach ($seat in 1..$seats) {
@@ -65,7 +68,7 @@ for ($index = 0; $index -lt $cases.Count; ++$index) {
             $fields = $final[0].Groups
             $score = "$($fields[2].Value):$($fields[3].Value)"
             if ($score -cne $expectedScore) { throw "Unexpected server score $score" }
-            $generation = if ($mode -eq 'combat') { 1 } else { 0 }
+            $generation = if ($mode -eq 'draw') { 0 } else { 1 }
             if ($mode -eq 'full') {
                 $events = [regex]::Matches($report, '(?m)^destruction_tick=\d+ generation=(\d+)\s*$')
                 if ($events.Count -lt 1 -or $events.Count -gt 8 -or
@@ -82,20 +85,19 @@ for ($index = 0; $index -lt $cases.Count; ++$index) {
             $retry = & $server --pending-result $resultDatabase
             if ($LASTEXITCODE -or $retry -cne $pending) { throw 'Result changed before acknowledgement' }
             $record = $pending | ConvertFrom-Json
-            $cause = if ($mode -ne 'draw') { 'scoreLimit' } else { 'timeLimit' }
             if (!$report.Contains("match_id=$($record.matchId)") -or
                 !$report.Contains("map=$($record.mapId) revision=$($record.revision)") -or
                 $record.finishTick -ne [long] $fields[1].Value -or $record.remainingTicks -ne [int] $fields[4].Value -or
-                ($record.scores -join ':') -cne $score -or $record.endReason -cne $cause -or
+                ($record.scores -join ':') -cne $score -or $record.endReason -cne $case.Cause -or
                 $record.players.Count -ne $seats) {
                 throw 'Persisted result does not match the completed session'
             }
             foreach ($seat in 1..$seats) {
                 $player = $record.players[$seat - 1]
                 $team = ($seat - 1) % 2
-                $kills = if ($team -eq 0) { $expectedKills } else { 0 }
+                $kills = $case.Kills[$team]
                 if ($player.seat -ne $seat -or $player.team -ne $team -or $player.kills -ne $kills -or
-                    $player.deaths -ne ($expectedKills - $kills) -or $player.damageDealt -ne (100 * $kills)) {
+                    $player.deaths -ne $case.Kills[1 - $team] -or $player.damageDealt -ne (100 * $kills)) {
                     throw "Unexpected persisted statistics for seat $seat"
                 }
             }
@@ -103,6 +105,7 @@ for ($index = 0; $index -lt $cases.Count; ++$index) {
             $summary.Generation = $generation
             $summary.MatchId = $record.matchId
             $summary.FinalScore = $score
+            $summary.EndReason = $record.endReason
             $summary.RemainingTicks = [int] $fields[4].Value
             $summary.Network = [ordered]@{}
             foreach ($peer in ($drivers + $observer)) {

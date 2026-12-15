@@ -13,8 +13,9 @@ function Start-FleetDrivers {
 }
 
 function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFixture, [switch] $BlockedSpawn,
-                              [switch] $FullRoster) {
+                              [switch] $FullRoster, [switch] $Moving) {
     if ($FullRoster -and ($HudFixture -or $BlockedSpawn)) { throw 'Full roster requires the gate arena' }
+    if ($Moving -and ($FullRoster -or $HudFixture -or $BlockedSpawn)) { throw 'Moving match requires its own arena' }
     $source = Join-Path $stage 'Арена.scene.json'
     $packages = Join-Path $stage 'Пакеты карты'
     $scene = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fleet.scene.json') | ConvertFrom-Json
@@ -41,10 +42,17 @@ function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFix
             ($entity.components | Where-Object type -eq 'kinetik.mesh').finish = 'chalk'
         }
     } else {
-        # Leave 5 cm clearance on either side of the gate between the two hulls.
+        if ($Moving) {
+            # Both drivers approach the central gate under normal forward input.
+            $scene.entities[1].components[0].position[2] = -7
+            $scene.entities[1].components[0].rotation = @(0, 1, 0, 0)
+            $scene.entities[2].components[0].position = @(0, 1, 0)
+        } else {
+            # Leave 5 cm clearance on either side of the gate between the two hulls.
+            $scene.entities[1].components[0].position[2] = 3.8
+            $scene.entities[2].components[0].position = @(0, 1, 5.4)
+        }
         # The second gate stays outside the interaction area for the entire match.
-        $scene.entities[1].components[0].position[2] = 3.8
-        $scene.entities[2].components[0].position = @(0, 1, 5.4)
         $scene.entities[2].components[0].scale[2] = 0.1
         $scene.entities[3].components[0].position = @(7, 1, -24)
     }
