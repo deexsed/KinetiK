@@ -22,6 +22,7 @@ struct Client::Impl {
     const serialization::MapPackage& map;
     Roster roster;
     NetworkId controlled;
+    serialization::Revision sessionRevision;
     Presentation presentation;
     Transport transport;
     Connection connection;
@@ -39,8 +40,9 @@ struct Client::Impl {
     bool pressed{};
     std::uint64_t discarded{};
 
-    Impl(const serialization::MapPackage& source, const char* endpoint, NetworkId seat)
-        : map{source}, roster{source}, controlled{seat}, presentation{controlled}
+    Impl(const serialization::MapPackage& source, const char* endpoint, NetworkId seat, SessionContent content)
+        : map{source}, roster{source}, controlled{seat}, sessionRevision{content.revision.value_or(source.revision)},
+          presentation{controlled, content.maxSpeed}
     {
         if (map.target != serialization::MapTarget::client || (controlled && !std::ranges::binary_search(roster.actors, controlled))) {
             throw std::invalid_argument{"Expected a client package and an existing moving seat"};
@@ -116,7 +118,7 @@ struct Client::Impl {
             throw std::runtime_error{"Disconnected or server snapshot deadline exceeded"};
         }
         if (!sentHello && transport.connected(connection)) {
-            send(Hello{map.mapId, map.revision, controlled});
+            send(Hello{map.mapId, sessionRevision, controlled});
             sentHello = true;
         }
         if (!latest.sequence) {
@@ -165,8 +167,8 @@ struct Client::Impl {
     }
 };
 
-Client::Client(const serialization::MapPackage& map, const char* endpoint, NetworkId seat)
-    : impl_{std::make_unique<Impl>(map, endpoint, seat)} {}
+Client::Client(const serialization::MapPackage& map, const char* endpoint, NetworkId seat, SessionContent content)
+    : impl_{std::make_unique<Impl>(map, endpoint, seat, content)} {}
 Client::~Client() = default;
 void Client::update(physics::VehicleControl control) { impl_->update(control); }
 bool Client::leave()

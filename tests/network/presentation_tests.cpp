@@ -85,6 +85,11 @@ void trackedTransitions()
     Actor car{1};
     car.vehicle = VehiclePose{VehicleKind::tracked};
     Presentation drive{1};
+    Presentation limited{1, 4.f};
+    auto moving = car;
+    moving.velocity[2] = -4.f;
+    require(limited.accept({1, 1, 0, 0, {moving}}) && limited.predict({1, {.throttle = 1.f}}) &&
+            near(limited.sample(1).front().velocity[2], -4.f), "Prediction ignored the profile speed");
     require(drive.accept({1, 1, 0, 0, {car}}), "Missing tracked baseline");
     std::uint32_t sequence = 0;
     const auto step = [&](VehicleControl input) {

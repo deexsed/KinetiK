@@ -28,7 +28,7 @@ private:
 // The caller supplies snapshots only after applying their reliable world state.
 class Presentation {
 public:
-    explicit Presentation(NetworkId controlled) : controlled_{controlled} {}
+    explicit Presentation(NetworkId controlled, std::optional<float> maxSpeed = {});
 
     // Copies accepted state. Rejection leaves history, prediction and diagnostics intact.
     [[nodiscard]] bool accept(const Snapshot& snapshot);
@@ -48,6 +48,7 @@ public:
 
 private:
     NetworkId controlled_;
+    std::optional<float> maxSpeed_;
     std::deque<Snapshot> history_;
     std::optional<Actor> predicted_;
     std::optional<Actor> displayFrom_;

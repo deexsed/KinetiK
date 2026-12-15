@@ -7,12 +7,19 @@
 
 namespace kinetik::network {
 
+// Optional game-defined content digest for Hello. Map and destruction
+// validation still use the original package revision. Speed is in m/s.
+struct SessionContent {
+    std::optional<serialization::Revision> revision;
+    std::optional<float> maxSpeed;
+};
+
 // One local test connection. Call update on the owner thread each frame, with
 // normalized controls and a rising edge for interact. The validated map must outlive
 // the client. A disconnect, deadline or protocol violation throws runtime_error.
 class Client final {
 public:
-    Client(const serialization::MapPackage& map, const char* endpoint, NetworkId seat);
+    Client(const serialization::MapPackage& map, const char* endpoint, NetworkId seat, SessionContent content = {});
     ~Client();
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;

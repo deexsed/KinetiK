@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iterator>
 #include <numeric>
+#include <stdexcept>
 
 namespace kinetik::network {
 namespace {
@@ -71,11 +72,12 @@ bool separateLife(const Actor& from, const Actor& to)
 
 // Short-horizon prediction starts at the last measured velocity. Only the
 // authority resolves suspension, contacts and changes to the drivable surface.
-void predictVehicle(Actor& actor, const physics::VehicleControl& control)
+void predictVehicle(Actor& actor, const physics::VehicleControl& control, std::optional<float> maxSpeed)
 {
     constexpr float dt = core::simulationStepSeconds;
     auto& pose = *actor.vehicle;
-    const auto tuning = physics::vehicleTuning(pose.kind);
+    auto tuning = physics::vehicleTuning(pose.kind);
+    if (maxSpeed) tuning.maxSpeed = *maxSpeed;
     pose.turretYaw = physics::advanceTurretYaw(pose.turretYaw, control.turret, tuning);
     auto& q = actor.rotation;
     const float forwardX = -2 * (q[0] * q[2] + q[1] * q[3]);
@@ -116,10 +118,10 @@ void predictVehicle(Actor& actor, const physics::VehicleControl& control)
     pose.rightWheelAngle = physics::wrapVehicleAngle(pose.rightWheelAngle + (next - side) * dt / tuning.wheelRadius);
 }
 
-void advance(Actor& actor, const Command& command)
+void advance(Actor& actor, const Command& command, std::optional<float> maxSpeed)
 {
     if (actor.vehicle) {
-        predictVehicle(actor, command.control);
+        predictVehicle(actor, command.control, maxSpeed);
         return;
     }
     actor.velocity = {command.control.throttle * driveSpeedMps, 0, 0};
@@ -191,6 +193,16 @@ double PlaybackClock::advance(std::uint64_t latest, double elapsedTicks, double 
     return *tick_;
 }
 
+Presentation::Presentation(NetworkId controlled, std::optional<float> maxSpeed)
+    : controlled_{controlled}, maxSpeed_{maxSpeed}
+{
+    if (maxSpeed) {
+        auto tuning = physics::vehicleTuning(physics::VehicleKind::tracked);
+        tuning.maxSpeed = *maxSpeed;
+        if (!controlled || !physics::validTuning(tuning)) throw std::invalid_argument{"Invalid prediction speed"};
+    }
+}
+
 bool Presentation::accept(const Snapshot& snapshot)
 {
     if (!validSnapshot(snapshot)) {
@@ -254,7 +266,7 @@ bool Presentation::accept(const Snapshot& snapshot)
         if (allowPrediction) {
             for (const auto& command : pending_) {
                 if (command.sequence > predictionSuppressedThrough_) {
-                    advance(corrected, command);
+                    advance(corrected, command, maxSpeed_);
                 }
             }
         }
@@ -299,9 +311,9 @@ bool Presentation::predict(Command command)
         displayFrom_ = displayTo_.value_or(*predicted_);
         displayTo_ = displayFrom_;
         displayTo_->velocity = predicted_->velocity;
-        advance(*displayTo_, command);
+        advance(*displayTo_, command, maxSpeed_);
     }
-    advance(*predicted_, command);
+    advance(*predicted_, command, maxSpeed_);
     if (displayTo_) {
         // Keep physics and diagnostics exact. Absorb small reconciliation
         // errors over several fixed steps without filtering steering input.
