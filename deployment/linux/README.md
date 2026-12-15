@@ -29,6 +29,10 @@
 
 ## Выкладка
 
+Нужны GNU coreutils, findutils, cmp и flock. Дерево релизов принадлежит администратору, у служб нет прав на запись. Подготовка публикует версию целиком после проверки и отказывается заменять уже существующую. После ошибки копирования можно повторить stage с тем же номером. Команда verify проверяет состав, исполняемые файлы и SHA-256 без остановки служб. При активации проверка повторяется под блокировкой.
+
+Для автономной проверки выполните `sh tests/alpha/check_deploy.sh temp/phase14 SERVER BACKEND SENDER` с существующим временным каталогом и тремя путями к бинарникам из примера ниже. Тест работает в отдельном подкаталоге без обращения к systemd.
+
 Запускайте от администратора из проверенного дерева исходников. Для второй карты заведите независимый слот terrasses1 с отдельным портом и состоянием. В activate перечислите **все** слоты хоста. Обновляйте по одному узлу. Если стоп завершился с ошибкой, проверьте очередь и доставку до повторной попытки.
 
 ```sh
@@ -36,6 +40,7 @@ sh deployment/linux/deploy.sh stage /opt/kinetik 0.15.0-alpha.6 \
   builds/delivery/apps/server/kinetik-game-server \
   builds/linux-backend-release/backend/kinetik-game-backend \
   builds/delivery/apps/server/kinetik-result-sender
+sh deployment/linux/deploy.sh verify /opt/kinetik 0.15.0-alpha.6
 sh deployment/linux/deploy.sh activate /opt/kinetik 0.15.0-alpha.6 depot1 terrasses1
 systemctl enable kinetik-service@accounts kinetik-service@results kinetik-slot@depot1 kinetik-slot@terrasses1
 systemctl is-active kinetik-service@accounts kinetik-service@results
