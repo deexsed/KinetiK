@@ -17,17 +17,11 @@ $stage = Join-Path $output "Карта командного боя $([guid]::New
 $null = [IO.Directory]::CreateDirectory($stage)
 $packages = New-TeamMatchPackage $forge $stage
 
-$cases = @(
-    @{ Mode = 'combat'; Rule = '15,2,1'; Seats = 2; Kills = @(2,0); Cause = 'scoreLimit' }
-    @{ Mode = 'draw'; Rule = '2,2,1'; Seats = 2; Kills = @(0,0); Cause = 'timeLimit' }
-    @{ Mode = 'full'; Rule = '15,8,10'; Seats = 16; Kills = @(1,0); Cause = 'scoreLimit' }
-    @{ Mode = 'moving'; Rule = '7,2,1'; Seats = 2; Kills = @(0,1); Cause = 'timeLimit' }
-)
-for ($index = 0; $index -lt $cases.Count; ++$index) {
-    $case = $cases[$index]
+. (Join-Path $PSScriptRoot 'tdm-results.ps1')
+for ($index = 0; $index -lt $tdmCases.Count; ++$index) {
+    $case = $tdmCases[$index]
     $mode = $case.Mode
     $seats = $case.Seats
-    $expectedScore = ($case.Kills | ForEach-Object { $_ * ($seats / 2) }) -join ':'
     $assignments = $fleet
     $sessionPackage = $packages
     if ($mode -eq 'moving') {
@@ -63,21 +57,6 @@ for ($index = 0; $index -lt $cases.Count; ++$index) {
             $observer = Start-SessionChild 'late-observer' $client (@($clientPackage, $endpoint, '0', $mode) + $profileArgs)
             Wait-SessionStage $observer 10
             $report = Read-NetworkLog (Join-Path $logs 'server.out')
-            $final = [regex]::Matches($report, '(?m)^match_finished_tick=(\d+) scores=(\d+),(\d+) remaining_ticks=(\d+)\s*$')
-            if ($final.Count -ne 1) { throw 'Expected exactly one authoritative match result' }
-            $fields = $final[0].Groups
-            $score = "$($fields[2].Value):$($fields[3].Value)"
-            if ($score -cne $expectedScore) { throw "Unexpected server score $score" }
-            $generation = if ($mode -eq 'draw') { 0 } else { 1 }
-            if ($mode -eq 'full') {
-                $events = [regex]::Matches($report, '(?m)^destruction_tick=\d+ generation=(\d+)\s*$')
-                if ($events.Count -lt 1 -or $events.Count -gt 8 -or
-                    $events[-1].Groups[1].Value -ne [string] $events.Count -or
-                    $report -notmatch '\bsnapshot_bytes=1100\b' -or $report -match 'snapshots_over_1100=[1-9]') {
-                    throw 'Unexpected destruction generations or full snapshot size'
-                }
-                $generation = $events.Count
-            }
             # Reopen from a separate process twice. A missing acknowledgement must
             # preserve the exact result, even after every player has disconnected.
             $pending = & $server --pending-result $resultDatabase
@@ -85,28 +64,14 @@ for ($index = 0; $index -lt $cases.Count; ++$index) {
             $retry = & $server --pending-result $resultDatabase
             if ($LASTEXITCODE -or $retry -cne $pending) { throw 'Result changed before acknowledgement' }
             $record = $pending | ConvertFrom-Json
-            if (!$report.Contains("match_id=$($record.matchId)") -or
-                !$report.Contains("map=$($record.mapId) revision=$($record.revision)") -or
-                $record.finishTick -ne [long] $fields[1].Value -or $record.remainingTicks -ne [int] $fields[4].Value -or
-                ($record.scores -join ':') -cne $score -or $record.endReason -cne $case.Cause -or
-                $record.players.Count -ne $seats) {
-                throw 'Persisted result does not match the completed session'
-            }
-            foreach ($seat in 1..$seats) {
-                $player = $record.players[$seat - 1]
-                $team = ($seat - 1) % 2
-                $kills = $case.Kills[$team]
-                if ($player.seat -ne $seat -or $player.team -ne $team -or $player.kills -ne $kills -or
-                    $player.deaths -ne $case.Kills[1 - $team] -or $player.damageDealt -ne (100 * $kills)) {
-                    throw "Unexpected persisted statistics for seat $seat"
-                }
-            }
+            $generation = Assert-TdmResult $case $report $record
+            $score = $record.scores -join ':'
             $summary.Drivers = $seats
             $summary.Generation = $generation
             $summary.MatchId = $record.matchId
             $summary.FinalScore = $score
             $summary.EndReason = $record.endReason
-            $summary.RemainingTicks = [int] $fields[4].Value
+            $summary.RemainingTicks = $record.remainingTicks
             $summary.Network = [ordered]@{}
             foreach ($peer in ($drivers + $observer)) {
                 $result = Read-SessionOutput $peer
