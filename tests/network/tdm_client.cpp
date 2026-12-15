@@ -71,6 +71,7 @@ void runBots(const serialization::MapPackage& map, Client& client, bool late)
     std::optional<std::uint64_t> finishedTick;
     std::optional<Match> finalMatch;
     std::array<Participant, seats> finalPlayers{};
+    std::array<std::array<float, 3>, seats> spawns{};
     std::bitset<seats> moved;
     bool waiting{}, playing{}, damaged{}, killed{}, respawned{};
     auto remaining = duration;
@@ -111,11 +112,13 @@ void runBots(const serialization::MapPackage& map, Client& client, bool late)
             require((bot.health == 100 || ((teams || solid || gate) && (bot.health == 50 || down))) &&
                         (down ? bot.respawnTicks > 0 && bot.respawnTicks <= second : bot.respawnTicks == 0),
                     "Bot health, score and respawn state disagree");
+            if (match.phase == MatchPhase::waiting) spawns[i] = actor.position;
             if (match.phase == MatchPhase::playing) {
-                lateralTravel = std::max(lateralTravel, std::abs(actor.position[0]));
-                const float spawnZ = (team == 0 ? 1.f : -1.f) * (teams ? 14.f : 7.f);
-                const float spawnX = teams ? (i < 2 ? -4.f : 4.f) : 0.f;
-                if (std::hypot(actor.position[0] - spawnX, actor.position[2] - spawnZ) > 0.25f &&
+                require(waiting, "Bot observer missed the starting positions");
+                const float dx = actor.position[0] - spawns[i][0];
+                const float dz = actor.position[2] - spawns[i][2];
+                lateralTravel = std::max(lateralTravel, std::abs(dx));
+                if (std::hypot(dx, dz) > 0.25f &&
                     std::hypot(actor.velocity[0], actor.velocity[2]) > 0.5f) {
                     moved.set(i);
                 }

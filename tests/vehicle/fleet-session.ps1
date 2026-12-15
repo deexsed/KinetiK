@@ -108,13 +108,18 @@ function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFix
         $barrier.components[0].scale = @(4, 2, 1)
     }
     if ($SpawnWalls) {
+        # Outside interaction range, both bots must move after the gate opens.
+        # Keep the tighter turn around the solid barrier in its own scenario.
+        $start = $SolidBarrier ? 7 : 16
+        $scene.entities[0].components[0].position[2] = $start
+        $scene.entities[1].components[0].position[2] = -$start
         # A 10 cm physical gap behind each chassis is inside its conservative
         # 1.69 m turning radius. Both drivers must still be able to drive out.
         $template = $scene.entities[4] | ConvertTo-Json -Depth 12
         foreach ($i in 0..1) {
             $wall = $template | ConvertFrom-Json
             $wall.id = '9d7417d0-9ce3-4793-83be-{0:d12}' -f ($scene.entities.Count + 1)
-            $wall.components[0].position = @(0, 1, (9.1 * (1 - 2 * $i)))
+            $wall.components[0].position = @(0, 1, (($start + 2.1) * (1 - 2 * $i)))
             $wall.components[0].scale = @(8, 2, 1)
             $scene.entities += $wall
         }
