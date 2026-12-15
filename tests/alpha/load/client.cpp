@@ -1,3 +1,4 @@
+#include "../../../game/bots/depot_driver.hpp"
 #include <kinetik/game/lineup.hpp>
 #include <kinetik/network/client.hpp>
 #include <kinetik/serialization/kpak.hpp>
@@ -38,8 +39,9 @@ int main(int argc, char** argv) try
     physics::VehicleControl control{.brake = 1};
     const auto deadline = core::MonotonicClock::now() + 420s;
     const bool rear = seat > 16;
-    bool reverse{}, running{};
-    std::uint64_t previous{}, nextAction{};
+    game::DepotDriver driver;
+    bool running{};
+    std::uint64_t previous{};
     float distance{};
     unsigned broken{}, frames{};
     while (core::MonotonicClock::now() < deadline) {
@@ -84,20 +86,7 @@ int main(int argc, char** argv) try
             }
             continue;
         }
-        if (!actor.participant->health) {
-            control = {.brake = 1};
-            reverse = false;
-            continue;
-        }
-        // Keep two independent rows per team in the 32-seat stress run.
-        if (z < (rear ? 19.f : 6.f)) reverse = true;
-        if (z > (rear ? 24.f : 14.f)) reverse = false;
-        control.brake = 0;
-        control.throttle = reverse ? -0.4f : 0.4f;
-        if (frame.tick >= nextAction) {
-            control.interact = true;
-            nextAction = frame.tick + 120 + seat % 17;
-        }
+        control = driver.drive(frame, seat);
     }
     throw std::runtime_error{"Load client deadline exceeded"};
 } catch (const std::exception& error) {
