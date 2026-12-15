@@ -46,3 +46,25 @@ Invoke-NetworkSession $BuildDirectory $packages $stage $Port '' $false -ClientFi
         $summary.Observers = $observers.Count
         $summary.FinalScore = '0:0'
     }
+
+# Reuse the released port and the arena, with a fresh server and result database.
+Invoke-NetworkSession $BuildDirectory $packages $stage $Port '' $false -ClientFile 'kinetik-invalid-client.exe' `
+    -ServerOptions ($fleet + @('--tdm', '15,2,1')) -Scenario {
+        $second = Start-SessionChild 'team-two' $driverExecutable @($clientPackage, $endpoint, '2', 'combat')
+        Wait-SessionStage $second 10 'seat=2 waiting=1'
+        $first = Start-SessionChild 'rejoining-driver' $client @($endpoint, $clientPackage, 'reconnect-playing')
+        Wait-SessionStage @($first, $second) 22
+        foreach ($driver in $first, $second) {
+            if (!(Read-SessionOutput $driver).Contains('score=2:0 ')) { throw 'Drivers disagree after rejoin' }
+        }
+        $pending = & $server --pending-result $resultDatabase
+        if ($LASTEXITCODE -or !$pending) { throw 'Missing result after rejoin' }
+        $record = $pending | ConvertFrom-Json
+        if (($record.scores -join ':') -cne '2:0' -or $record.players.Count -ne 2 -or
+            $record.players[0].seat -ne 1 -or $record.players[0].kills -ne 2 -or
+            $record.players[0].damageDealt -ne 200 -or $record.players[1].deaths -ne 2) {
+            throw 'The result did not preserve statistics across the seat transfer'
+        }
+        $summary.FinalScore = '2:0'
+        $summary.MatchId = $record.matchId
+    }

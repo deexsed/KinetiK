@@ -64,6 +64,68 @@ void verifyReservedSeats(const char* endpoint, const serialization::MapPackage& 
     throw std::runtime_error{"TDM capacity probe timed out: " + client.diagnostics()};
 }
 
+void verifyLiveRejoin(const char* endpoint, const serialization::MapPackage& map)
+{
+    using Clock = core::MonotonicClock;
+    const auto deadline = Clock::now() + 18s;
+    std::uint64_t departureTick{};
+    std::uint32_t remaining{};
+    for (const bool returning : {false, true}) {
+        Client client{map, endpoint, 1};
+        bool playing = false;
+        auto nextContact = Clock::now();
+        while (Clock::now() < deadline) {
+            const auto now = Clock::now();
+            const bool interact = playing && now >= nextContact;
+            if (interact) nextContact = now + 350ms;
+            client.update({.interact = interact});
+            std::this_thread::sleep_for(2ms);
+            if (!client.ready()) continue;
+            const auto& frame = client.latest();
+            if (!frame.match || frame.actors.size() != 2 || frame.actors[0].id != 1 || frame.actors[1].id != 2 ||
+                !frame.actors[0].participant || !frame.actors[1].participant) {
+                throw std::runtime_error{"Rejoin lost the two-seat roster"};
+            }
+            const auto& match = *frame.match;
+            const auto& driver = *frame.actors[0].participant;
+            const auto& target = *frame.actors[1].participant;
+            if (driver.team != 0 || driver.health != 100 || target.team != 1 || match.scores[1] != 0) {
+                throw std::runtime_error{"Unexpected driver state or team assignment"};
+            }
+            if (returning && !playing) {
+                if (match.phase != MatchPhase::playing || match.scores[0] != 1 || target.health != 50 ||
+                    target.life != 1 || frame.processed != 0 || match.feedback != ContactFeedback::none ||
+                    frame.generation != 1 || !client.destroyed(map.entityIds.at(2)) ||
+                    frame.tick <= departureTick || match.remainingTicks >= remaining ||
+                    frame.tick - departureTick != remaining - match.remainingTicks) {
+                    throw std::runtime_error{"Rejoin reset the match, paused its clock or inherited private input state"};
+                }
+            }
+            if (match.phase == MatchPhase::waiting && !playing) continue;
+            if (match.phase == MatchPhase::finished) {
+                if (!returning || match.scores[0] != 2 || !frame.processed || target.health || target.life != 1 ||
+                    !client.leave()) {
+                    throw std::runtime_error{"Rejoined driver did not finish the same match"};
+                }
+                std::cout << "reconnect=playing score=2:0 result=passed\n";
+                return;
+            }
+            if (match.phase != MatchPhase::playing) throw std::runtime_error{"Unexpected match restart"};
+            playing = true;
+            if (!returning && match.scores[0] == 1 && target.life == 1 && target.health == 50) {
+                departureTick = frame.tick;
+                remaining = match.remainingTicks;
+                if (!frame.processed || match.feedback != ContactFeedback::hit || !client.leave()) {
+                    throw std::runtime_error{"Expected an acknowledged contact and confirmed departure"};
+                }
+                break;
+            }
+        }
+        if (!departureTick) break;
+    }
+    throw std::runtime_error{"Timed out testing a live seat transfer"};
+}
+
 void verifyRejection(const char* endpoint, const serialization::MapPackage& map, std::string_view mode)
 {
     const bool overload = mode == "overload";
@@ -170,7 +232,9 @@ int main(int argc, char** argv) try
     const auto map = kinetik::serialization::readMapPackage(std::filesystem::path{argv[2]} / "manifest.kmap");
     const auto endpoint = kinetik::network::asciiArgument(argv[1]);
     const auto mode = kinetik::network::asciiArgument(argv[3]);
-    if (mode == "hold-observer" || mode == "reconnect-finished") {
+    if (mode == "reconnect-playing") {
+        verifyLiveRejoin(endpoint.c_str(), map);
+    } else if (mode == "hold-observer" || mode == "reconnect-finished") {
         verifyReservedSeats(endpoint.c_str(), map, mode == "hold-observer");
     } else {
         verifyRejection(endpoint.c_str(), map, mode);
