@@ -552,6 +552,21 @@ void vehicleScene()
         require(std::abs(overview[0] * x + overview[12]) < overview[3] * x + overview[15],
                 "Spectator camera lost a vehicle outside the horizontal field of view");
     }
+    // Two bots on opposite sides of the pavilion start 28 metres apart along Z.
+    sandbox::VehicleCamera spectator;
+    actors[0].position = {16, 1, 14};
+    actors[1].position = {16, 1, -14};
+    for (const float aspect : {1.6F, 0.75F}) {
+        require(spectator.update(actors, 0, scene, aspect, 1), "Missing bot overview");
+        const auto view = spectator.viewProjection(aspect);
+        for (const auto& actor : actors) {
+            const auto z = actor.position[2];
+            const float w = view[3] * 16 + view[7] + view[11] * z + view[15];
+            const float x = (view[0] * 16 + view[4] + view[8] * z + view[12]) / w;
+            require(w > 0 && std::abs(x) < 0.95F && x * z < -6,
+                    "Bot spawns are clipped or overlap near the middle of the spectator view");
+        }
+    }
 }
 
 void vehicleCameraRespawn()

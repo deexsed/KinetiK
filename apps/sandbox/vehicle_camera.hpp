@@ -43,6 +43,7 @@ public:
         }
         if (!target) {
             follow_.reset();
+            spectatorYaw_.reset();
             return false;
         }
         Position pivot{};
@@ -52,12 +53,20 @@ public:
         pivot[1] += 0.72F;
         if (count > 1) {
             follow_.reset();
-            const double spread = std::hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]);
-            (void)camera_.setOrbit(0.52, 0.50, 6);
-            (void)camera_.frameSphere(pivot, 2.0 + spread * 0.5, aspect);
+            // Keep the initial long axis horizontal. Recomputing yaw during
+            // a crossing or respawn would abruptly swap the spectator's view.
+            if (!spectatorYaw_) {
+                spectatorYaw_ = high[2] - low[2] > high[0] - low[0] ? std::numbers::pi / 2 : 0.0;
+            }
+            const rendering::SceneBox group{pivot, {2.0 + (high[0] - low[0]) * 0.5,
+                                                    1.5 + (high[1] - low[1]) * 0.5,
+                                                    2.0 + (high[2] - low[2]) * 0.5}};
+            (void)camera_.setOrbit(*spectatorYaw_, 0.88, 6);
+            (void)camera_.frameBox(group, aspect);
             return true;
         }
 
+        spectatorYaw_.reset();
         const auto back = rendering::rotateOffset(target->rotation, Position{0, 0, 1});
         const auto heading = std::atan2(back[0], back[2]);
         const double blend = 1.0 - std::exp(-8.0 * seconds);
@@ -138,6 +147,7 @@ private:
 
     rendering::EditorCamera camera_;
     std::optional<Follow> follow_;
+    std::optional<double> spectatorYaw_;
 };
 
 } // namespace kinetik::sandbox
