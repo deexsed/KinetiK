@@ -89,6 +89,11 @@ void check(const std::filesystem::path& root)
     invalid("000000000002", "000000000001");
     invalid("Бастион", "a\\u0000b");
     invalid("Бастион", "\xff");
+    invalid("Бастион", "   ");
+    invalid("Бастион", "A\\u2028B");
+    invalid("000000000001", "00000000000A");
+    invalid("tracked", "invalid");
+    invalid("weapon", "unknown");
     invalid("pulse", "unknown");
     invalid("#59C3AB", "#12gg34");
     invalid("dust", "bad");
@@ -120,6 +125,13 @@ void check(const std::filesystem::path& root)
     const auto& scout = variant.vehicles.at(map.entityIds[0]);
     const auto& support = original.vehicles.at(map.entityIds[1]);
     require(defender.role() == "Defender" && scout.role() == "Scout" && support.role() == "Support");
+    require(defender.tuning.kind == physics::VehicleKind::tracked && defender.skin.trail == Trail::dust &&
+            defender.equipment.operation == EffectOp::multiply && defender.equipment.removal == Removal::manual);
+    require(support.tuning.kind == physics::VehicleKind::wheeled && support.skin.trail == Trail::spark &&
+            support.equipment.operation == EffectOp::add && support.equipment.removal == Removal::onDeath);
+    const auto plain = load(change(change(text, "multiply", "override"), "dust", "none"));
+    require(plain.driver(map, 1).equipment.operation == EffectOp::overrideValue &&
+            plain.driver(map, 1).skin.trail == Trail::none);
     constexpr std::array<SeatId, 3> seats{1, 2, 3};
     TeamDeathmatch match{MatchConfig::parse("30,3,1"), seats};
     require(match.applyEffect(1, defender.equipment));

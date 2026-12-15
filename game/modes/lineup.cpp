@@ -1,10 +1,9 @@
 #include <kinetik/game/lineup.hpp>
 
 #include <kinetik/core/file.hpp>
-#include <kinetik/serialization/strict_json.hpp>
+#include <lineup/validate.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <span>
 #include <stdexcept>
@@ -12,104 +11,37 @@
 namespace kinetik::game {
 namespace {
 
-using serialization::detail::Json;
-using serialization::detail::requireFields;
-
-int number(const Json& object, const char* field, int low, int high)
+VehicleProfile profile(contracts::LineupProfile&& data)
 {
-    const auto& value = object.at(field);
-    if (value.is_number_integer()) {
-        // Check before narrowing, including UINT64_MAX.
-        if (value.is_number_unsigned()) {
-            const auto n = value.get<std::uint64_t>();
-            if (n <= static_cast<unsigned>(high) && static_cast<int>(n) >= low) return static_cast<int>(n);
-        } else {
-            const auto n = value.get<std::int64_t>();
-            if (n >= low && n <= high) return static_cast<int>(n);
-        }
-    }
-    throw std::invalid_argument{std::string{"Invalid integer: "} + field};
-}
-
-template<class T>
-T choice(const Json& object, const char* field, std::initializer_list<std::pair<std::string_view, T>> choices)
-{
-    const auto& value = object.at(field).get_ref<const std::string&>();
-    for (const auto& [name, option] : choices) {
-        if (value == name) return option;
-    }
-    throw std::invalid_argument{std::string{"Invalid choice: "} + field};
-}
-
-Skin skin(const Json& json)
-{
-    requireFields(json, {"paint", "trail"}, "skin");
-    Skin result;
-    result.trail = choice<Trail>(json, "trail", {{"none", Trail::none}, {"spark", Trail::spark}, {"dust", Trail::dust}});
-    const auto& hex = json.at("paint").get_ref<const std::string&>();
-    if (hex.size() != 7 || hex.front() != '#') throw std::invalid_argument{"Expected #RRGGBB paint"};
-    const char* cursor = hex.data() + 1;
-    for (auto& channel : result.paint) {
-        unsigned value{};
-        const auto [end, error] = std::from_chars(cursor, cursor + 2, value, 16);
-        if (error != std::errc{} || end != cursor + 2) throw std::invalid_argument{"Invalid paint channel"};
-        cursor = end;
-        const float s = static_cast<float>(value) / 255.f;
-        channel = s <= 0.04045f ? s / 12.92f : std::pow((s + 0.055f) / 1.055f, 2.4f);
-    }
-    return result;
-}
-
-Effect equipment(const Json& json)
-{
-    requireFields(json, {"operation", "value", "priority", "duration", "removal"}, "equipment");
-    const auto op = choice<EffectOp>(json, "operation", {{"add", EffectOp::add}, {"multiply", EffectOp::multiply},
-                                                       {"override", EffectOp::overrideValue}});
-    Effect effect{equipmentSource, op,
-                  number(json, "value", op == EffectOp::add ? -99 : 1, op == EffectOp::multiply ? 200 : 100),
-                  static_cast<std::uint8_t>(number(json, "priority", 0, 255)),
-                  core::SimulationTicks{number(json, "duration", 0, 3600)},
-                  Stacking::refresh,
-                  choice<Removal>(json, "removal", {{"manual", Removal::manual}, {"onDeath", Removal::onDeath}})};
-    effect.validate();
-    return effect;
-}
-
-VehicleProfile profile(const Json& json)
-{
-    auto name = json.at("name").get<std::string>();
-    if (name.size() > 64 || !world::validEntityName(name) || name.find_first_not_of(' ') == std::string::npos) {
-        throw std::invalid_argument{"Invalid vehicle name (1..64 UTF-8 bytes)"};
-    }
+    using Op = contracts::LineupProfile::Operation;
+    using Track = contracts::LineupProfile::Trail;
     using enum physics::VehicleKind;
-    auto tuning = physics::vehicleTuning(choice<physics::VehicleKind>(json, "drive", {{"tracked", tracked}, {"wheeled", wheeled}}));
-    tuning.maxSpeed = static_cast<float>(number(json, "speed", 4, 24));
-    const auto& w = json.at("weapon");
-    requireFields(w, {"kind", "power", "cooldown", "reach"}, "weapon");
-    Weapon weapon{choice<WeaponKind>(w, "kind", {{"pulse", WeaponKind::pulse}, {"guard", WeaponKind::guard}}),
-                  static_cast<unsigned>(number(w, "power", 1, 100)), core::SimulationTicks{number(w, "cooldown", 5, 180)},
-                  static_cast<float>(number(w, "reach", 4, 40))};
-    return {std::move(name), tuning, weapon, equipment(json.at("equipment")), skin(json.at("skin"))};
+    auto tuning = physics::vehicleTuning(data.wheeled ? wheeled : tracked);
+    tuning.maxSpeed = static_cast<float>(data.speed);
+    const Weapon weapon{data.guard ? WeaponKind::guard : WeaponKind::pulse, data.power,
+                        core::SimulationTicks{data.cooldown}, static_cast<float>(data.reach)};
+    const auto op = data.operation == Op::add ? EffectOp::add :
+                    data.operation == Op::multiply ? EffectOp::multiply : EffectOp::overrideValue;
+    const Effect gear{equipmentSource, op, data.value, data.priority, core::SimulationTicks{data.duration},
+                      Stacking::refresh, data.removeOnDeath ? Removal::onDeath : Removal::manual};
+    gear.validate();
+    Skin skin;
+    skin.trail = data.trail == Track::spark ? Trail::spark : data.trail == Track::dust ? Trail::dust : Trail::none;
+    std::ranges::transform(data.paint, skin.paint.begin(), [](unsigned value) {
+        const float s = static_cast<float>(value) / 255.f;
+        return s <= 0.04045f ? s / 12.92f : std::pow((s + 0.055f) / 1.055f, 2.4f);
+    });
+    return {std::move(data.name), tuning, weapon, gear, skin};
 }
 
 std::string parse(std::string_view text, Lineup& lineup) try
 {
     if (text.empty() || text.size() > maxLineupBytes) throw std::invalid_argument{"Invalid lineup size"};
     const auto json = serialization::detail::parseDocument(std::as_bytes(std::span{text}), "lineup");
-    requireFields(json, {"version", "vehicles"}, "lineup");
-    number(json, "version", 1, 1);
-    const auto& vehicles = json.at("vehicles");
-    if (!vehicles.is_array() || vehicles.size() < 2 || vehicles.size() > 16) {
-        throw std::invalid_argument{"Expected 2..16 vehicle profiles"};
-    }
-    for (const auto& v : vehicles) {
-        requireFields(v, {"entity", "name", "drive", "speed", "weapon", "equipment", "skin"}, "vehicle");
-        const auto id = core::parseUuid(v.at("entity").get_ref<const std::string&>());
-        if (!lineup.vehicles.emplace(id, profile(v)).second) throw std::invalid_argument{"Duplicate lineup entity"};
+    for (auto& [id, data] : contracts::validateLineup(json)) {
+        lineup.vehicles.emplace(id, profile(std::move(data)));
     }
     return json.dump(2) + '\n';
-} catch (const Json::exception&) {
-    throw std::invalid_argument{"Invalid lineup field type"};
 } catch (const std::runtime_error& error) {
     throw std::invalid_argument{error.what()};
 }
