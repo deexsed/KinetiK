@@ -40,9 +40,11 @@ public:
                 "Cannot configure HTTPS request");
         std::wstring headers = L"Accept-Encoding: identity\r\n";
         if (offset) headers += L"Range: bytes=" + std::to_wstring(offset) + L"-\r\n";
-        require(WinHttpSendRequest(request_.get(), headers.c_str(), static_cast<DWORD>(headers.size()),
-                                   nullptr, 0, 0, 0) && WinHttpReceiveResponse(request_.get(), nullptr),
-                "HTTPS request failed");
+        if (!WinHttpSendRequest(request_.get(), headers.c_str(), static_cast<DWORD>(headers.size()),
+                                nullptr, 0, 0, 0) || !WinHttpReceiveResponse(request_.get(), nullptr)) {
+            const auto error = GetLastError();
+            throw std::runtime_error{"HTTPS request failed (WinHTTP " + std::to_string(error) + ")"};
+        }
         DWORD status{}, size = sizeof status;
         require(WinHttpQueryHeaders(request_.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                                     nullptr, &status, &size, nullptr) && (status == 200 || (offset && status == 206)),
