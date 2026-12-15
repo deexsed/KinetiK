@@ -14,6 +14,8 @@
 
 [Phase 13. Аккаунты и магазин](docs/roadmap/phase-13.md) описывает сборку Linux Backend, миграции PostgreSQL, получение билетов, начисление наград и использование покупки в следующем матче.
 
+[Phase 14. Закрытая альфа](docs/roadmap/phase-14.md) описывает подписанную Windows-игру, подбор игроков, Linux-слоты и проверку полного матча.
+
 ## Windows x64
 
 Из x64 Native Tools Command Prompt, в корне проекта. В PATH нужны CMake 3.25+, Ninja и Bash из Git for Windows для сборки KTX-Software. Visual Studio устанавливает Ninja с компонентом C++ CMake Tools. Если команда `where ninja` его не находит, добавьте каталог `Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja` из установки Visual Studio в PATH текущей сессии.
