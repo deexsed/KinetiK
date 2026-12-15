@@ -27,7 +27,11 @@ struct CurlRuntime {
     CurlRuntime()
     {
         // Disable libcurl's optional TLS key log before creating any TLS session.
+#ifdef _WIN32
+        if (_wputenv_s(L"SSLKEYLOGFILE", L"") != 0) {
+#else
         if (unsetenv("SSLKEYLOGFILE") != 0) {
+#endif
             throw std::runtime_error{"Cannot disable the TLS key log"};
         }
         checkCurl(curl_global_init(CURL_GLOBAL_DEFAULT));
@@ -61,7 +65,7 @@ inline CurlUrl endpoint(const char* input, const char* path)
 inline void requireCredentialFile(const char* file)
 {
     std::error_code error;
-    if (!std::filesystem::is_regular_file(file, error)) {
+    if (!std::filesystem::is_regular_file(std::filesystem::u8path(file), error)) {
         throw std::invalid_argument{"Expected an accessible PEM file"};
     }
 }

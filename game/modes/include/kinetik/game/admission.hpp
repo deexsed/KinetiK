@@ -19,5 +19,7 @@ struct Admission {
 [[nodiscard]] Admission loadAdmission(const std::filesystem::path& file,
                                       const serialization::MapPackage& map, const Lineup& lineup);
 [[nodiscard]] serialization::Revision ticketProof(const std::filesystem::path& file, const Lineup& lineup);
+// Consumes a single in-memory ticket without persisting it to a user profile.
+[[nodiscard]] serialization::Revision proofFor(const Lineup& lineup, std::string_view secret);
 
 } // namespace kinetik::game

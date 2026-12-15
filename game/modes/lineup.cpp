@@ -94,8 +94,13 @@ Lineup loadLineup(const std::filesystem::path& path, const serialization::MapPac
 {
     const auto bytes = core::readBoundedFile(path, 1, maxLineupBytes);
     if (!bytes) throw std::invalid_argument{"Cannot read bounded lineup file"};
+    return parseLineup({reinterpret_cast<const char*>(bytes->data()), bytes->size()}, map);
+}
+
+Lineup parseLineup(std::string_view utf8, const serialization::MapPackage& map)
+{
     Lineup lineup;
-    auto canonical = parse({reinterpret_cast<const char*>(bytes->data()), bytes->size()}, lineup);
+    auto canonical = parse(utf8, lineup);
     for (const auto& [id, vehicle] : lineup.vehicles) {
         const auto body = std::ranges::find(map.bodies, id, &serialization::MapBody::entityId);
         if (body == map.bodies.end() || body->motion != world::MotionType::dynamic) {

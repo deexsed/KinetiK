@@ -15,6 +15,7 @@ namespace {
 constexpr std::size_t ticketBytes = 32;
 constexpr std::size_t hexLength = 2 * ticketBytes;
 constexpr std::size_t maxAdmissionBytes = 8192;
+} // namespace
 
 serialization::Revision proofFor(const Lineup& lineup, std::string_view secret)
 {
@@ -34,8 +35,6 @@ serialization::Revision proofFor(const Lineup& lineup, std::string_view secret)
     }
     return serialization::mapContentHash(input);
 }
-} // namespace
-
 serialization::Revision ticketProof(const std::filesystem::path& file, const Lineup& lineup)
 {
     const auto bytes = core::readBoundedFile(file, hexLength, hexLength + 1);

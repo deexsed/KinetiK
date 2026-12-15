@@ -62,6 +62,8 @@ struct Lineup {
 // documents and file errors throw std::invalid_argument before publishing data.
 [[nodiscard]] std::string normalizeLineup(std::string_view utf8);
 [[nodiscard]] std::string defaultLineup();
+// Same bounded validation for an authenticated matchmaking response.
+[[nodiscard]] Lineup parseLineup(std::string_view utf8, const serialization::MapPackage& map);
 [[nodiscard]] Lineup loadLineup(const std::filesystem::path& path, const serialization::MapPackage& map);
 
 } // namespace kinetik::game
