@@ -21,7 +21,7 @@ def test(root, backend, client, certs, arena, api):
                               body={"nickname":"Игрок"+secrets.token_hex(5),"password":secrets.token_hex(20)})
             (root/user).write_text(response["token"])
         metadata = json.loads((arena/"map.json").read_text(encoding="utf-8"))
-        group = {"map":metadata["id"],"revision":metadata["revision"],"protocol":7}
+        group = {"map":metadata["id"],"revision":metadata["revision"],"protocol":8}
         config = {**group,"endpoint":"127.0.0.1:29732",
                   "lineup":json.loads((arena/"lineup.json").read_text(encoding="utf-8"))}
         check(len(config["lineup"]["vehicles"])==2,"Test requires the two-player build")
@@ -32,7 +32,9 @@ def test(root, backend, client, certs, arena, api):
         def state(user, key):
             return request(user,"poll",key)["state"]
 
-        request("one","join",{**group,"protocol":6},False)
+        for incompatible in (7, 9, 0xf8):
+            request("one","join",{**group,"protocol":incompatible},False)
+            invoke(backend,"--allocate",body={**config,"protocol":incompatible},accepted=False)
         request("one","join",{**group,"seat":1},False)
         first = join("one",group)
         stale = join("two",{**group,"revision":"0"*64})
@@ -52,7 +54,8 @@ def test(root, backend, client, certs, arena, api):
             for index,(user,key) in enumerate((("one",first),("two",second)),1):
                 result=request(user,"poll",key)
                 check(result["state"]=="ready" and result["endpoint"]==config["endpoint"] and
-                      result["seat"]==index and result["lineup"]==claimed[0]["lineup"] and
+                      result["protocol"]==group["protocol"] and result["seat"]==index and
+                      result["lineup"]==claimed[0]["lineup"] and
                       "secret" not in json.dumps(result),"Invalid assignment")
             report={"matchId":match_id,"kind":"frames","frames":4000,"p95Us":14500,"code":0}
             request("one","report",{**report,"frames":-1},False)

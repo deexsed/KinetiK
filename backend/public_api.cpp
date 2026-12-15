@@ -4,6 +4,7 @@
 #include "db.hpp"
 #include <lineup/validate.hpp>
 #include <result_contract.hpp>
+#include <session_limits.hpp>
 
 #include <kinetik/serialization/strict_json.hpp>
 #include <httplib.h>
@@ -77,7 +78,7 @@ Pool pool(const Json& data)
     if (map.size() > 48 || map.front() < 'a' || map.front() > 'z' ||
         map.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos ||
         revision.size() != 64 || revision.find_first_not_of("0123456789abcdef") != std::string::npos ||
-        !protocol.is_number_unsigned() || protocol != 7) {
+        !protocol.is_number_unsigned() || protocol != kinetik::contracts::protocolVersion) {
         throw std::invalid_argument{"Unsupported matchmaking pool"};
     }
     return {map,revision,protocol.dump()};

@@ -5,6 +5,7 @@
 #include <kinetik/core/file.hpp>
 #include <kinetik/release.hpp>
 #include <kinetik/serialization/strict_json.hpp>
+#include <session_limits.hpp>
 
 #include <windows.h>
 #include <shlobj.h>
@@ -234,7 +235,8 @@ struct Lobby {
     {
         const auto metadata=readObject(root/"maps"/map/"map.json");
         const auto revision=metadata.at("revision").get<std::string>();
-        const auto ticket=api.post("/v1/join",{{"map",map},{"revision",revision},{"protocol",7}},token);
+        const auto ticket=api.post("/v1/join",{{"map",map},{"revision",revision},
+                                              {"protocol",kinetik::contracts::protocolVersion}},token);
         const Json key{{"ticketId",ticket.at("ticketId")}};
         const auto deadline=std::chrono::steady_clock::now()+240s;
         unsigned failures{};
@@ -252,7 +254,8 @@ struct Lobby {
             if (stop.stop_requested()) break;
             const auto& state=result.at("state");
             if (state=="ready") {
-                if (result.at("revision")!=revision || result.at("protocol")!=7 || result.at("map")!=map)
+                if (result.at("revision")!=revision || result.at("protocol")!=kinetik::contracts::protocolVersion ||
+                    result.at("map")!=map)
                     throw std::runtime_error{"Content mismatch"};
                 const auto& seat=result.at("seat");
                 if (!seat.is_number_unsigned() || seat==0 || seat>4096) throw std::runtime_error{"Invalid seat"};
@@ -450,7 +453,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int) try
     path.resize(n);
     const auto root=fs::path{path}.parent_path();
     const auto release=kinetik::distribution::verify(root);
-    if (release.protocol!=7) throw std::invalid_argument{"Version mismatch"};
+    if (release.protocol!=kinetik::contracts::protocolVersion) throw std::invalid_argument{"Version mismatch"};
     const kinetik::https::CurlRuntime runtime;
     Lobby lobby{root};
     if (DialogBoxParamW(instance,MAKEINTRESOURCEW(ID_LOGIN),nullptr,dialog,reinterpret_cast<LPARAM>(&lobby))==-1)

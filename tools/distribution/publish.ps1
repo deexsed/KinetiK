@@ -8,7 +8,7 @@ param(
     [Parameter(Mandatory)] [ValidateSet('stable','beta','dev', IgnoreCase=$false)] [string] $Channel,
     [Parameter(Mandatory)] [ValidateLength(1,64)] [string] $Version,
     [Parameter(Mandatory)] [ValidateRange(1, [long]::MaxValue)] [long] $Generation,
-    [ValidateRange(1, 2147483647)] [int] $Protocol = 7
+    [ValidateRange(1, 2147483647)] [int] $Protocol = 8
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'The public client is published on Windows' }

@@ -32,7 +32,7 @@ def pool(config):
     if metadata["players"] != len(lineup["vehicles"]):
         raise ValueError("Seat count mismatch")
     return dict(map=metadata["id"], revision=metadata["revision"], lineup=lineup,
-                protocol=7, endpoint=config["endpoint"])
+                protocol=8, endpoint=config["endpoint"])
 
 
 class Host:

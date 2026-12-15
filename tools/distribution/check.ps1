@@ -68,7 +68,7 @@ $first = Invoke-Installer $update
 Assert-Check ($first -match 'active=0.15.1') 'Initial activation failed'
 $one = Invoke-Installer $active
 $null = Invoke-Installer $rollback -Reject
-$null = Invoke-Installer @('audit',$one)
+Assert-Check ((Invoke-Installer @('audit',$one)) -eq 'verified=0.15.1 protocol=8') 'Wrong signed protocol'
 Publish-TestRelease 1
 Assert-Check ((Invoke-Installer $update) -eq 'current=0.15.1') 'Re-signing triggered a download'
 Assert-Check ((Invoke-Installer $active) -eq $one) 'Re-signing changed active slot'
