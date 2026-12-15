@@ -1,3 +1,4 @@
+#include "loopback.hpp"
 #include <kinetik/serialization/map_package.hpp>
 #include <kinetik/network/client.hpp>
 #include <kinetik/network/transport.hpp>
@@ -5,7 +6,6 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
-#include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -17,26 +17,10 @@ using namespace kinetik::network;
 using namespace std::chrono_literals;
 using Clock = core::MonotonicClock;
 
-std::string bindLoopback(Transport& transport)
-{
-    // GNS requires an explicit nonzero listen port.
-    std::random_device random;
-    std::uniform_int_distribution<unsigned> ports{30000, 49000};
-    for (unsigned attempt = 0;; ++attempt) {
-        SteamNetworkingIPAddr local{};
-        local.SetIPv4(0x7f000001, static_cast<std::uint16_t>(ports(random)));
-        try {
-            return transport.listen(local);
-        } catch (const std::runtime_error&) {
-            if (attempt == 7) throw;
-        }
-    }
-}
-
 void serve(const serialization::MapPackage& map, bool accept)
 {
     Transport transport;
-    std::cout << bindLoopback(transport) << std::endl;
+    std::cout << test::bindLoopback(transport) << std::endl;
     const auto deadline = Clock::now() + 6s;
     bool left{};
     while (!left && Clock::now() < deadline) {

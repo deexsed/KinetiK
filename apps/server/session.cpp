@@ -1,5 +1,5 @@
 #include "session.hpp"
-#include "session_controls.hpp"
+#include "session_peers.hpp"
 #include "result_queue.hpp"
 
 #include <kinetik/game/pulse.hpp>
@@ -27,15 +27,6 @@ using Clock = core::MonotonicClock;
 
 std::atomic_flag stopping{};
 void stop(int) { stopping.test_and_set(); }
-
-struct Peer {
-    NetworkId seat;
-    bool ready{};
-    Clock::time_point windowStart = Clock::now();
-    unsigned messages{};
-    server::DriverInput driver;
-    std::optional<Clock::time_point> reliableSince;
-};
 
 struct Seat {
     serialization::StaticBox shape;
@@ -122,7 +113,7 @@ private:
     core::Uuid matchId_{};
     std::future<std::uint64_t> commit_;
     Transport transport_;
-    std::map<Connection, Peer> peers_;
+    server::Peers peers_;
     std::uint64_t generation_{}, sequence_{}, rejected_{}, overruns_{};
     float peakPeerRate_{};
     double peakMatchRate_{};
@@ -369,10 +360,7 @@ private:
         std::array<server::SeatCommand, maxActors> pending{};
         std::size_t count{};
         for (const auto& [id, seat] : seats_) {
-            const auto owner = std::ranges::find_if(peers_, [id](const auto& pair) {
-                return pair.second.ready && pair.second.seat == id;
-            });
-            pending.at(count++) = {id, owner == peers_.end() ? nullptr : &owner->second.driver};
+            pending.at(count++) = {id, server::driverFor(peers_, id)};
         }
         auto commands = std::span{pending}.first(count);
         server::resolveControls(commands, match_ ? &*match_ : nullptr, [&](NetworkId id, auto& driver, const auto& control) {
@@ -414,14 +402,7 @@ private:
         }
         if (!world_.segmentChanges().empty()) {
             const auto payload = encode(Destruction{++generation_, destructionState()});
-            // Catch-up steps can run before the next transport pump. Drop the
-            // driver's pending commands before another step can consume them.
-            std::erase_if(peers_, [&](const auto& entry) {
-                const auto id = entry.first;
-                if (transport_.send(id, payload, true)) return false;
-                transport_.close(id, "reliable queue full");
-                return true;
-            });
+            server::broadcastDestruction(peers_, transport_, payload);
             std::cout << "destruction_tick=" << world_.elapsed().count() << " generation=" << generation_ << std::endl;
         }
         if (commit_.valid()) {
