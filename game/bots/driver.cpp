@@ -1,13 +1,18 @@
 #include "driver.hpp"
 
 #include <algorithm>
+#include <bitset>
 #include <cmath>
 #include <limits>
 #include <queue>
 #include <stdexcept>
+#include <utility>
 
 namespace kinetik::bots {
 namespace {
+
+constexpr std::size_t maxNodes = 64;
+constexpr float cornerPadding = 0.5f; // Metres beyond the chassis clearance.
 
 // Conservative world-aligned envelope of a box with an arbitrary orientation.
 std::array<float, 3> envelope(const serialization::StaticBox& box)
@@ -36,8 +41,13 @@ Driver::Driver(const serialization::MapPackage& map, const serialization::Collis
     }
     clearance_ = std::hypot(spawn->halfExtents[0], spawn->halfExtents[2]);
     for (std::size_t i = 0; i < boxes.size(); ++i) {
-        if (map.bodies[i].motion != world::MotionType::staticBody) continue;
         const auto& box = boxes[i];
+        if (map.bodies[i].motion != world::MotionType::staticBody) {
+            const auto it = std::ranges::lower_bound(map.entityIds, box.id);
+            if (it == map.entityIds.end() || *it != box.id) throw std::invalid_argument{"Unknown moving body"};
+            movingShapes_.emplace(static_cast<network::NetworkId>(it - map.entityIds.begin() + 1), box);
+            continue;
+        }
         const auto [x, y, z] = box.center;
         const auto [dx, dy, dz] = envelope(box);
         if (y + dy < spawn->center[1] - spawn->halfExtents[1] ||
@@ -82,9 +92,26 @@ std::optional<float> Driver::entry(const Obstacle& rect, Point a, Point b, float
     return enter;
 }
 
-bool Driver::clear(Point a, Point b) const
+void Driver::readTraffic(const network::Snapshot& frame, const network::Actor& self)
 {
-    return std::ranges::none_of(obstacles_, [&](const Obstacle& rect) {
+    traffic_.clear();
+    const float height = movingShapes_.at(seat_).halfExtents[1];
+    for (const auto& actor : frame.actors) {
+        if (actor.id == seat_) continue;
+        const auto shape = movingShapes_.find(actor.id);
+        if (shape == movingShapes_.end()) continue;
+        auto box = shape->second;
+        box.rotation = actor.rotation;
+        const auto [dx, dy, dz] = envelope(box);
+        const auto [x, y, z] = actor.position;
+        if (std::abs(self.position[1] - y) > height + dy) continue;
+        traffic_.push_back({{x - dx, z - dz}, {x + dx, z + dz}, box.id, false, actor.id});
+    }
+}
+
+bool Driver::clear(Point a, Point b, std::span<const Obstacle> obstacles) const
+{
+    return std::ranges::none_of(obstacles, [&](const Obstacle& rect) {
         return entry(rect, a, b, clearance_).has_value();
     });
 }
@@ -93,30 +120,32 @@ void Driver::rebuild(Point from, Point to)
 {
     // Bound the local visibility graph, never the list of collision checks.
     // Prefer corners close to the direct route, also when IDs are sparse.
-    constexpr std::size_t maxNodes = 64;
     struct Candidate { Point point; float cost; };
     std::vector<Candidate> corners;
-    corners.reserve(obstacles_.size() * 4);
-    const float inset = clearance_ + 0.5f;
-    for (const auto& obstacle : obstacles_) {
+    corners.reserve((obstacles_.size() + traffic_.size()) * 4);
+    const float inset = clearance_ + cornerPadding;
+    const auto addCorners = [&](const Obstacle& obstacle) {
         for (const float x : {obstacle.low.x - inset, obstacle.high.x + inset}) {
             for (const float z : {obstacle.low.z - inset, obstacle.high.z + inset}) {
                 const Point corner{x, z};
                 corners.push_back({corner, distance(from, corner) + distance(corner, to)});
             }
         }
-    }
+    };
+    std::ranges::for_each(obstacles_, addCorners);
+    std::ranges::for_each(traffic_, addCorners);
+    graphTraffic_ = traffic_;
     std::ranges::stable_sort(corners, {}, &Candidate::cost);
     graph_.clear();
     for (const auto& candidate : corners) {
         const auto corner = candidate.point;
-        if (!clear(corner, corner)) continue;
+        if (!clear(corner, corner, obstacles_)) continue;
         if (std::ranges::any_of(graph_, [&](const Node& node) { return distance(node.position, corner) < 0.01f; })) {
             continue;
         }
         Node node{corner, {}};
         for (std::size_t i = 0; i < graph_.size(); ++i) {
-            if (clear(corner, graph_[i].position)) {
+            if (clear(corner, graph_[i].position, obstacles_)) {
                 node.neighbours.push_back(i);
                 graph_[i].neighbours.push_back(graph_.size());
             }
@@ -130,18 +159,34 @@ void Driver::rebuild(Point from, Point to)
 
 std::optional<Driver::Point> Driver::waypoint(Point from, Point to)
 {
-    if (clear(from, to)) return to;
+    const auto available = [&](Point a, Point b) {
+        return clear(a, b, traffic_) && clear(a, b, obstacles_);
+    };
+    if (available(from, to)) return to;
+    // Only the corner candidates are cached. Check every edge against the
+    // current snapshot, even if a moving obstacle has shifted less than the inset.
+    const bool sameTraffic = std::ranges::equal(graphTraffic_, traffic_, [](const Obstacle& a, const Obstacle& b) {
+        return a.actor == b.actor && distance(a.low, b.low) < cornerPadding &&
+               distance(a.high, b.high) < cornerPadding;
+    });
     const float refreshDistance = 2 * clearance_;
-    if (!graphOrigin_ || distance(from, *graphOrigin_) > refreshDistance || distance(to, graphGoal_) > refreshDistance) {
+    if (!graphOrigin_ || !sameTraffic || distance(from, *graphOrigin_) > refreshDistance || distance(to, graphGoal_) > refreshDistance) {
         rebuild(from, to);
     }
     using Step = std::pair<float, std::size_t>;
     std::priority_queue<Step, std::vector<Step>, std::greater<>> queue;
     std::vector<float> costs(graph_.size(), std::numeric_limits<float>::infinity());
     std::vector<Point> first(graph_.size());
+    std::bitset<maxNodes> occupied;
     for (std::size_t i = 0; i < graph_.size(); ++i) {
         const auto p = graph_[i].position;
-        if (!clear(from, p)) continue;
+        // The margin exception is only valid for real endpoints, not a
+        // cached graph node that another body has since occupied.
+        if (!clear(p, p, traffic_)) {
+            occupied.set(i);
+            continue;
+        }
+        if (!available(from, p)) continue;
         first[i] = p;
         costs[i] = distance(from, p);
         queue.emplace(costs[i], i);
@@ -154,13 +199,13 @@ std::optional<Driver::Point> Driver::waypoint(Point from, Point to)
         if (cost > costs[i] || cost >= best) continue;
         const auto& node = graph_[i];
         const float total = cost + distance(node.position, to);
-        if (total < best && clear(node.position, to)) {
+        if (total < best && available(node.position, to)) {
             result = first[i];
             best = total;
         }
         for (auto j : node.neighbours) {
             const float candidate = cost + distance(node.position, graph_[j].position);
-            if (candidate >= costs[j]) continue;
+            if (occupied[j] || candidate >= costs[j] || !clear(node.position, graph_[j].position, traffic_)) continue;
             first[j] = first[i];
             costs[j] = candidate;
             queue.emplace(candidate, j);
@@ -179,20 +224,48 @@ physics::VehicleControl Driver::drive(const network::Snapshot& frame)
     physics::VehicleControl command{};
     command.brake = 1.f;
     if (frame.match->phase != network::MatchPhase::playing || !self->participant->health) return command;
+    if (life_ != self->participant->life) {
+        life_ = self->participant->life;
+        nextAction_ = 0;
+        graphOrigin_.reset();
+    }
+    readTraffic(frame, *self);
     const Point origin{self->position[0], self->position[2]};
     Point target{};
+    network::NetworkId selected{};
     float nearest = std::numeric_limits<float>::infinity();
+    float fraction = 1.f;
+    bool blocked = true;
     for (const auto& other : frame.actors) {
         if (!other.participant || !other.participant->health ||
             other.participant->team == self->participant->team) continue;
         const Point candidate{other.position[0], other.position[2]};
         const auto metres = distance(origin, candidate);
-        if (metres < nearest) {
-            nearest = metres;
-            target = candidate;
-        }
+        if (metres < 0.01f || (!blocked && metres >= nearest)) continue;
+        // A gate can be reached before the opponent. Solid geometry, including
+        // another chassis, takes precedence over a coincident segment.
+        float first = 1.f;
+        bool occluded = false;
+        const auto consider = [&](const Obstacle& obstacle) {
+            if (obstacle.actor == other.id) return;
+            const auto hit = entry(obstacle, origin, candidate, 0.f);
+            if (hit && (*hit < first || (*hit == first && !obstacle.segment))) {
+                first = *hit;
+                occluded = !obstacle.segment;
+            }
+        };
+        std::ranges::for_each(obstacles_, consider);
+        std::ranges::for_each(traffic_, consider);
+        // Prefer an unobstructed route, then distance, then canonical seat order.
+        if (std::pair{occluded, metres} >= std::pair{blocked, nearest}) continue;
+        selected = other.id;
+        target = candidate;
+        nearest = metres;
+        fraction = first;
+        blocked = occluded;
     }
-    if (!std::isfinite(nearest) || nearest < 0.01f) return command;
+    if (!selected) return command;
+    std::erase_if(traffic_, [&](const Obstacle& body) { return body.actor == selected; });
     const auto [x, y, z, w] = self->rotation;
     const float heading = std::atan2(-2 * (x*z + y*w), 1 - 2 * (x*x + y*y));
     const auto bearing = [&](Point point) {
@@ -200,17 +273,6 @@ physics::VehicleControl Driver::drive(const network::Snapshot& frame)
     };
     const float error = physics::wrapVehicleAngle(bearing(target) - self->vehicle->turretYaw);
     command.turret = std::clamp(error * 2.f, -1.f, 1.f);
-    // A closed gate can be reached before the opponent. Only the first obstruction
-    // matters, and a solid wall takes precedence over a coincident segment.
-    float fraction = 1.f;
-    bool blocked = false;
-    for (const auto& obstacle : obstacles_) {
-        const auto hit = entry(obstacle, origin, target, 0.f);
-        if (hit && (*hit < fraction || (*hit == fraction && !obstacle.segment))) {
-            fraction = *hit;
-            blocked = !obstacle.segment;
-        }
-    }
     const float contact = fraction * nearest;
     const bool visible = !blocked && contact <= weapon_.reach;
     if (visible && std::abs(error) < 0.03f && frame.tick >= nextAction_) {

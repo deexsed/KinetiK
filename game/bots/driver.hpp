@@ -4,7 +4,9 @@
 #include <kinetik/game/lineup.hpp>
 #include <kinetik/serialization/map_package.hpp>
 
+#include <map>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace kinetik::bots {
@@ -29,22 +31,28 @@ private:
         Point low, high;
         core::Uuid id;
         bool segment;
+        network::NetworkId actor{};
     };
     struct Node {
         Point position;
         std::vector<std::size_t> neighbours;
     };
 
+    void readTraffic(const network::Snapshot& frame, const network::Actor& self);
     void rebuild(Point from, Point to);
     [[nodiscard]] static std::optional<float> entry(const Obstacle& rect, Point a, Point b, float margin);
-    [[nodiscard]] bool clear(Point a, Point b) const;
+    [[nodiscard]] bool clear(Point a, Point b, std::span<const Obstacle> obstacles) const;
     [[nodiscard]] std::optional<Point> waypoint(Point from, Point to);
     static float distance(Point a, Point b);
 
     network::NetworkId seat_;
     game::Weapon weapon_;
     float clearance_{};
+    std::map<network::NetworkId, serialization::StaticBox> movingShapes_;
     std::vector<Obstacle> obstacles_;
+    std::vector<Obstacle> traffic_;
+    std::vector<Obstacle> graphTraffic_;
+    std::optional<std::uint16_t> life_;
     std::vector<Node> graph_;
     std::optional<Point> graphOrigin_;
     Point graphGoal_{};

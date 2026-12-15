@@ -22,6 +22,45 @@ network::Actor actor(network::NetworkId id, float x, float z, std::uint8_t team)
     return a;
 }
 
+void checkTraffic()
+{
+    serialization::MapPackage map{};
+    serialization::CollisionAsset collision{};
+    for (unsigned i = 1; i <= 4; ++i) {
+        const core::Uuid id{static_cast<std::byte>(i)};
+        map.entityIds.push_back(id);
+        map.bodies.push_back({id, world::MotionType::dynamic, 1, false, 0});
+        collision.boxes.push_back({id, {0, 1, static_cast<float>(i * 4)}, {0.8f, 0.5f, 1.5f}, {0, 0, 0, 1}});
+    }
+    bots::Driver driver{map, collision, 1};
+    network::Snapshot frame{};
+    frame.match.emplace();
+    frame.match->phase = network::MatchPhase::playing;
+    frame.actors = {actor(1, 0, 8, 0), actor(2, 0, -8, 1), actor(3, 0, 2, 0), actor(4, 18, 8, 1)};
+    const auto alternate = driver.drive(frame);
+    require(!alternate.interact && alternate.turret > 0 && alternate.steering > 0,
+            "Bot ignored a visible opponent while a teammate blocked the nearer one");
+    frame.actors.back().participant->health = 0;
+    ++frame.tick;
+    const auto detour = driver.drive(frame);
+    require(!detour.interact && detour.steering != 0 && detour.brake == 0,
+            "Bot drove into its teammate instead of routing around it");
+    frame.actors[2].participant->health = 0;
+    ++frame.tick;
+    const auto wreck = driver.drive(frame);
+    require(!wreck.interact && wreck.steering != 0, "Bot ignored a disabled chassis");
+    frame.actors[2].position[0] = 9;
+    frame.actors[2].participant->health = 100;
+    ++frame.actors[2].participant->life;
+    ++frame.tick;
+    const auto cleared = driver.drive(frame);
+    require(cleared.interact && cleared.throttle > 0 && cleared.steering == 0,
+            "Bot kept avoiding the previous life of a respawned teammate");
+    ++frame.actors.front().participant->life;
+    ++frame.tick;
+    require(driver.drive(frame).interact, "New life retained the previous cooldown");
+}
+
 void checkWallClearance()
 {
     serialization::MapPackage map{};
@@ -161,6 +200,7 @@ int main() try
     checkDriver();
     checkWallClearance();
     checkShortReachGate();
+    checkTraffic();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
