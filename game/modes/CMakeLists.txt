@@ -1,4 +1,4 @@
-add_library(kinetik-game-modes STATIC team_deathmatch.cpp)
+add_library(kinetik-game-modes STATIC team_deathmatch.cpp effects.cpp)
 target_include_directories(kinetik-game-modes PUBLIC include)
 target_link_libraries(kinetik-game-modes PUBLIC kinetik-core)
 

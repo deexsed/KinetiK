@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kinetik/core/time.hpp>
+#include <kinetik/game/effects.hpp>
 
 #include <array>
 #include <cstdint>
@@ -60,6 +61,18 @@ public:
     [[nodiscard]] bool active(SeatId id) const noexcept;
     void start() noexcept;
 
+    // Invalid effects, full stacks, dead targets and finished matches reject applications atomically.
+    // Setup effects applied before start use the same clock as the match.
+    [[nodiscard]] bool applyEffect(SeatId target, const Effect& effect) noexcept;
+    // Remove all stacks from an external source before the match ends.
+    [[nodiscard]] bool removeEffect(SeatId target, std::uint32_t source) noexcept;
+    // Last stack's expiry in ticks. Zero means permanent, nullopt means absent.
+    [[nodiscard]] std::optional<core::SimulationTicks> effectRemaining(SeatId target, std::uint32_t source) const noexcept;
+    [[nodiscard]] bool hasEffect(SeatId target, std::uint32_t source) const noexcept;
+    [[nodiscard]] bool shielded(SeatId target) const noexcept;
+    // Effective amount before health capping. Unknown targets return zero.
+    [[nodiscard]] unsigned incomingDamage(SeatId target, unsigned amount) const noexcept;
+
     // Only server-confirmed events are accepted. Dead players cannot act or score.
     [[nodiscard]] bool damage(SeatId source, SeatId target, unsigned amount) noexcept;
 
@@ -68,6 +81,7 @@ public:
     void advance(auto&& respawn)
     {
         if (phase_ != Phase::playing) return;
+        for (auto& [id, effects] : effects_) effects.advance();
         if (--remaining_ == core::SimulationTicks::zero()) {
             phase_ = Phase::finished;
             return;
@@ -81,16 +95,15 @@ public:
                 player.respawnIn = {};
                 // The maximum match duration and minimum respawn delay bound this count.
                 ++player.life;
-                if (shield_) shieldExpiry_.at(id) = config_.duration - remaining_ + shield_->duration;
+                if (shield_) (void)effects_.at(id).apply(*shield_);
             }
         }
     }
 
 private:
     MatchConfig config_;
-    std::optional<RespawnShield> shield_;
-    // Exclusive deadlines in elapsed match ticks. No allocation during simulation.
-    std::map<SeatId, core::SimulationTicks> shieldExpiry_;
+    std::optional<Effect> shield_;
+    std::map<SeatId, detail::DamageEffects> effects_;
     Phase phase_{Phase::waiting};
     core::SimulationTicks remaining_;
     std::array<std::uint16_t, 2> scores_{};

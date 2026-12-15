@@ -23,7 +23,7 @@ void rejects(auto&& operation)
     } catch (const std::invalid_argument&) {
         return;
     }
-    throw std::runtime_error{"Accepted invalid mode settings or roster"};
+    throw std::runtime_error{"Accepted invalid mode settings, effect or roster"};
 }
 
 void configuration()
@@ -177,6 +177,83 @@ void finalTick()
               "Final player statistics changed after the match");
     }
 }
+
+void damageEffects()
+{
+    TeamDeathmatch match{MatchConfig::parse("10,3,1"), std::array<SeatId, 2>{1, 2}};
+    const Effect equipment{9, EffectOp::multiply, 50, 10, {}, Stacking::refresh, Removal::manual};
+    equipment.validate();
+    check(!match.applyEffect(0, equipment) && !match.hasEffect(0, 9) && match.incomingDamage(0, 12) == 0,
+          "Effect applied to an unknown seat");
+    check(match.applyEffect(1, equipment) && match.effectRemaining(1, 9) == SimulationTicks{} &&
+          match.applyEffect(1, {8, EffectOp::add, -10, 10}) && match.incomingDamage(1, 51) == 21,
+          "Same priority sources were not ordered independently of arrival");
+    const Effect replacement{7, EffectOp::overrideValue, 55, 9, SimulationTicks{2}};
+    check(match.applyEffect(1, replacement) && match.incomingDamage(1, 1) == 23 &&
+          match.incomingDamage(1, 0) == 0 && match.incomingDamage(2, 51) == 51,
+          "Priority, zero damage or effect isolation");
+    const auto noSpawn = [](SeatId) { return false; };
+    match.advance(noSpawn);
+    check(match.effectRemaining(1, 7) == SimulationTicks{2}, "Waiting consumed the effect");
+    match.start();
+    match.advance(noSpawn);
+    check(match.effectRemaining(1, 7) == SimulationTicks{1} && match.applyEffect(1, replacement) &&
+          match.effectRemaining(1, 7) == SimulationTicks{2}, "Refresh did not restart the effect");
+    match.advance(noSpawn);
+    check(match.damage(2, 1, 10) && match.players().at(1).health == 77, "Last tick of override");
+    match.advance(noSpawn);
+    check(!match.hasEffect(1, 7) && match.damage(2, 1, 11) && match.players().at(1).health == 76 &&
+          match.players().at(2).damageDealt == 24, "Expiry or final damage attribution");
+
+    for (const auto invalid : {
+             Effect{0}, Effect{respawnShieldSource}, Effect{9, EffectOp::add, -1001},
+             Effect{9, EffectOp::multiply, 0}, Effect{9, EffectOp::overrideValue, 1001},
+             Effect{9, static_cast<EffectOp>(99), 10}, Effect{9, EffectOp::add, 1, 0, SimulationTicks{216001}},
+             Effect{9, EffectOp::add, 1, 0, {}, static_cast<Stacking>(99)},
+             Effect{9, EffectOp::add, 1, 0, {}, Stacking::refresh, static_cast<Removal>(99)}}) {
+        rejects([&] { invalid.validate(); });
+        check(!match.applyEffect(1, invalid) && match.incomingDamage(1, 50) == 20,
+              "Invalid effect replaced active equipment");
+    }
+    check(match.removeEffect(1, 8) && !match.removeEffect(1, 8) && match.incomingDamage(1, 50) == 25,
+          "Removal changed another source");
+    check(match.applyEffect(1, {9, EffectOp::multiply, 1000}) &&
+          match.incomingDamage(1, std::numeric_limits<unsigned>::max()) == std::numeric_limits<unsigned>::max(),
+          "Amplified damage overflowed");
+}
+
+void stackedEffects()
+{
+    TeamDeathmatch match{MatchConfig::parse("10,3,1"), std::array<SeatId, 2>{1, 2}, RespawnShield::parse("1,50")};
+    match.start();
+    const Effect stack{2, EffectOp::add, 4, 0, SimulationTicks{2}, Stacking::stack};
+    const auto spawn = [](SeatId) { return true; };
+    check(match.applyEffect(2, stack), "First stack rejected");
+    match.advance(spawn);
+    check(match.applyEffect(2, stack) && match.incomingDamage(2, 10) == 18 &&
+          match.effectRemaining(2, 2) == SimulationTicks{2}, "Overlapping stacks");
+    auto conflict = stack;
+    ++conflict.value;
+    check(!match.applyEffect(2, conflict) && match.incomingDamage(2, 10) == 18,
+          "Conflicting stack definition mutated the source");
+    match.advance(spawn);
+    check(match.incomingDamage(2, 10) == 14 && match.applyEffect(2, stack) &&
+          match.removeEffect(2, 2) && !match.hasEffect(2, 2), "Stack expiry or source removal");
+    check(match.applyEffect(2, stack) && match.damage(1, 2, 100) && !match.hasEffect(2, 2) &&
+          !match.applyEffect(2, stack), "Death retained a temporary effect");
+    for (int i = 0; i < 60; ++i) match.advance(spawn);
+
+    const Effect gear{3, EffectOp::add, -1, 0, {}, Stacking::stack, Removal::manual};
+    for (int i = 0; i < 8; ++i) check(match.applyEffect(2, gear), "Stack rejected below capacity");
+    check(!match.applyEffect(2, gear) && !match.removeEffect(2, respawnShieldSource) &&
+          match.shielded(2) && match.incomingDamage(2, 50) == 21, "Shield composition or stack limit");
+    check(match.damage(1, 2, 300) && !match.shielded(2) && match.hasEffect(2, 3), "Shield persisted on death");
+    for (int i = 0; i < 60; ++i) match.advance(spawn);
+    check(match.shielded(2) && match.incomingDamage(2, 50) == 21, "Equipment displaced the respawn shield");
+    check(match.damage(1, 2, 300) && match.phase() == Phase::finished &&
+          !match.removeEffect(2, 3) && !match.applyEffect(1, stack), "Finished match accepted effect changes");
+}
+
 void respawnShield()
 {
     constexpr std::array<SeatId, 2> seats{3, 7};
@@ -192,14 +269,15 @@ void respawnShield()
     match.start();
     check(match.damage(3, 7, 100) && !target.health, "Shield applied to initial spawn");
     for (int i = 0; i < 125; ++i) match.advance([](SeatId) { return false; });
-    check(!target.life && !match.active(7), "Blocked spawn activated a player");
+    check(!target.life && !match.active(7) && !match.shielded(7), "Blocked spawn activated a player");
     match.advance([](SeatId) { return true; });
-    check(target.life == 1 && match.damage(3, 7, 51) && target.health == 74, "First shield tick or rounding");
+    check(target.life == 1 && match.shielded(7) && match.damage(3, 7, 51) && target.health == 74,
+          "First shield tick or rounding");
     check(match.damage(7, 3, 10) && match.players().at(3).health == 90, "Shield leaked to another seat");
     for (int i = 0; i < 59; ++i) match.advance([](SeatId) { return false; });
     check(match.damage(3, 7, 50) && target.health == 49, "Shield expired early");
     match.advance([](SeatId) { return false; });
-    check(match.damage(3, 7, 49) && !target.health && match.players().at(3).damageDealt == 200,
+    check(!match.shielded(7) && match.damage(3, 7, 49) && !target.health && match.players().at(3).damageDealt == 200,
           "Shield outlived its duration or inflated damage statistics");
     for (int i = 0; i < 60; ++i) match.advance([](SeatId) { return true; });
     check(target.life == 2 && match.damage(3, 7, 50) && target.health == 75, "Shield failed to renew");
@@ -210,6 +288,8 @@ void respawnShield()
 
 int main() try {
     configuration();
+    damageEffects();
+    stackedEffects();
     respawnShield();
     scoring();
     consecutiveRespawns();

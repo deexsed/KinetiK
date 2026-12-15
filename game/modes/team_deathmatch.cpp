@@ -65,16 +65,20 @@ RespawnShield RespawnShield::parse(std::string_view argument)
 
 TeamDeathmatch::TeamDeathmatch(MatchConfig config, std::span<const SeatId> seats,
                                std::optional<RespawnShield> shield)
-    : config_{config}, shield_{shield}, remaining_{config.duration}
+    : config_{config}, remaining_{config.duration}
 {
     config_.validate();
-    if (shield_) shield_->validate();
+    if (shield) {
+        shield->validate();
+        shield_ = Effect{respawnShieldSource, EffectOp::multiply, static_cast<int>(shield->damagePercent),
+                         255, shield->duration, Stacking::refresh, Removal::onDeath};
+    }
     if (seats.size() < 2 || seats.size() > 16) throw std::invalid_argument{"TDM requires 2..16 vehicles"};
     SeatId previous = 0;
     for (const auto id : seats) {
         if (id <= previous) throw std::invalid_argument{"TDM seats must be positive and strictly increasing"};
         players_.emplace(id, Player{static_cast<std::uint8_t>(players_.size() % 2)});
-        if (shield_) shieldExpiry_.emplace(id, core::SimulationTicks{});
+        effects_.try_emplace(id);
         previous = id;
     }
 }
@@ -90,6 +94,42 @@ bool TeamDeathmatch::active(SeatId id) const noexcept
     return phase_ == Phase::playing && it != players_.end() && it->second.health;
 }
 
+bool TeamDeathmatch::applyEffect(SeatId target, const Effect& effect) noexcept
+{
+    const auto it = players_.find(target);
+    return phase_ != Phase::finished && it != players_.end() && it->second.health &&
+           effect.source != respawnShieldSource && effects_.at(target).apply(effect);
+}
+
+bool TeamDeathmatch::removeEffect(SeatId target, std::uint32_t source) noexcept
+{
+    const auto it = effects_.find(target);
+    return phase_ != Phase::finished && it != effects_.end() && source != respawnShieldSource &&
+           it->second.remove(source);
+}
+
+std::optional<core::SimulationTicks> TeamDeathmatch::effectRemaining(SeatId target, std::uint32_t source) const noexcept
+{
+    const auto it = effects_.find(target);
+    return it == effects_.end() ? std::nullopt : it->second.remaining(source);
+}
+
+bool TeamDeathmatch::hasEffect(SeatId target, std::uint32_t source) const noexcept
+{
+    return effectRemaining(target, source).has_value();
+}
+
+bool TeamDeathmatch::shielded(SeatId target) const noexcept
+{
+    return hasEffect(target, respawnShieldSource);
+}
+
+unsigned TeamDeathmatch::incomingDamage(SeatId target, unsigned amount) const noexcept
+{
+    const auto it = effects_.find(target);
+    return it == effects_.end() ? 0 : it->second.evaluate(amount);
+}
+
 bool TeamDeathmatch::damage(SeatId source, SeatId target, unsigned amount) noexcept
 {
     if (!amount || !active(source) || !active(target)) return false;
@@ -97,14 +137,11 @@ bool TeamDeathmatch::damage(SeatId source, SeatId target, unsigned amount) noexc
     auto& victim = players_.at(target);
     if (attacker.team == victim.team) return false;
 
-    if (shield_ && config_.duration - remaining_ < shieldExpiry_.at(target)) {
-        // Round up before clamping to health, including for a one-point hit.
-        amount = static_cast<unsigned>((std::uint64_t{amount} * shield_->damagePercent + 99) / 100);
-    }
-    const auto removed = std::min(amount, static_cast<unsigned>(victim.health));
+    const auto removed = std::min(incomingDamage(target, amount), static_cast<unsigned>(victim.health));
     victim.health = static_cast<std::uint8_t>(victim.health - removed);
     attacker.damageDealt += removed;
     if (!victim.health) {
+        effects_.at(target).onDeath();
         ++attacker.kills;
         victim.respawnIn = config_.respawnDelay;
         if (++scores_[attacker.team] == config_.scoreLimit) phase_ = Phase::finished;
