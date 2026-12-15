@@ -1,0 +1,128 @@
+#Requires -Version 7.3
+# Test fixtures include deliberately invalid signed input. Never use a production key.
+param(
+    [Parameter(Mandatory)] [string] $Installer,
+    [Parameter(Mandatory)] [string] $TestKey,
+    [Parameter(Mandatory)] [string] $Payload
+)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$exe = (Resolve-Path -LiteralPath $Installer).Path
+$key = (Resolve-Path -LiteralPath $TestKey).Path
+$root = Join-Path $PSScriptRoot "../../temp/phase14/distribution/Проверка $([guid]::NewGuid().ToString('N'))"
+$install = Join-Path $root 'Версии игры'
+$mirror = Join-Path $root 'Локальный сервер'
+$client = Join-Path $root 'Публичные файлы'
+$head = Join-Path $mirror 'beta.krel'
+$publish = Join-Path $PSScriptRoot 'publish.ps1'
+$null = [IO.Directory]::CreateDirectory($root)
+Copy-Item -LiteralPath $Payload -Destination $client -Recurse
+
+function Assert-Check([bool] $Valid, [string] $Failure) {
+    if (!$Valid) { throw $Failure }
+}
+function Invoke-Installer([string[]] $Arguments, [switch] $Reject) {
+    $output = @(& $exe @Arguments 2>&1)
+    if (($LASTEXITCODE -eq 0) -eq $Reject.IsPresent) {
+        throw "Unexpected installer status ($LASTEXITCODE) for $($Arguments[0]): $output"
+    }
+    return [string]($output | Select-Object -Last 1)
+}
+function Publish-TestRelease([long] $Generation, [string] $Channel = 'beta') {
+    & $publish -Installer $exe -PrivateKey $key -Payload $client -Feed $mirror -Channel $Channel -Generation $Generation -Version "0.15.$Generation" | Out-Null
+}
+function Write-SignedFixture([string] $Body, [switch] $Untrusted) {
+    $rsa = [Security.Cryptography.RSA]::Create(3072)
+    try {
+        if (!$Untrusted) { $rsa.ImportFromPem([IO.File]::ReadAllText($key)) }
+        $signature = $rsa.SignData([Text.Encoding]::ASCII.GetBytes($Body),
+            [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pss)
+        [IO.File]::WriteAllText($head, [Convert]::ToHexString($signature).ToLowerInvariant() + [char]10 + $Body)
+    } finally { $rsa.Dispose() }
+}
+
+$update = @('update',$install,'beta',$mirror)
+$active = @('root',$install,'beta')
+$rollback = @('rollback',$install,'beta')
+$null = Invoke-Installer @('update',$install,'beta','http://localhost:1234') -Reject
+$null = Invoke-Installer @('update',$install,'../beta',$mirror) -Reject
+Publish-TestRelease 1
+$initial = [IO.File]::ReadAllText($head)
+$body = $initial.Substring($initial.IndexOf([char]10) + 1)
+Write-SignedFixture $body -Untrusted
+$null = Invoke-Installer $update -Reject
+Assert-Check (!(Test-Path -LiteralPath "$install/beta/state")) 'Untrusted publisher activated'
+foreach ($invalid in '../secret.exe','maps/../KinetiK.exe','kinetik.exe','Studio.exe','x:y.exe','linux-server.kpak','ca.pem') {
+    Write-SignedFixture $body.Replace('KinetiK.exe',$invalid)
+    $null = Invoke-Installer $update -Reject
+}
+[IO.File]::WriteAllText($head, $initial.Replace('0.15.1','1.0.0'))
+$null = Invoke-Installer $update -Reject
+[IO.File]::WriteAllText($head, $initial)
+$first = Invoke-Installer $update
+Assert-Check ($first -match 'active=0.15.1') 'Initial activation failed'
+$one = Invoke-Installer $active
+$null = Invoke-Installer $rollback -Reject
+$null = Invoke-Installer @('audit',$one)
+Publish-TestRelease 1
+Assert-Check ((Invoke-Installer $update) -eq 'current=0.15.1') 'Re-signing triggered a download'
+Assert-Check ((Invoke-Installer $active) -eq $one) 'Re-signing changed active slot'
+
+# Valid signatures cannot authorize a cross-channel update or conflicting generation.
+Publish-TestRelease 1 'dev'
+Copy-Item -LiteralPath "$mirror/dev.krel" -Destination $head -Force
+$null = Invoke-Installer $update -Reject
+$null = Invoke-Installer @('update',$install,'dev',$mirror)
+$dev = Invoke-Installer @('root',$install,'dev')
+Assert-Check ($dev -ne $one) 'Channels share an active directory'
+$changed = Join-Path $client 'service.json'
+[IO.File]::AppendAllText($changed, (' ' * 1024))
+Publish-TestRelease 1
+$null = Invoke-Installer $update -Reject
+Publish-TestRelease 2
+$second = [IO.File]::ReadAllText($head)
+$object = Join-Path $mirror ('objects/' + (Get-FileHash -LiteralPath $changed).Hash.ToLowerInvariant())
+$bytes = [IO.File]::ReadAllBytes($object)
+[IO.File]::WriteAllBytes($object, $bytes[0..511])
+$null = Invoke-Installer $update -Reject
+Assert-Check ((Invoke-Installer $active) -eq $one) 'Interrupted transfer switched active version'
+[IO.File]::WriteAllBytes($object,$bytes)
+$updated = Invoke-Installer $update
+Assert-Check ($updated -match 'downloaded=1 reused=23 resumed=1') "Not incremental or resumed: $updated"
+$two = Invoke-Installer $active
+Assert-Check ($one -ne $two) 'Activation did not switch directories'
+Assert-Check ((Invoke-Installer @('root',$install,'dev')) -eq $dev) 'Beta update modified dev'
+[IO.File]::WriteAllText($head,$initial)
+$null = Invoke-Installer $update -Reject
+$null = Invoke-Installer $rollback
+Assert-Check ((Invoke-Installer $active) -eq $one) 'Rollback did not select previous client'
+$null = Invoke-Installer $update -Reject
+[IO.File]::WriteAllText($head,$second)
+$null = Invoke-Installer $update
+
+# No input writes via junctions, no unverified fallback to a damaged client.
+$third = Invoke-Installer $active
+[IO.File]::AppendAllText("$third/ca.pem", 'damaged')
+$null = Invoke-Installer $active -Reject
+$repair = Invoke-Installer $update
+Assert-Check ($repair -match 'downloaded=[01] reused=2[34]') "Unexpected repair: $repair"
+$fixed = Invoke-Installer $active
+Assert-Check ((Get-FileHash "$fixed/ca.pem").Hash -eq (Get-FileHash "$client/ca.pem").Hash) 'Repair changed certificate'
+[IO.File]::WriteAllText("$fixed/debug.pdb", 'unlisted')
+$null = Invoke-Installer $active -Reject
+$null = Invoke-Installer $update
+$clean = Invoke-Installer $active
+Assert-Check (!(Test-Path "$clean/debug.pdb")) 'Unlisted files were copied'
+
+$linked = Join-Path $root 'Переадресация'
+$other = Join-Path $root 'Вне установки'
+$null = [IO.Directory]::CreateDirectory($other)
+$null = New-Item -ItemType Junction -Path $linked -Target $other
+$null = Invoke-Installer @('update',$linked,'beta',$mirror) -Reject
+Assert-Check (!(Get-ChildItem -LiteralPath $other -Force)) 'Installer followed junction'
+[IO.Directory]::Delete($linked)
+[IO.File]::WriteAllText("$client/studio.exe",'private')
+$blocked = $false
+try { Publish-TestRelease 3 } catch { $blocked = $true }
+Assert-Check ($blocked -and [IO.File]::ReadAllText($head) -ceq $second) 'Private files published'
+Write-Host "Validated public Windows installation in $root"
