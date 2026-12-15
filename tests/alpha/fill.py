@@ -27,7 +27,7 @@ def player(index):
         login = post("signup", dict(nickname="Гонщик"+secrets.token_hex(4), password=secrets.token_hex(25)))
         token.write_text(login["token"], encoding="ascii")
         registered.wait(timeout=100)
-        ticket = post("join", dict(map=arena["id"], revision=arena["revision"], protocol=7))
+        ticket = post("join", dict(map=arena["id"], revision=arena["revision"], protocol=8))
         for _ in range(80):
             reply = post("poll", dict(ticketId=ticket["ticketId"]))
             if reply["state"] == "ready":
