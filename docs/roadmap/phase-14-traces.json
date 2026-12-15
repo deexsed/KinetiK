@@ -1,0 +1,332 @@
+[
+  {
+    "manifest": {
+      "revision": "5460493+gns-probe",
+      "os": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+      "cpu": "AMD Ryzen 7 5700X 8-Core Processor",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "server_cpus": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "clk_tck": 100,
+      "memory_kib": 16338808,
+      "matches": 1,
+      "players": 16,
+      "warmup": 5,
+      "duration": 30,
+      "impaired": true,
+      "trace": true,
+      "hashes": {
+        "kinetik-game-server": "f7b84589dc5b0b7fb2c7146293fa98652f2d28477c078a02fef0d7b758271d90",
+        "kinetik-load-client": "6c44ba3bede72ee392871deda8c495a79045fd0c169821f6a5a5b314e6d3831b",
+        "kinetik-result-sender": "e9e8aea165a26c9f8c14f20f376ef3bcd4dea7f989ae1147262365ea9a6f2b96",
+        "kinetik-game-backend": "8bf5a24b581360f084f6e9827846a5787403b5dc337ae7822cc0fe57a0cdd8bb",
+        "windows-client.kpak": "33ca3a9e62378ce86209696e093a3bc62bfc9a8a8032abbbc19035564880ef0b",
+        "linux-server.kpak": "4c2097c201925c7245e8d2e15f9d4174f629c1db2b8b40ef2b985da669a5d98e",
+        "lineup.json": "441f79759034e759ae249d6164f6dd2676efb9c9abdd24fcbb29c0976ec16da1"
+      }
+    },
+    "host": {
+      "cpu_percent": {
+        "mean": 2.62,
+        "peak": 4.25
+      },
+      "server_set_percent": {
+        "mean": 3.1,
+        "peak": 10.3
+      },
+      "memory_peak_percent": 9.28,
+      "servers_rss_peak_kib": 17336,
+      "payload_Bps": 352592
+    },
+    "sessions": [
+      {
+        "peak_peer_tx_Bps": 23088,
+        "peak_match_tx_Bps": 367810,
+        "peak_reliable_bytes": 1123,
+        "peak_reliable_age_ms": 504,
+        "snapshot_bytes": 1100,
+        "snapshot_sends": 11349,
+        "snapshots_over_1100": 0,
+        "overruns": 0,
+        "rejected": 0,
+        "input_limit_disconnects": 0,
+        "dropped": 0,
+        "expired": 0,
+        "revision": "6f7fa123d298aa4b3fb04f542b9eb3851121cd3e3522abe2c01a87383a1096d9",
+        "scores": [
+          15,
+          17
+        ],
+        "ticks": 1800,
+        "seconds": 30.0001,
+        "simulation_hz": 60.0,
+        "work_p95_ns": 403800,
+        "work_p99_ns": 479600,
+        "work_max_ns": 800300,
+        "physics_p95_ns": 231700,
+        "tick_gap_p99_ns": 16826500,
+        "tick_gap_max_ns": 17165400,
+        "gaps_over_two_ticks": 0,
+        "over_budget": 0,
+        "over_percent": 0.0,
+        "payload_Bps": 352592,
+        "min_frames": 581,
+        "max_correction_p95_m": 0.3049,
+        "delivery_ms": 891.394,
+        "burst_ms": 66.454,
+        "snapshot_fragments": {
+          "0": 1,
+          "1": 11206,
+          "2": 30
+        },
+        "collision_sync_upper_ms": 166.122,
+        "corrections": 5434,
+        "max_peer_ping_ms": 109,
+        "cpu_core_percent": 4.91,
+        "rss_peak_kib": 17336
+      }
+    ],
+    "burst_spread_ms": 66.454,
+    "gates": {
+      "full_duration": false,
+      "synchronized": true,
+      "tick": true,
+      "headroom": true,
+      "peers": true,
+      "collision_sync": true
+    },
+    "passed": false
+  },
+  {
+    "manifest": {
+      "revision": "a184c637524d5dc325357d7488342b82f13c953b",
+      "os": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+      "cpu": "AMD Ryzen 7 5700X 8-Core Processor",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "server_cpus": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "clk_tck": 100,
+      "memory_kib": 16338808,
+      "matches": 1,
+      "players": 16,
+      "warmup": 5,
+      "duration": 30,
+      "impaired": true,
+      "trace": true,
+      "hashes": {
+        "kinetik-game-server": "f7b84589dc5b0b7fb2c7146293fa98652f2d28477c078a02fef0d7b758271d90",
+        "kinetik-load-client": "6c44ba3bede72ee392871deda8c495a79045fd0c169821f6a5a5b314e6d3831b",
+        "kinetik-result-sender": "e9e8aea165a26c9f8c14f20f376ef3bcd4dea7f989ae1147262365ea9a6f2b96",
+        "kinetik-game-backend": "8bf5a24b581360f084f6e9827846a5787403b5dc337ae7822cc0fe57a0cdd8bb",
+        "windows-client.kpak": "33ca3a9e62378ce86209696e093a3bc62bfc9a8a8032abbbc19035564880ef0b",
+        "linux-server.kpak": "4c2097c201925c7245e8d2e15f9d4174f629c1db2b8b40ef2b985da669a5d98e",
+        "lineup.json": "441f79759034e759ae249d6164f6dd2676efb9c9abdd24fcbb29c0976ec16da1"
+      }
+    },
+    "host": {
+      "cpu_percent": {
+        "mean": 1.39,
+        "peak": 2.25
+      },
+      "server_set_percent": {
+        "mean": 1.14,
+        "peak": 2.24
+      },
+      "memory_peak_percent": 8.64,
+      "servers_rss_peak_kib": 17188,
+      "payload_Bps": 352588
+    },
+    "sessions": [
+      {
+        "peak_peer_tx_Bps": 23031,
+        "peak_match_tx_Bps": 367457,
+        "peak_reliable_bytes": 1122,
+        "peak_reliable_age_ms": 266,
+        "snapshot_bytes": 1100,
+        "snapshot_sends": 11350,
+        "snapshots_over_1100": 0,
+        "overruns": 0,
+        "rejected": 0,
+        "input_limit_disconnects": 0,
+        "dropped": 0,
+        "expired": 0,
+        "revision": "6f7fa123d298aa4b3fb04f542b9eb3851121cd3e3522abe2c01a87383a1096d9",
+        "scores": [
+          19,
+          15
+        ],
+        "ticks": 1800,
+        "seconds": 30.0004,
+        "simulation_hz": 59.999,
+        "work_p95_ns": 515100,
+        "work_p99_ns": 588900,
+        "work_max_ns": 686700,
+        "physics_p95_ns": 253900,
+        "tick_gap_p99_ns": 16848200,
+        "tick_gap_max_ns": 17068600,
+        "gaps_over_two_ticks": 0,
+        "over_budget": 0,
+        "over_percent": 0.0,
+        "payload_Bps": 352588,
+        "min_frames": 581,
+        "max_correction_p95_m": 0.3143,
+        "delivery_ms": 1276.566,
+        "burst_ms": 49.93,
+        "snapshot_fragments": {
+          "1": 11228,
+          "2": 13
+        },
+        "collision_sync_upper_ms": 117.934,
+        "corrections": 5566,
+        "max_peer_ping_ms": 106,
+        "cpu_core_percent": 5.38,
+        "rss_peak_kib": 17188
+      }
+    ],
+    "burst_spread_ms": 49.93,
+    "gates": {
+      "full_duration": false,
+      "synchronized": true,
+      "tick": true,
+      "headroom": true,
+      "peers": true,
+      "collision_sync": true
+    },
+    "passed": false
+  },
+  {
+    "manifest": {
+      "revision": "5460493+gns-probe",
+      "os": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+      "cpu": "AMD Ryzen 7 5700X 8-Core Processor",
+      "cpus": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "server_cpus": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "clk_tck": 100,
+      "memory_kib": 16338808,
+      "matches": 1,
+      "players": 32,
+      "warmup": 3,
+      "duration": 12,
+      "impaired": false,
+      "trace": true,
+      "hashes": {
+        "kinetik-game-server": "c326dd5ba20506457235338979d786366bcc4c49bc546c47baf3b971ba6b702f",
+        "kinetik-load-client": "6af42ae9928387602fb0bfed5a7a85f0cb390173381ea175f7ef611cdf07217a",
+        "kinetik-result-sender": "0b12530a239cca6c9bf9d10184cf4a4458985017123a22da92a9a91aeea2ef91",
+        "kinetik-game-backend": "9816e58b81a1fdd74aa9d3ccc297a4f9b9dab8421613a8b57a803b3fab27859e",
+        "windows-client.kpak": "4f2a5a87aee1c5182da914d3cab700fab8cd43d1ce8cfdc6874a668679e0327f",
+        "linux-server.kpak": "b7c59502cd22317db078ae1e45b889eb39eceb282764407c2d40b049d6f5536a",
+        "lineup.json": "6702ea58515f4e2ed8e7450f595aa03cc2f8f4f75536ac8cef50f2bc526c106f"
+      }
+    },
+    "host": {
+      "cpu_percent": {
+        "mean": 3.72,
+        "peak": 6.7
+      },
+      "server_set_percent": {
+        "mean": 2.85,
+        "peak": 5.2
+      },
+      "memory_peak_percent": 9.37,
+      "servers_rss_peak_kib": 18144,
+      "payload_Bps": 1375578
+    },
+    "sessions": [
+      {
+        "peak_peer_tx_Bps": 45166,
+        "peak_match_tx_Bps": 1443913,
+        "peak_reliable_bytes": 284,
+        "peak_reliable_age_ms": 6,
+        "snapshot_bytes": 2156,
+        "snapshot_sends": 9631,
+        "snapshots_over_1100": 9631,
+        "overruns": 0,
+        "rejected": 0,
+        "input_limit_disconnects": 0,
+        "dropped": 0,
+        "expired": 0,
+        "revision": "6c0b14b8821e8274c920f574690c0ef038a54a1fdbb2e29e9033509c1c920673",
+        "scores": [
+          4,
+          4
+        ],
+        "ticks": 720,
+        "seconds": 12.0,
+        "simulation_hz": 60.0,
+        "work_p95_ns": 758100,
+        "work_p99_ns": 928300,
+        "work_max_ns": 1405900,
+        "physics_p95_ns": 419300,
+        "tick_gap_p99_ns": 17084801,
+        "tick_gap_max_ns": 17998401,
+        "gaps_over_two_ticks": 0,
+        "over_budget": 0,
+        "over_percent": 0.0,
+        "payload_Bps": 1375578,
+        "min_frames": 239,
+        "max_correction_p95_m": 0.3045,
+        "delivery_ms": 606.458,
+        "burst_ms": 16.634,
+        "snapshot_fragments": {
+          "2": 9631
+        },
+        "collision_sync_upper_ms": 20.831,
+        "corrections": 3539,
+        "max_peer_ping_ms": 0,
+        "cpu_core_percent": 8.05,
+        "rss_peak_kib": 18144
+      }
+    ],
+    "burst_spread_ms": 16.634,
+    "gates": {
+      "full_duration": false,
+      "synchronized": true,
+      "tick": true,
+      "headroom": true,
+      "peers": true,
+      "collision_sync": true
+    },
+    "passed": false
+  }
+]
