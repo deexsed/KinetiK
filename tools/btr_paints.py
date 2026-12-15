@@ -10,8 +10,8 @@ ASSETS = ROOT / "assets/btr"
 OUTPUT = ROOT / "temp/btr-paints/studio"
 ROLES = {"Primary", "Secondary", "Accent"}
 GRADED = {
+    "hulls": ("medium",),
     "weapons": ("shocker", "pulse"),
-    "hulls": ("light", "medium", "heavy"),
     "chassis": ("4x4", "8x8", "sprint", "crawler"),
 }
 

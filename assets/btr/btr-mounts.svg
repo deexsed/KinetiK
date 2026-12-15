@@ -67,7 +67,7 @@
     <path d="M-112 99H112" class="dim"/>
     <text text-anchor="middle" y="87" font-size="15">1,28 м</text>
     <text text-anchor="middle" y="139" font-size="15">Расстояние между слотами</text>
-    <text text-anchor="middle" y="175" class="muted" font-size="15">Лёгкий 1,03 м · Средний 1,28 м · Тяжёлый 1,56 м</text>
+    <text text-anchor="middle" y="175" class="muted" font-size="15">Средний M3 · 1,28 м</text>
   </g>
 
   <rect class="panel" x="36" y="574" width="1208" height="130" rx="12"/>

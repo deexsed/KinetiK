@@ -47,19 +47,19 @@ function Add-FleetPart($Body, $Transform, $Fit, $OriginY, $Offset, $File, $Role)
     $bindings.Add("${id}:$($Body.id):$Role")
 }
 
-function Set-FleetHull([int] $Index, [string] $Name, [string] $Chassis, [string] $Module) {
-    $stem = "$Name-m0"
-    $src = Join-Path $root "assets/btr/hulls/$Name/$stem"
+function Set-FleetHull([int] $Index, [string] $Chassis, [string] $Module) {
+    $stem = "hull-$Index"
+    $src = Join-Path $root 'assets/btr/hulls/medium/medium-m3'
     $model = Get-Content -LiteralPath "$src.gltf" -Raw | ConvertFrom-Json -AsHashtable -Depth 64
     $top = @($model.nodes | Where-Object { $_.name -ceq 'Top' })
     if ($top.Count -ne 1 -or $top[0].translation.Count -ne 3 -or
-        $model.buffers.Count -ne 1 -or $model.buffers[0].uri -cne "$stem.bin") {
+        $model.buffers.Count -ne 1 -or $model.buffers[0].uri -cne 'medium-m3.bin') {
         throw "Expected a BTR hull with a Top socket and one adjacent buffer ($stem)"
     }
     $entity = $scene.entities[$Index]
     $transform = $entity.components | Where-Object type -eq 'kinetik.transform'
     $mesh = $entity.components | Where-Object type -eq 'kinetik.mesh'
-    # Apply a uniform fit to the 3.35 m M0 hull. Cancel the scene's box scale
+    # Apply a uniform fit to the 3.35 m hull. Cancel the scene's box scale
     # so the collision contract and the visual proportions stay independent.
     $fit = $transform.scale[2] / 3.35
     $mount = $top[0].translation
@@ -109,13 +109,14 @@ function Set-FleetHull([int] $Index, [string] $Name, [string] $Chassis, [string]
     # This is a derived mesh. Keep its identity separate from the original asset.
     $mesh.asset = '714fcb1a-74bb-4afe-bfa0-{0:d12}' -f ($Index + 1)
     $mesh.PSObject.Properties.Remove('finish')
-    Copy-Item -LiteralPath "$src.bin" -Destination $assets
+    $model.buffers[0].uri = "$stem.bin"
+    Copy-Item -LiteralPath "$src.bin" -Destination "$assets/$stem.bin"
     $model | ConvertTo-Json -Depth 64 -Compress | Set-Content -LiteralPath "$assets/$stem.gltf" -Encoding utf8NoBOM
     @{schemaVersion = 1; id = $mesh.asset} | ConvertTo-Json | Set-Content -LiteralPath "$assets/$stem.gltf.asset.meta" -Encoding utf8NoBOM
 }
 
-Set-FleetHull 0 'medium' 'sprint' 'pulse/pulse-m0'
-Set-FleetHull 1 'light' '4x4' 'shocker/shocker'
+Set-FleetHull 0 'sprint' 'pulse/pulse-m0'
+Set-FleetHull 1 '4x4' 'shocker/shocker'
 $source = Join-Path $stage 'fleet.scene.json'
 $scene | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $source -Encoding utf8NoBOM
 & $forge $source $assets $PackageDirectory | Out-Host
