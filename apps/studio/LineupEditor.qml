@@ -60,7 +60,7 @@ StudioWindow {
             request("close")
         }
     }
-    Shortcut { sequences: [StandardKey.Save]; enabled: editor.active && draft.assigned && !discard.visible; onActivated: editor.save("") }
+    Shortcut { sequences: [StandardKey.Save]; enabled: editor.active && draft.canSave && !discard.visible; onActivated: editor.save("") }
 
     component Section: Controls.Label {
         Layout.columnSpan: 4
@@ -108,11 +108,11 @@ StudioWindow {
             EditorButton { text: qsTr("From scene"); onClicked: editor.request("new") }
             EditorButton { text: qsTr("Open…"); onClicked: editor.request("open") }
             Item { Layout.fillWidth: true }
-            EditorButton { text: qsTr("Save"); enabled: draft.assigned; onClicked: editor.save("") }
+            EditorButton { text: qsTr("Save"); enabled: draft.canSave; onClicked: editor.save("") }
             EditorButton {
                 objectName: "saveLineupAs"
                 text: qsTr("Save as…")
-                enabled: draft.assigned
+                enabled: draft.canSave
                 onClicked: editor.saveAs("")
             }
         }
@@ -183,14 +183,20 @@ StudioWindow {
                     rowSpacing: StudioTheme.gap
                     Section { text: qsTr("Vehicle  ·  %1").arg(draft.role) }
                     Caption { text: qsTr("Name") }
-                    InspectorField {
-                        objectName: "lineupName"
-                        Accessible.name: qsTr("Vehicle name")
+                    RowLayout {
                         Layout.columnSpan: 3
                         Layout.fillWidth: true
-                        text: editor.vehicle.name
-                        maximumLength: 64
-                        onTextEdited: draft.setField("name", text)
+                        InspectorField {
+                            objectName: "lineupName"
+                            Accessible.name: qsTr("Vehicle name")
+                            Layout.fillWidth: true
+                            text: editor.vehicle.name
+                            onTextEdited: draft.setField("name", text)
+                        }
+                        Caption {
+                            text: qsTr("%1 / 64 B").arg(draft.nameBytes)
+                            color: draft.nameBytes > 64 ? StudioTheme.textError : StudioTheme.textSecondary
+                        }
                     }
                     Caption { text: qsTr("Scene ID") }
                     Controls.ComboBox {
@@ -334,7 +340,7 @@ StudioWindow {
         anchors.centerIn: parent
         title: qsTr("Save changes to this lineup?")
         modal: true
-        standardButtons: Controls.Dialog.Discard | Controls.Dialog.Cancel | (draft.assigned ? Controls.Dialog.Save : 0)
+        standardButtons: Controls.Dialog.Discard | Controls.Dialog.Cancel | (draft.canSave ? Controls.Dialog.Save : 0)
         onAccepted: editor.save(editor.pending)
         onDiscarded: editor.perform(editor.pending)
     }

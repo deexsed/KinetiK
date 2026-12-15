@@ -12,7 +12,8 @@ target_link_libraries(kinetik-studio-assets PUBLIC Qt6::Core Qt6::Gui kinetik-co
 
 add_library(kinetik-studio-model STATIC studio_document.cpp studio_document.hpp lineup_document.cpp lineup_document.hpp)
 set_target_properties(kinetik-studio-model PROPERTIES AUTOMOC ON)
-target_link_libraries(kinetik-studio-model PUBLIC kinetik-studio-document Qt6::Gui PRIVATE kinetik-physics kinetik-game-modes)
+target_link_libraries(kinetik-studio-model PUBLIC kinetik-studio-document Qt6::Gui
+    PRIVATE kinetik-physics kinetik-game-modes kinetik-replication)
 
 qt_add_executable(kinetik-studio-spike main.cpp
     viewport.cpp viewport.hpp thumbnail_renderer.cpp thumbnail_renderer.hpp workspace_settings.cpp workspace_settings.hpp)

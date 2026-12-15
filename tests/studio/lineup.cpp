@@ -105,10 +105,32 @@ void checkDocument(StudioDocument& scene, const QString& folder)
     }
     require(draft.assigned() && draft.save(rejected) && draft.open(rejected) && draft.assigned(),
             "Reassigning all bodies did not restore export");
-    for (int i = 3; i < 17; ++i) addBody(other);
+    const QString limit(32, u'Я');
+    draft.setField("name", limit);
+    require(draft.nameBytes() == 64 && draft.canSave() && draft.save(rejected), "Rejected a 64-byte Unicode name");
+    const auto boundary = read(rejected);
+    draft.setField("name", limit + "x");
+    require(draft.nameBytes() == 65 && !draft.canSave() && draft.message().contains("UTF-8") &&
+                !draft.save(rejected) && read(rejected) == boundary, "A 65-byte name was not caught before saving");
+    draft.setField("name", limit);
+    require(draft.canSave() && draft.message().isEmpty(), "Correcting the name did not restore export");
+
+    for (int i = 3; i < 16; ++i) addBody(other);
+    require(other.createEntity(false) && other.setSelectedBoxCollider(1, 1, 1) &&
+                other.setSelectedRigidBody(other.selectedId(), StudioDocument::StaticBody, 1, 0.5, 0, false),
+            "Cannot set up static background body");
     draft.reset(&other);
     for (int i = 0; i < 20; ++i) draft.add();
-    require(draft.names().size() == 16 && draft.row() == 15, "Roster exceeds maximum seats");
+    require(draft.names().size() == 16 && draft.row() == 15 && draft.canSave() && draft.save(rejected),
+            "Static background body consumed a snapshot slot");
+    const auto full = read(rejected);
+    for (const auto motion : {StudioDocument::KinematicBody, StudioDocument::DynamicBody}) {
+        require(other.setSelectedRigidBody(other.selectedId(), motion, 1, 0.5, 0, false),
+                "Cannot set up extra moving body");
+        draft.reset(&other);
+        require(!draft.canSave() && !draft.canAdd() && draft.message().contains("17") && !draft.save(rejected) &&
+                    read(rejected) == full, "Unassigned moving body exceeded the network roster limit");
+    }
 }
 
 void checkWindow(StudioDocument& scene, const QDir& sources, const QDir& output)
@@ -137,6 +159,11 @@ void checkWindow(StudioDocument& scene, const QDir& sources, const QDir& output)
         QCoreApplication::processEvents();
     };
     require(draft && draft->names().size() == 2, "Missing lineup document");
+    const auto original = draft->names().first();
+    draft->setField("name", QString(33, u'Ж'));
+    require(!control("saveLineupAs")->isEnabled(), "Oversized UTF-8 name did not disable export");
+    draft->setField("name", original);
+    require(control("saveLineupAs")->isEnabled(), "Save stayed disabled after correcting name length");
     click(control("addLineupVehicle"));
     require(draft->row() == 2 && draft->names().size() == 3, "Add button did not create vehicle");
     click(control("lineupName"));

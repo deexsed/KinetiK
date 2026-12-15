@@ -3,6 +3,7 @@
 
 #include <kinetik/core/file.hpp>
 #include <kinetik/game/lineup.hpp>
+#include <kinetik/network/protocol.hpp>
 
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -43,6 +44,11 @@ QStringList LineupDocument::names() const
     return list;
 }
 
+int LineupDocument::nameBytes() const
+{
+    return static_cast<int>(vehicles_.at(row_).toObject()["name"].toString().toUtf8().size());
+}
+
 QString LineupDocument::role() const
 {
     const auto vehicle = vehicles_.at(row_).toObject();
@@ -56,11 +62,15 @@ QString LineupDocument::role() const
 void LineupDocument::reset(StudioDocument* scene)
 {
     bodies_.clear();
+    movingBodies_ = 0;
     if (scene) {
         const auto& world = scene->displayWorld();
         world.forEach([&](const auto& entity, const auto& id) {
             const auto body = world.rigidBody(entity).value();
-            if (body && body->motion == kinetik::world::MotionType::dynamic && !world.parent(entity).value()) {
+            if (!body || body->motion == kinetik::world::MotionType::staticBody) return;
+            // Snapshot capacity is shared with unassigned and kinematic scene bodies.
+            ++movingBodies_;
+            if (body->motion == kinetik::world::MotionType::dynamic && !world.parent(entity).value()) {
                 bodies_.append(QString::fromStdString(kinetik::core::uuidString(id)));
             }
         });
@@ -75,12 +85,15 @@ void LineupDocument::reset(StudioDocument* scene)
     url_.clear();
     row_ = 0;
     dirty_ = false;
-    message_.clear();
-    emit changed();
+    validateDraft();
 }
 
 QString LineupDocument::assignmentError() const
 {
+    if (movingBodies_ > kinetik::network::maxActors) {
+        return tr("This scene has %1 dynamic and kinematic bodies. Reduce the total to %2 before saving the lineup.")
+            .arg(movingBodies_).arg(kinetik::network::maxActors);
+    }
     if (bodies_.size() < 2) {
         return tr("Found %1 eligible bodies. Add at least two root-level dynamic rigid bodies to the scene.")
             .arg(bodies_.size());
@@ -107,8 +120,25 @@ void LineupDocument::select(int row)
 
 void LineupDocument::edited()
 {
-    message_.clear();
     dirty_ = true;
+    validateDraft();
+}
+
+void LineupDocument::validateDraft()
+{
+    // The same normalized bytes that enable Save are published atomically.
+    // In particular, the Game name limit is in UTF-8 bytes, not QString units.
+    message_.clear();
+    validated_.clear();
+    validationError_ = assignmentError();
+    if (validationError_.isEmpty()) {
+        try {
+            const QJsonDocument doc{QJsonObject{{"version", 1}, {"vehicles", vehicles_}}};
+            validated_ = kinetik::game::normalizeLineup(doc.toJson(QJsonDocument::Compact).toStdString());
+        } catch (const std::invalid_argument& error) {
+            validationError_ = QString::fromUtf8(error.what());
+        }
+    }
     emit changed();
 }
 
@@ -175,22 +205,19 @@ bool LineupDocument::open(const QUrl& file)
     row_ = 0;
     dirty_ = false;
     url_ = file;
-    message_.clear();
-    emit changed();
+    validateDraft();
     return true;
 }
 
 bool LineupDocument::save(const QUrl& file)
 {
-    if (!assigned()) {
+    if (!canSave()) {
         message_.clear();
         emit changed();
         return false;
     }
     try {
-        const QJsonDocument doc{QJsonObject{{"version", 1}, {"vehicles", vehicles_}}};
-        const auto bytes = kinetik::game::normalizeLineup(doc.toJson(QJsonDocument::Compact).toStdString());
-        kinetik::studio::publishFile(lineupPath(file), bytes);
+        kinetik::studio::publishFile(lineupPath(file), validated_);
     } catch (const std::exception& error) {
         message_ = QString::fromUtf8(error.what());
         emit changed();
