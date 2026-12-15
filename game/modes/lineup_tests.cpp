@@ -1,4 +1,4 @@
-#include <kinetik/game/lineup.hpp>
+#include <kinetik/game/admission.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -22,6 +22,55 @@ void reject(auto action)
 std::string change(std::string doc, std::string_view from, std::string_view to)
 {
     return doc.replace(doc.find(from), from.size(), to);
+}
+
+void writeFixture(const std::filesystem::path& path, const std::string& contents)
+{
+    std::ofstream out{path, std::ios::binary};
+    out.exceptions(std::ios::failbit | std::ios::badbit);
+    out << contents;
+    out.close();
+}
+
+void checkAdmission(const std::filesystem::path& root, const serialization::MapPackage& map,
+                    const game::Lineup& lineup, const game::Lineup& changed)
+{
+    using namespace game;
+    const auto path = root / u8"Допуск матча.json";
+    const auto ticket = root / u8"Билет игрока";
+    const std::string first(64, 'a'), second(64, 'b');
+    const std::string manifest = R"({"matchId":"ac83451f-6a7c-45e2-8932-0a19037cef0e","players":[
+        {"seat":1,"entity":"9d7417d0-9ce3-4793-83be-000000000001","secret":")" + first + R"("},
+        {"seat":2,"entity":"9d7417d0-9ce3-4793-83be-000000000002","secret":")" + second + R"("}]})";
+    writeFixture(path, manifest);
+    const auto admission = loadAdmission(path, map, lineup);
+    require(core::uuidString(admission.matchId) == "ac83451f-6a7c-45e2-8932-0a19037cef0e");
+    writeFixture(ticket, first);
+    const auto proof = ticketProof(ticket, lineup);
+    require(admission.accepts(1, proof) && !admission.accepts(2, proof) && !admission.accepts(0, proof));
+    require(!admission.accepts(1, lineup.sessionRevision) && !admission.accepts(1, ticketProof(ticket, changed)));
+    writeFixture(ticket, second + '\n');
+    require(admission.accepts(2, ticketProof(ticket, lineup)));
+    for (const auto& bad : {first + "\r\n", first + "x", first.substr(1), std::string(64, '0'),
+                            std::string(64, 'A'), std::string(64, 'g'), std::string(64, '\0')}) {
+        writeFixture(ticket, bad);
+        reject([&] { (void)ticketProof(ticket, lineup); });
+    }
+    const auto invalid = [&](std::string_view from, std::string_view to) {
+        writeFixture(path, change(manifest, from, to));
+        reject([&] { (void)loadAdmission(path, map, lineup); });
+    };
+    invalid(second, first);
+    invalid("000000000001", "000000000002");
+    invalid("\"seat\":1", "\"seat\":1,\"seat\":1");
+    invalid("\"seat\":1", "\"seat\":1,\"extra\":1");
+    invalid("\"seat\":2", "\"seat\":0");
+    invalid("\"seat\":2", "\"seat\":4294967298");
+    invalid("\"seat\":2", "\"seat\":2.0");
+    invalid("ac83451f", "AC83451F");
+    invalid("ac83451f-6a7c-45e2-8932-0a19037cef0e", "00000000-0000-0000-0000-000000000000");
+    invalid(manifest, manifest.substr(0, manifest.find("},")) + "}]}");
+    invalid(manifest, manifest + std::string(8192, ' '));
 }
 
 void check(const std::filesystem::path& root)
@@ -58,15 +107,13 @@ void check(const std::filesystem::path& root)
     std::filesystem::create_directories(root);
     const auto file = root / u8"Боевой состав.json";
     const auto load = [&](const std::string& contents) {
-        std::ofstream out{file, std::ios::binary};
-        out.exceptions(std::ios::failbit | std::ios::badbit);
-        out << contents;
-        out.close();
+        writeFixture(file, contents);
         return loadLineup(file, map);
     };
     const auto original = load(text);
     require(load(" \n" + text).sessionRevision == original.sessionRevision);
     auto variant = load(change(text, "\"speed\": 11", "\"speed\": 16"));
+    checkAdmission(root, map, original, variant);
     reject([&] { (void)original.driver(map, 0); });
     reject([&] { (void)original.driver(map, 3); });
     const auto& defender = original.driver(map, 1);
