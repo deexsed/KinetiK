@@ -15,14 +15,16 @@ namespace kinetik::network {
 namespace {
 
 constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'},
-                            std::byte{maxActors == 32 ? 0xf7 : 7}};
+                            std::byte{contracts::protocolVersion}};
 enum class Kind : std::uint8_t {
     hello = 1, welcome = 2, ready = 3, input = 4, snapshot = 5, destruction = 6, leave = 7
 };
 constexpr auto headerBytes = prefix.size() + 1;
 constexpr std::size_t commandBytes = 4 + 4 * 4 + 2;
-constexpr std::size_t actorBytes = 2 + 10 * 4 + 1;
-constexpr std::size_t vehicleBytes = 5 * 4;
+constexpr std::size_t actorBytes = 2 + 6 * 4 + 4 * 2 + 1;
+constexpr std::size_t vehicleBytes = 5 * 2;
+constexpr float rotationScale = 32767;
+constexpr float poseScale = 10000;
 constexpr std::size_t matchBytes = 3 + 2 + 2 * 2;
 constexpr std::size_t participantBytes = 1 + 2; // Low life byte and health or respawn status.
 // The actor count shares a byte with the phase tag. Zero tag means no match.
@@ -48,7 +50,7 @@ constexpr std::uint32_t maxRespawnTicks = 36'000;
 constexpr std::size_t snapshotFields = 8 + 8 + 4 + 8 + 1;
 constexpr std::size_t largestSnapshot = headerBytes + snapshotFields + matchBytes +
     maxActors * (actorBytes + vehicleBytes + participantBytes);
-static_assert(largestSnapshot <= (maxActors == 32 ? 2156 : 1100) &&
+static_assert(largestSnapshot == (maxActors == 32 ? 1580 : 812) &&
               headerBytes + 1 + recentInputs * commandBytes == maxInputBytes);
 static_assert(maxActors <= countMask && serialization::maxCollisionBoxes <= std::numeric_limits<std::uint16_t>::max());
 static_assert(maxRemainingTicks <= ticksMask && maxHealth + maxRespawnTicks <= std::numeric_limits<std::uint16_t>::max());
@@ -137,6 +139,12 @@ struct Writer {
 
     void scalar(float value) { integer(std::bit_cast<std::uint32_t>(value)); }
 
+    // validSnapshot bounds every component before quantization.
+    void fixed(float value, float scale)
+    {
+        integer(static_cast<std::uint16_t>(std::lround(value * scale)));
+    }
+
     void state(std::uint64_t generation, std::span<const std::byte> data)
     {
         integer(generation);
@@ -158,6 +166,34 @@ struct Reader {
     }
 
     float scalar() { return std::bit_cast<float>(integer<std::uint32_t>()); }
+
+    float fixed(float scale)
+    {
+        return std::bit_cast<std::int16_t>(integer<std::uint16_t>()) / scale;
+    }
+
+    float angle()
+    {
+        const auto value = fixed(poseScale);
+        // The nearest lattice point to pi lies just outside the legal range.
+        return std::abs(value) == 31416 / poseScale ? std::copysign(std::numbers::pi_v<float>,value) : value;
+    }
+
+    bool rotation(std::array<float,4>& quaternion)
+    {
+        double squared = 0;
+        for (auto& component : quaternion) {
+            component = fixed(rotationScale);
+            if (std::abs(component) > 1) return false;
+            squared += static_cast<double>(component) * component;
+        }
+        // Four half-step errors have Euclidean norm <= 1/32767.
+        // Include the source unit-length tolerance and float rounding.
+        if (std::abs(squared - 1) > 0.000064) return false;
+        const auto inverse = 1.0 / std::sqrt(squared);
+        for (auto& component : quaternion) component = static_cast<float>(component * inverse);
+        return true;
+    }
 
     bool state(std::uint64_t& generation, std::vector<std::byte>& data)
     {
@@ -319,7 +355,7 @@ std::vector<std::byte> encode(const Message& message)
                     writer.scalar(v);
                 }
                 for (float v : actor.rotation) {
-                    writer.scalar(v);
+                    writer.fixed(v, rotationScale);
                 }
                 for (float v : actor.velocity) {
                     writer.scalar(v);
@@ -333,11 +369,11 @@ std::vector<std::byte> encode(const Message& message)
                                   ((static_cast<unsigned>(participant.life) >> 8) << lifeHighShift);
                     }
                     writer.byte(static_cast<std::uint8_t>(layout));
-                    writer.scalar(pose.steering);
-                    writer.scalar(pose.turretYaw);
-                    writer.scalar(pose.wheelAngle);
-                    writer.scalar(pose.rightWheelAngle);
-                    writer.scalar(pose.suspensionCompression);
+                    writer.fixed(pose.steering, poseScale);
+                    writer.fixed(pose.turretYaw, poseScale);
+                    writer.fixed(pose.wheelAngle, poseScale);
+                    writer.fixed(pose.rightWheelAngle, poseScale);
+                    writer.fixed(pose.suspensionCompression, poseScale);
                 } else {
                     writer.byte(0);
                 }
@@ -467,7 +503,7 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
             }
             actor.id = reader.integer<std::uint16_t>();
             std::ranges::generate(actor.position, [&] { return reader.scalar(); });
-            std::ranges::generate(actor.rotation, [&] { return reader.scalar(); });
+            if (!reader.rotation(actor.rotation)) return std::nullopt;
             std::ranges::generate(actor.velocity, [&] { return reader.scalar(); });
             const auto rawLayout = reader.integer<std::uint8_t>();
             if (rawLayout) {
@@ -477,8 +513,8 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
                 }
                 using physics::VehicleKind;
                 actor.vehicle = VehiclePose{layout == 1 ? VehicleKind::tracked : VehicleKind::wheeled,
-                    layout == 1 ? 0U : layout, reader.scalar(), reader.scalar(), reader.scalar(),
-                    reader.scalar(), reader.scalar()};
+                    layout == 1 ? 0U : layout, reader.fixed(poseScale), reader.angle(), reader.angle(),
+                    reader.angle(), reader.fixed(poseScale)};
                 if (snapshot.match) {
                     if (reader.bytes.size() < participantBytes) {
                         return std::nullopt;

@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace {
@@ -86,7 +88,9 @@ void handshake()
     badByte(wire, 4, 4);
     badByte(wire, 4, 5);
     badByte(wire, 4, 6);
-    badByte(wire, 4, maxActors == 32 ? 7 : 0xf7); // No mixed stress/production sessions.
+    badByte(wire, 4, 7);
+    badByte(wire, 4, 0xf7);
+    badByte(wire, 4, maxActors == 32 ? 8 : 0xf8); // No mixed stress/production sessions.
     badByte(wire, 5, 255);
     badByte(wire, 6, 0);
     badByte(wire, 22, 0);
@@ -102,7 +106,7 @@ void inputs()
 {
     const auto wire = check(Input{{{1, {-0.5F, 1, 0, 0, true}, 1'000}, {2, {1.0F, 0, 0.5F, -1}, 0}}}, false);
     constexpr unsigned char expected[]{
-        'K', 'N', 'E', 'T', maxActors == 32 ? 0xf7 : 7, 4, 2,
+        'K', 'N', 'E', 'T', maxActors == 32 ? 0xf8 : 8, 4, 2,
         1, 0, 0, 0, 0, 0, 0, 0xbf, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 0xd1, 0x07,
         2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf, 0, 0};
     require(std::ranges::equal(wire, std::as_bytes(std::span{expected})), "Nonportable input encoding");
@@ -151,15 +155,15 @@ void snapshots()
     badByte(wire, 34, 17);
     badByte(wire, 35, 0);
     badByte(wire, 36, 17);
-    badByte(wire, 78, 1);
-    badByte(wire, 77, 5);
+    badByte(wire, 70, 1);
+    badByte(wire, 69, 5);
     badByte(wire, 35, 3);
     badFloat(wire, 37, 100'001.0F);
     badFloat(wire, 41, std::numeric_limits<float>::quiet_NaN());
-    badFloat(wire, 61, 0);
-    badFloat(wire, 49, std::numeric_limits<float>::infinity());
-    badFloat(wire, 69, 501);
-    badFloat(wire, 73, std::numeric_limits<float>::quiet_NaN());
+    badByte(wire, 56, 0);
+    badByte(wire, 50, 0x80);
+    badFloat(wire, 61, 501);
+    badFloat(wire, 65, std::numeric_limits<float>::quiet_NaN());
     invalid(Snapshot{});
     frame.actors.clear();
     check(frame, false);
@@ -167,18 +171,18 @@ void snapshots()
         frame.actors.push_back(Actor{id, {-100'000, 0, 100'000}, {0, 1, 0, 0}, {300, 0, -400}});
     }
     frame.actors.back().id = 4096;
-    require(check(frame, false).size() == 35 + maxActors * 43, "Full snapshot size changed");
+    require(check(frame, false).size() == 35 + maxActors * 35, "Full snapshot size changed");
     for (auto& actor : frame.actors) {
         actor.vehicle = VehiclePose{kinetik::physics::VehicleKind::wheeled, 4, -1, 0.5f, -3, 3, 0.75f};
     }
     frame.actors.front().vehicle = VehiclePose{kinetik::physics::VehicleKind::tracked};
     const auto fleet = check(frame, false);
-    require(fleet.size() == 35 + maxActors * 63, "Full vehicle snapshot changed size");
-    badByte(fleet, 77, 0);
-    badByte(fleet, 77, 5);
-    badByte(fleet, 77, 9); // Team and life bits are absent outside a match.
-    badFloat(fleet, 82, 3.2f);
-    badFloat(fleet, 94, -0.1f);
+    require(fleet.size() == 35 + maxActors * 45, "Full vehicle snapshot changed size");
+    badByte(fleet, 69, 0);
+    badByte(fleet, 69, 5);
+    badByte(fleet, 69, 9); // Team and life bits are absent outside a match.
+    badByte(fleet, 73, 0x7f);
+    badByte(fleet, 79, 0xff);
     frame.actors.back().id = 4097;
     invalid(frame);
     frame.actors.back().id = maxActors;
@@ -188,6 +192,43 @@ void snapshots()
     invalid(frame);
     frame.actors = {{1, {}, {}}};
     invalid(frame);
+}
+
+void compactPoses()
+{
+    constexpr float pi = std::numbers::pi_v<float>;
+    Snapshot frame{1, 2, 0, 0, {{1, {2.125f,-99.25f,99999.f}, {}, {0.125f,-0.5f,400.f}}}};
+    auto& source = frame.actors.front();
+    for (int i=-16384; i<=16384; ++i) {
+        const float t = static_cast<float>(i) / 16384;
+        const float angle = t*pi;
+        const auto c = std::cos(angle), s = std::sin(angle);
+        // A full turn with changing axis and both quaternion signs.
+        source.rotation = {s*c, s*s*c, s*s*s, c};
+        source.vehicle = VehiclePose{kinetik::physics::VehicleKind::wheeled, 4,
+                                     t, angle, -angle, angle/2, std::abs(t)};
+        const auto decoded = decode(encode(frame));
+        require(decoded && std::holds_alternative<Snapshot>(*decoded), "Rejected a legal compact pose");
+        const auto& actor = std::get<Snapshot>(*decoded).actors.front();
+        require(actor.position == source.position && actor.velocity == source.velocity && actor.vehicle &&
+                validActor(actor), "Compact encoding changed motion or produced an invalid pose");
+        double errorSquared = 0;
+        for (std::size_t k=0; k<4; ++k) {
+            const double difference = actor.rotation[k] - source.rotation[k];
+            errorSquared += difference*difference;
+        }
+        require(errorSquared <= 3.2e-5 * 3.2e-5, "Quaternion error outside quantization budget");
+        const auto& pose = *actor.vehicle;
+        constexpr float bound = 0.0000505f;
+        require(std::abs(pose.steering-t) <= bound && std::abs(pose.turretYaw-angle) <= bound &&
+                std::abs(pose.wheelAngle+angle) <= bound && std::abs(pose.rightWheelAngle-angle/2) <= bound &&
+                std::abs(pose.suspensionCompression-std::abs(t)) <= bound, "Vehicle pose outside quantization budget");
+    }
+    const auto packet = encode(frame);
+    badByte(packet, 72, 0xb9); // 31417 exceeds the largest encoded yaw.
+    badByte(packet, 74, 0x47); // -31417
+    badByte(packet, 70, 0x11); // 10001 exceeds full steering.
+    badByte(packet, 78, 0x11); // 10001 exceeds full compression.
 }
 
 void matchSnapshots()
@@ -204,10 +245,10 @@ void matchSnapshots()
     badByte(waiting, 37, 0x07);
     badByte(waiting, 37, 0x0B);
     badByte(waiting, 40, 1); // Waiting scores must be zero.
-    badByte(waiting, 108, 101); // Waiting vehicles must be healthy.
-    badByte(waiting, 152, 1); // A match requires both teams.
-    badByte(waiting, 152, 8); // Reserved zero layout combined with a team bit.
-    badByte(waiting, 152, 13); // Unknown base vehicle layout combined with a team bit.
+    badByte(waiting, 90, 101); // Waiting vehicles must be healthy.
+    badByte(waiting, 126, 1); // A match requires both teams.
+    badByte(waiting, 126, 8); // Reserved zero layout combined with a team bit.
+    badByte(waiting, 126, 13); // Unknown base vehicle layout combined with a team bit.
 
     const auto rejects = [&](const auto& change) {
         auto changed = frame;
@@ -235,10 +276,10 @@ void matchSnapshots()
     frame.actors[0].participant = Participant{0, 0, 36'000, 1};
     frame.actors[1].participant->health = 1;
     const auto playing = check(frame, false);
-    require(playing[107] == std::byte{1} && playing[108] == std::byte{0x04} && playing[109] == std::byte{0x8D},
+    require(playing[89] == std::byte{1} && playing[90] == std::byte{0x04} && playing[91] == std::byte{0x8D},
             "Destroyed participant timer has incorrect layout");
-    badByte(playing, 108, 0x05); // Respawn timer exceeds the allowed range.
-    badByte(playing, 174, 0); // Zero status has no representation.
+    badByte(playing, 90, 0x05); // Respawn timer exceeds the allowed range.
+    badByte(playing, 138, 0); // Zero status has no representation.
     badByte(playing, 35, 0); // A playing match cannot have expired time.
     badByte(playing, 4, 5); // KNET 5 does not carry contact feedback.
     badByte(playing, 4, 6); // KNET 6 does not carry active effect flags.
@@ -291,11 +332,11 @@ void matchSnapshots()
     longMatch.actors[0].participant = Participant{0, 100, 0, 0};
     longMatch.actors[1].participant = Participant{1, 0, 1, 999};
     const auto packedLife = check(longMatch, false);
-    require(packedLife[152] == std::byte{0x39} && packedLife[173] == std::byte{0xE7} &&
-            packedLife[174] == std::byte{101} && packedLife[175] == std::byte{}, "Incorrect packed life or minimum respawn status");
+    require(packedLife[126] == std::byte{0x39} && packedLife[137] == std::byte{0xE7} &&
+            packedLife[138] == std::byte{101} && packedLife[139] == std::byte{}, "Incorrect packed life or minimum respawn status");
     // Exercise every possible byte at each of the packed field boundaries.
     // Accepted mutations must have a unique representation on the wire.
-    for (const auto offset : {152, 173, 174, 175}) {
+    for (const auto offset : {126, 137, 138, 139}) {
         auto mutated = packedLife;
         for (unsigned value = 0; value < 256; ++value) {
             mutated[offset] = static_cast<std::byte>(value);
@@ -304,8 +345,8 @@ void matchSnapshots()
             }
         }
     }
-    badByte(packedLife, 173, 0xE8); // Life 1000 exceeds the protocol maximum.
-    badByte(packedLife, 173, 0xE6); // Deaths no longer add up to the opponent score.
+    badByte(packedLife, 137, 0xE8); // Life 1000 exceeds the protocol maximum.
+    badByte(packedLife, 137, 0xE6); // Deaths no longer add up to the opponent score.
     longMatch.actors[1].participant->life = 1'000;
     invalid(longMatch);
 
@@ -315,7 +356,7 @@ void matchSnapshots()
         frame.actors.push_back({.id = id, .vehicle = vehicle,
                                .participant = Participant{static_cast<std::uint8_t>(id % 2), 0, 36'000}});
     }
-    constexpr auto snapshotBytes = maxActors == 32 ? 2156 : 1100;
+    constexpr auto snapshotBytes = maxActors == 32 ? 1580 : 812;
     require(check(frame, false).size() == snapshotBytes, "Maximum match snapshot exceeded the datagram budget");
     frame.match->phase = MatchPhase::playing;
     frame.match->remainingTicks = 216'000;
@@ -353,6 +394,7 @@ int main() try
     handshake();
     inputs();
     snapshots();
+    compactPoses();
     matchSnapshots();
     destruction();
     return EXIT_SUCCESS;

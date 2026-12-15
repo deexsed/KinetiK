@@ -20,7 +20,7 @@ function Assert-TdmResult([hashtable] $Case, [string] $Report, $Record) {
         $events = [regex]::Matches($report, '(?m)^destruction_tick=\d+ generation=(\d+)\s*$')
         if ($events.Count -lt 1 -or $events.Count -gt 8 -or
             $events[-1].Groups[1].Value -ne [string] $events.Count -or
-            $report -notmatch '\bsnapshot_bytes=1100\b' -or $report -match 'snapshots_over_1100=[1-9]') {
+            $report -notmatch '\bsnapshot_bytes=812\b' -or $report -match 'snapshots_over_1100=[1-9]') {
             throw 'Unexpected destruction generations or full snapshot size'
         }
         $generation = $events.Count
