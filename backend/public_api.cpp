@@ -65,13 +65,43 @@ std::string single(const QueryResult& result)
     return PQgetvalue(result.get(), 0, 0);
 }
 
-std::string issueTicket(PGconn* db, const std::string& account)
+struct Pool {
+    std::string map, revision, protocol;
+};
+
+Pool pool(const Json& data)
 {
+    const auto& map = value(data, "map");
+    const auto& revision = value(data, "revision");
+    const auto& protocol = data.at("protocol");
+    if (map.size() > 48 || map.front() < 'a' || map.front() > 'z' ||
+        map.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos ||
+        revision.size() != 64 || revision.find_first_not_of("0123456789abcdef") != std::string::npos ||
+        !protocol.is_number_unsigned() || protocol != 7) {
+        throw std::invalid_argument{"Unsupported matchmaking pool"};
+    }
+    return {map,revision,protocol.dump()};
+}
+
+std::string issueTicket(PGconn* db, const std::string& account, const Json& body)
+{
+    if (body.empty()) fields(body, {});
+    else fields(body, {"map","revision","protocol"});
     const auto hex = randomSecret();
     const auto id = single(query(db,
         "INSERT INTO economy.tickets(account_id,secret) VALUES($1,decode($2,'hex')) "
         "ON CONFLICT(account_id) DO UPDATE SET secret=excluded.secret,ticket_id=excluded.ticket_id,"
-        "expires_at=excluded.expires_at RETURNING ticket_id", {account, hex}));
+        "expires_at=excluded.expires_at,arena=NULL,revision=NULL,protocol=NULL,queued_at=NULL,heartbeat=NULL "
+        "RETURNING ticket_id", {account, hex}));
+    if (PQntuples(query(db,"SELECT 1 FROM economy.assignments WHERE account_id=$1",{account}).get())) {
+        throw std::invalid_argument{"Already assigned"};
+    }
+    if (!body.empty()) {
+        const auto group = pool(body);
+        (void)query(db, "UPDATE economy.tickets SET arena=$2, revision=$3, protocol=$4, "
+                        "queued_at=now(),heartbeat=now() WHERE ticket_id=$1 RETURNING ticket_id",
+                    {id, group.map, group.revision, group.protocol});
+    }
     return Json{{"ticketId",id},{"secret",hex}}.dump();
 }
 
@@ -104,9 +134,33 @@ std::string dispatch(PGconn* db, const httplib::Request& req, const Json& body)
         fields(body, {});
         return single(query(db, "SELECT economy.profile($1)", {account}));
     }
-    if (path == "/v1/ticket") {
-        fields(body, {});
-        return issueTicket(db, account);
+    if (path == "/v1/ticket" || path == "/v1/join") {
+        if (path == "/v1/ticket") fields(body, {});
+        else fields(body, {"map","revision","protocol"});
+        return issueTicket(db, account, body);
+    }
+    if (path == "/v1/poll" || path == "/v1/cancel") {
+        fields(body, {"ticketId"});
+        const auto& id = uuid(body,"ticketId");
+        if (path == "/v1/poll") return single(query(db,"SELECT economy.poll($1,$2)",{account,id}));
+        const auto removed = query(db,"DELETE FROM economy.tickets WHERE account_id=$1 AND ticket_id=$2 "
+                                      "RETURNING ticket_id",{account,id});
+        return Json{{"ok",PQntuples(removed.get()) == 1}}.dump();
+    }
+    if (path == "/v1/report") {
+        fields(body, {"matchId","kind","frames","p95Us","code"});
+        const auto& kind = value(body,"kind");
+        if (kind != "frames" && kind != "crash" && kind != "disconnect") throw std::invalid_argument{"Report type"};
+        const auto number = [&](const char* field, std::uint64_t limit) {
+            const auto& n = body.at(field);
+            if (!n.is_number_unsigned() || n.get<std::uint64_t>() > limit) throw std::invalid_argument{"Report limit"};
+            return n.dump();
+        };
+        const auto result = query(db, "INSERT INTO economy.client_reports(account_id,match_id,kind,frames,p95_us,code) "
+            "SELECT account_id,match_id,$3,$4,$5,$6 FROM economy.match_seats WHERE account_id=$1 AND match_id=$2 "
+            "ON CONFLICT DO NOTHING RETURNING 1",
+            {account,uuid(body,"matchId"),kind,number("frames",10000000),number("p95Us",60000000),number("code",4294967295)});
+        return Json{{"accepted",PQntuples(result.get()) == 1}}.dump();
     }
     if (path == "/v1/buy" || path == "/v1/consume") {
         const bool buy = path == "/v1/buy";
@@ -196,22 +250,18 @@ int serveAccounts(const char* address, unsigned short port, const char* certific
     service.set_error_handler([](const httplib::Request&, httplib::Response& res) {
         res.set_content(R"({"ok":false})", "application/json");
     });
-    service.Post("/v1/(signup|signin|profile|buy|equip|unequip|consume|ticket|signout)",handle);
+    service.Post("/v1/(signup|signin|profile|buy|equip|unequip|consume|ticket|signout|join|poll|cancel|report)",handle);
     if (!service.bind_to_port(address,port)) throw std::runtime_error{"Cannot bind account service"};
     std::cout << "listening_accounts=" << port << std::endl;
     return service.listen_after_bind() ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-std::string prepareMatch(std::string_view input)
+namespace {
+Json authorize(Transaction& db, Json& lineup, const Json& players, bool queued)
 {
-    auto body = document(input);
-    fields(body, {"lineup","players"});
-    auto& lineup = body.at("lineup");
     auto& vehicles = lineup.at("vehicles");
-    const auto& players = body.at("players");
     (void)contracts::validateLineup(lineup);
     if (!players.is_array() || vehicles.size() != players.size()) throw std::invalid_argument{"Invalid roster"};
-    Transaction db;
     const auto id = single(query(db.get(), "SELECT gen_random_uuid()"));
     Json admissions = Json::array();
     for (auto& vehicle : vehicles) {
@@ -225,7 +275,8 @@ std::string prepareMatch(std::string_view input)
         if (!seat.is_number_unsigned() || seat == 0 || seat > results::maxSeat) throw std::invalid_argument{"Invalid seat"};
         const auto ticket = query(db.get(),
             "DELETE FROM economy.tickets WHERE ticket_id=$1 AND expires_at>clock_timestamp() "
-            "RETURNING account_id,encode(secret,'hex')", {uuid(*participant,"ticketId")});
+            "AND (arena IS NOT NULL)=$2 RETURNING account_id,encode(secret,'hex')",
+            {uuid(*participant,"ticketId"),queued ? "true" : "false"});
         const auto account = single(ticket);
         (void)query(db.get(),"INSERT INTO economy.match_seats(match_id,seat,account_id) VALUES($1,$2,$3) RETURNING seat",
                     {id,seat.dump(),account});
@@ -236,8 +287,75 @@ std::string prepareMatch(std::string_view input)
         admissions.push_back({{"seat",seat},{"entity",entity},{"secret",PQgetvalue(ticket.get(),0,1)}});
     }
     (void)contracts::validateLineup(lineup);
-    auto result = Json{{"lineup",lineup},{"admission",{{"matchId",id},{"players",admissions}}}}.dump();
+    return {{"lineup",lineup},{"admission",{{"matchId",id},{"players",admissions}}}};
+}
+} // namespace
+
+std::string prepareMatch(std::string_view input)
+{
+    auto body = document(input);
+    fields(body, {"lineup","players"});
+    Transaction db;
+    auto result = authorize(db,body.at("lineup"),body.at("players"),false).dump();
     db.commit();
     return result;
+}
+
+std::string allocateMatch(std::string_view input)
+{
+    auto config = document(input);
+    fields(config, {"endpoint","map","revision","protocol","lineup"});
+    const auto group = pool(config);
+    auto& lineup = config.at("lineup");
+    (void)contracts::validateLineup(lineup);
+    const auto& vehicles = lineup.at("vehicles");
+    const auto& endpoint = value(config,"endpoint");
+    Transaction db;
+    (void)query(db.get(),"DELETE FROM economy.instances WHERE expires_at<=clock_timestamp() RETURNING 1");
+    const auto rows = query(db.get(),
+        "SELECT ticket_id FROM economy.tickets WHERE arena=$1 AND revision=$2 AND protocol=$3 "
+        "AND expires_at>now()+interval '5 seconds' AND heartbeat>now()-interval '15 seconds' "
+        "ORDER BY queued_at,ticket_id LIMIT $4 FOR UPDATE SKIP LOCKED",
+        {group.map,group.revision,group.protocol,std::to_string(vehicles.size())});
+    if (static_cast<std::size_t>(PQntuples(rows.get())) != vehicles.size()) {
+        db.commit();
+        return R"({"state":"waiting"})";
+    }
+    Json players = Json::array();
+    for (int i=0; i<PQntuples(rows.get()); ++i) {
+        players.push_back({{"seat",static_cast<unsigned>(i+1)},{"entity",vehicles[i].at("entity")},
+                           {"ticketId",PQgetvalue(rows.get(),i,0)}});
+    }
+    auto allocation = authorize(db,lineup,players,true);
+    const auto& id = value(allocation.at("admission"),"matchId");
+    (void)query(db.get(),"INSERT INTO economy.instances(match_id,endpoint,arena,revision,protocol,lineup) "
+                        "VALUES($1,$2,$3,$4,$5,$6) RETURNING 1",
+                {id,endpoint,group.map,group.revision,group.protocol,lineup.dump()});
+    for (const auto& player : players) {
+        (void)single(query(db.get(),"INSERT INTO economy.assignments(account_id,match_id,ticket_id) "
+                                   "SELECT account_id,match_id,$3 FROM economy.match_seats "
+                                   "WHERE match_id=$1 AND seat=$2 RETURNING account_id",
+                           {id,player.at("seat").dump(),value(player,"ticketId")}));
+    }
+    auto output = allocation.dump();
+    db.commit();
+    return output;
+}
+
+std::string updateInstance(std::string_view input)
+{
+    const auto body = document(input);
+    fields(body, {"matchId","state"});
+    const auto& id = uuid(body,"matchId");
+    const auto& state = value(body,"state");
+    Transaction db;
+    if (state == "ready") {
+        (void)single(query(db.get(), "UPDATE economy.instances SET ready=true,expires_at=now()+interval '60 seconds' "
+                                    "WHERE match_id=$1 AND expires_at>now() RETURNING 1",{id}));
+    } else if (state == "closed") {
+        (void)query(db.get(),"DELETE FROM economy.instances WHERE match_id=$1 RETURNING 1",{id});
+    } else throw std::invalid_argument{"Unknown instance state"};
+    db.commit();
+    return R"({"ok":true})";
 }
 } // namespace kinetik::backend

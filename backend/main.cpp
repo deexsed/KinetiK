@@ -62,12 +62,16 @@ void receiveResult(const httplib::Request& request, httplib::Response& response)
 
 int main(int argc, char** argv) try
 {
-    if (argc == 2 && std::string_view{argv[1]} == "--prepare") {
+    if (argc == 2) {
+        const std::string_view mode{argv[1]};
+        const auto operation = mode == "--prepare" ? backend::prepareMatch :
+            mode == "--allocate" ? backend::allocateMatch : mode == "--instance" ? backend::updateInstance : nullptr;
+        if (!operation) throw std::invalid_argument{"Unknown backend operation"};
         std::array<char, 81921> buffer{};
         std::cin.read(buffer.data(),buffer.size());
         if (!std::cin.eof() || std::cin.bad()) throw std::invalid_argument{"Invalid match input size"};
         try {
-            std::cout << backend::prepareMatch({buffer.data(),static_cast<std::size_t>(std::cin.gcount())}) << std::endl;
+            std::cout << operation({buffer.data(),static_cast<std::size_t>(std::cin.gcount())}) << std::endl;
             return std::cout ? EXIT_SUCCESS : EXIT_FAILURE;
         } catch (const std::exception&) {
             throw std::runtime_error{"Could not authorize match"};

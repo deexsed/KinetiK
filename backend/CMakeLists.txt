@@ -14,4 +14,5 @@ target_link_libraries(kinetik-game-backend PRIVATE kinetik-result-contract
     PkgConfig::KINETIK_HTTP kinetik-db kinetik-accounts kinetik-strict-json OpenSSL::SSL)
 install(TARGETS kinetik-game-backend RUNTIME DESTINATION bin)
 install(FILES results/001_match_results.sql economy/002_accounts.sql economy/003_rewards.sql
-    economy/004_store.sql economy/006_matches.sql economy/grants.sql DESTINATION share/kinetik/migrations)
+    economy/004_store.sql economy/006_matches.sql economy/007_matchmaking.sql economy/grants.sql
+    DESTINATION share/kinetik/migrations)

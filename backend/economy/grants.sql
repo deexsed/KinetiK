@@ -26,4 +26,10 @@ GRANT SELECT ON economy.offers, economy.offer_items, economy.accomplishments, ec
 GRANT SELECT, INSERT ON economy.credentials, economy.store_operations, economy.inventory_events TO :"api";
 GRANT SELECT, INSERT, UPDATE ON economy.inventory TO :"api";
 GRANT SELECT, INSERT, UPDATE, DELETE ON economy.sessions, economy.tickets TO :"api";
+GRANT SELECT ON economy.instances, economy.assignments, economy.match_seats TO :"api";
+GRANT INSERT ON economy.client_reports TO :"api";
+GRANT SELECT, INSERT, UPDATE, DELETE ON economy.instances TO :"operator";
+GRANT SELECT, INSERT ON economy.assignments TO :"operator";
+GRANT UPDATE(heartbeat) ON economy.tickets TO :"operator";
+GRANT SELECT, DELETE ON economy.client_reports TO :"operator";
 COMMIT;

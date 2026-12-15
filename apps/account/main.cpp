@@ -21,7 +21,7 @@ namespace {
 
 using namespace std::string_view_literals;
 constexpr std::array authenticated{"profile"sv, "buy"sv, "equip"sv, "unequip"sv,
-                                   "consume"sv, "ticket"sv, "signout"sv};
+                                   "consume"sv, "ticket"sv, "signout"sv, "join"sv, "poll"sv, "cancel"sv, "report"sv};
 constexpr std::size_t maxRequest = 4096;
 constexpr std::size_t maxResponse = 256 * 1024;
 constexpr auto mediaType = "application/json";

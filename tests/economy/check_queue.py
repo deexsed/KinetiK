@@ -1,0 +1,72 @@
+"""Check matchmaking across API and operator processes, using a disposable database."""
+import json
+from pathlib import Path
+import secrets
+import tempfile
+import sys
+import os
+from concurrent.futures import ThreadPoolExecutor
+from check_match import check, invoke, service, port
+
+def test(root, backend, client, certs, arena, api):
+    listen = port()
+    def request(user, action, body, accepted=True):
+        return invoke(client, f"https://localhost:{listen}", certs/"ca.pem", action, root/user,
+                      body=body, accepted=accepted)
+
+    with service(root/"public.log", "listening_accounts", backend, "127.0.0.1", str(listen), "--accounts",
+                 certs/"server.pem", certs/"server.key", user=api):
+        for user in ("one", "two", "other"):
+            response = invoke(client, f"https://localhost:{listen}", certs/"ca.pem", "signup",
+                              body={"nickname":"Игрок"+secrets.token_hex(5),"password":secrets.token_hex(20)})
+            (root/user).write_text(response["token"])
+        metadata = json.loads((arena/"map.json").read_text(encoding="utf-8"))
+        group = {"map":metadata["id"],"revision":metadata["revision"],"protocol":7}
+        config = {**group,"endpoint":"127.0.0.1:29732",
+                  "lineup":json.loads((arena/"lineup.json").read_text(encoding="utf-8"))}
+        check(len(config["lineup"]["vehicles"])==2,"Test requires the two-player build")
+        def join(user, pool):
+            return {"ticketId":request(user,"join",pool)["ticketId"]}
+        def allocate():
+            return invoke(backend,"--allocate",body=config)
+        def state(user, key):
+            return request(user,"poll",key)["state"]
+
+        request("one","join",{**group,"protocol":6},False)
+        request("one","join",{**group,"seat":1},False)
+        first = join("one",group)
+        stale = join("two",{**group,"revision":"0"*64})
+        check(allocate()=={"state":"waiting"} and state("one",first)=="queued","Revision mismatch")
+        check(state("other",first)=="expired","Cross-account ticket disclosure")
+        check(not request("other","cancel",first)["ok"],"Unauthorized cancellation")
+        check(request("two","cancel",stale)["ok"] and state("two",stale)=="expired","Cancel failed")
+        second = join("two",group)
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda _:allocate(),range(2)))
+        claimed = [r for r in results if "admission" in r]
+        check(len(claimed)==1 and {"state":"waiting"} in results,"Concurrent double allocation")
+        match_id = claimed[0]["admission"]["matchId"]
+        try:
+            check(state("one",first)=="starting","Unready endpoint disclosed")
+            invoke(backend,"--instance",body={"matchId":match_id,"state":"ready"})
+            for index,(user,key) in enumerate((("one",first),("two",second)),1):
+                result=request(user,"poll",key)
+                check(result["state"]=="ready" and result["endpoint"]==config["endpoint"] and
+                      result["seat"]==index and result["lineup"]==claimed[0]["lineup"] and
+                      "secret" not in json.dumps(result),"Invalid assignment")
+            report={"matchId":match_id,"kind":"frames","frames":4000,"p95Us":14500,"code":0}
+            request("one","report",{**report,"frames":-1},False)
+            request("one","report",{**report,"path":"private"},False)
+            check(not request("other","report",report)["accepted"],"Unrelated account reported")
+            check(request("one","report",report)["accepted"],"Metrics missing")
+            check(not request("one","report",report)["accepted"],"Duplicate metrics")
+            request("one","join",group,False)
+        finally:
+            invoke(backend,"--instance",body={"matchId":match_id,"state":"closed"})
+        check(state("one",first)=="expired","Closed assignment was returned")
+        print("Pool isolation, cancellation, concurrent claim, readiness, report ownership and draining passed")
+
+if __name__=="__main__":
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+        test(Path(tmp), *map(Path,sys.argv[1:5]),sys.argv[5])
