@@ -1,3 +1,4 @@
+#include "impairment.hpp"
 #include <kinetik/core/time.hpp>
 #include <kinetik/network/client.hpp>
 #include <kinetik/network/endpoint_argument.hpp>
@@ -37,14 +38,15 @@ void report(Client& client, NetworkId seat, const Snapshot& frame, bool draw, bo
 {
     const auto match = *frame.match;
     const auto generation = frame.generation;
-    require(client.leave(), "Server did not release the TDM peer");
+    std::cout << "network " << client.diagnostics() << std::endl;
+    require(client.leave(), "Timed out waiting for the server to confirm departure");
     std::cout << "seat=" << seat << " score=" << match.scores[0] << ':' << match.scores[1] << " draw=" << draw
               << " remaining_ticks=" << match.remainingTicks << " generation=" << generation
               << " damaged=" << damaged << " killed=" << killed << " respawned=" << respawned
               << " post_match_inputs=" << postMatchInputs << " result=passed\n";
 }
 
-void runFull(const serialization::MapPackage& map, const char* endpoint, NetworkId seat)
+void runFull(const serialization::MapPackage& map, Client& client, NetworkId seat)
 {
     constexpr auto initialTicks = 15 * second;
     constexpr auto respawnTicks = 10 * second;
@@ -53,8 +55,9 @@ void runFull(const serialization::MapPackage& map, const char* endpoint, Network
     require(map.entityIds.size() == floorIndex + 1, "Missing vehicles, gates or floor in full TDM arena");
     const bool late = seat == 0;
     const bool attacks = seat % 2 != 0;
-    Client client{map, endpoint, seat};
-    const auto deadline = Clock::now() + 20s;
+    // Five admission batches can each take up to ten seconds. Match time
+    // starts only after every seat has entered the session.
+    auto deadline = Clock::now() + (late ? 10s : 60s);
     auto nextInteract = Clock::now();
     auto remaining = initialTicks;
     std::uint64_t sequence{};
@@ -146,7 +149,10 @@ void runFull(const serialization::MapPackage& map, const char* endpoint, Network
         }
         if (playing) {
             require(!finishedTick && kills < fullPairs, "Full TDM kept playing after reaching its score limit");
-            if (!firstPlayingAck) firstPlayingAck = ack;
+            if (!firstPlayingAck) {
+                firstPlayingAck = ack;
+                deadline = now + 20s;
+            }
             continue;
         }
         require(finished && match.scores == expected && open.all() && frame.generation >= 1 &&
@@ -162,18 +168,19 @@ void runFull(const serialization::MapPackage& map, const char* endpoint, Network
     throw std::runtime_error{"Timed out waiting for the full TDM result: " + client.diagnostics()};
 }
 
-void run(const std::filesystem::path& package, const char* endpoint, NetworkId seat, std::string_view scenario)
+void run(const std::filesystem::path& package, const char* endpoint, NetworkId seat, std::string_view scenario, bool impaired)
 {
     const auto map = serialization::readMapPackage(package / "manifest.kmap");
+    Client client{map, endpoint, seat};
+    if (impaired) test::enableImpairment();
     if (scenario == "full") {
-        runFull(map, endpoint, seat);
+        runFull(map, client, seat);
         return;
     }
     const bool draw = scenario == "draw";
     const bool arena = scenario != "hud";
     const bool late = seat == 0;
     require(!arena || map.entityIds.size() >= 4, "Missing arena gates");
-    Client client{map, endpoint, seat};
     const auto deadline = Clock::now() + 20s;
     unsigned postMatchInputs{};
     std::uint64_t sequence{};
@@ -313,7 +320,8 @@ int wmain(int argc, wchar_t** argv) try
 int main(int argc, char** argv) try
 #endif
 {
-    require(argc == 5, "Usage: kinetik-tdm-client <package> <endpoint> <seat> <combat|draw|hud|full>");
+    const bool impaired = argc == 6 && asciiArgument(argv[5]) == "impaired";
+    require(argc == 5 || impaired, "Usage: kinetik-tdm-client <package> <endpoint> <seat> <combat|draw|hud|full> [impaired]");
     const auto endpoint = asciiArgument(argv[2]);
     const auto role = asciiArgument(argv[3]);
     const auto scenario = asciiArgument(argv[4]);
@@ -325,7 +333,7 @@ int main(int argc, char** argv) try
                  (role.size() == 1 && ((seat <= 2 && (scenario == "combat" || scenario == "draw")) ||
                                        (seat == 1 && scenario == "hud")))),
             "Unknown TDM seat or scenario");
-    run(std::filesystem::path{argv[1]}, endpoint.c_str(), seat, scenario);
+    run(std::filesystem::path{argv[1]}, endpoint.c_str(), seat, scenario, impaired);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

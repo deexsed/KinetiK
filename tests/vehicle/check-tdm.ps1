@@ -4,6 +4,7 @@ param(
     [string] $BuildDirectory,
     [ValidateRange(1, 65533)]
     [int] $Port = 28832,
+    [switch] $Impaired,
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '../../temp/phase11/tdm')
 )
 
@@ -38,15 +39,25 @@ for ($index = 0; $index -lt $cases.Count; ++$index) {
         }
     }
     $runLogs = Join-Path $stage $mode
-    Invoke-NetworkSession $BuildDirectory $sessionPackage $runLogs ($Port + $index) '' $false -ClientFile 'kinetik-tdm-client.exe' `
+    Invoke-NetworkSession $BuildDirectory $sessionPackage $runLogs ($Port + $index) '' $Impaired -ClientFile 'kinetik-tdm-client.exe' `
         -ServerOptions ($assignments + @('--tdm', $case.Rule)) -Scenario {
-            $drivers = foreach ($seat in 1..$seats) {
-                $peer = Start-SessionChild "seat-$seat" $client @($clientPackage, $endpoint, [string] $seat, $mode)
-                if ($seat -lt $seats) { Wait-SessionStage $peer 10 "seat=$seat waiting=1" }
-                $peer
+            $profileArgs = @()
+            if ($Impaired) { $profileArgs += 'impaired' }
+            # Bound concurrent loopback handshakes, but avoid paying the simulated
+            # RTT serially for every driver. Admit the last driver only after all
+            # other seats have observed the waiting phase.
+            $drivers = @()
+            for ($first = 1; $first -lt $seats; $first += 3) {
+                $last = [Math]::Min($first + 2, $seats - 1)
+                $batch = foreach ($seat in $first..$last) {
+                    Start-SessionChild "seat-$seat" $client (@($clientPackage, $endpoint, [string] $seat, $mode) + $profileArgs)
+                }
+                Wait-SessionStage $batch 10 ' waiting=1'
+                $drivers += $batch
             }
+            $drivers += Start-SessionChild "seat-$seats" $client (@($clientPackage, $endpoint, [string] $seats, $mode) + $profileArgs)
             Wait-SessionStage $drivers 25
-            $observer = Start-SessionChild 'late-observer' $client @($clientPackage, $endpoint, '0', $mode)
+            $observer = Start-SessionChild 'late-observer' $client (@($clientPackage, $endpoint, '0', $mode) + $profileArgs)
             Wait-SessionStage $observer 10
             $report = Read-NetworkLog (Join-Path $logs 'server.out')
             $final = [regex]::Matches($report, '(?m)^match_finished_tick=(\d+) scores=(\d+),(\d+) remaining_ticks=(\d+)\s*$')
@@ -93,8 +104,18 @@ for ($index = 0; $index -lt $cases.Count; ++$index) {
             $summary.MatchId = $record.matchId
             $summary.FinalScore = $score
             $summary.RemainingTicks = [int] $fields[4].Value
+            $summary.Network = [ordered]@{}
             foreach ($peer in ($drivers + $observer)) {
                 $result = Read-SessionOutput $peer
+                if ($result -cnotmatch '(?m)^network .*ping_ms=(-?\d+) pending=\d+ discarded=(\d+) corrections=(\d+) correction_p95_m=([0-9.]+) ') {
+                    throw "Missing network diagnostics for $($peer.Role)"
+                }
+                $summary.Network[$peer.Role] = @{
+                    PingMs = [int] $Matches[1]
+                    DiscardedSnapshots = [int] $Matches[2]
+                    Corrections = [int] $Matches[3]
+                    CorrectionP95Metres = [double]::Parse($Matches[4], [Globalization.CultureInfo]::InvariantCulture)
+                }
                 if (!$result.Contains("score=$score ") -or
                     !$result.Contains("remaining_ticks=$($summary.RemainingTicks) generation=$generation ")) {
                     throw "$($peer.Role) disagrees with the server result or destruction state"
