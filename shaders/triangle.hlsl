@@ -129,17 +129,35 @@ float3 normalizedDirection(float3 vector)
 
 float sunlight(float3 position)
 {
+    // The reference depth changes across a sloped receiver. Compute its plane
+    // before divergent control flow so all fragments in the quad participate.
+    const float3 plane = cross(ddx(position), ddy(position));
     const float edge = max(max(abs(position.x), abs(position.y)), abs(2.0 * position.z - 1.0));
     if (edge >= 1.0) return 1.0;
     const float2 uv = position.xy * 0.5 + 0.5;
     uint width, height;
     ShadowDepth.GetDimensions(width, height);
-    float visibility = 0;
-    [unroll] for (int y = -1; y <= 1; ++y)
-        [unroll] for (int x = -1; x <= 1; ++x)
-            visibility += ShadowDepth.SampleCmpLevelZero(ShadowSampler, uv + float2(x, y) / float2(width, height),
-                                                        position.z - 0.00002);
-    return lerp(visibility / 9.0, 1.0, smoothstep(0.9, 1.0, edge));
+    const float2 size = float2(width, height);
+    const float2 slope = abs(plane.z) > 0.0 ? -plane.xy / plane.z : 0.0;
+    const float2 depthStep = 2.0 * clamp(slope, -1.0, 1.0) / size;
+
+    // Pair adjacent comparisons of the separable [1, 2, 1] tent. Each linear
+    // sample covers two rows and columns, including the fractional texel shift.
+    const float2 f = frac(uv * size - 0.5);
+    const float2 lo = 3.0 - 2.0 * f;
+    const float2 hi = 1.0 + 2.0 * f;
+    const float2 left = (f - 1.0) / lo - f;
+    const float2 right = 1.0 + f / hi - f;
+    float visibility = 0.0;
+    [unroll] for (int y = 0; y < 2; ++y)
+        [unroll] for (int x = 0; x < 2; ++x)
+        {
+            const float2 offset = float2(x ? right.x : left.x, y ? right.y : left.y);
+            const float weight = (x ? hi.x : lo.x) * (y ? hi.y : lo.y);
+            const float depth = position.z + dot(depthStep, offset) - 0.00002;
+            visibility += weight * ShadowDepth.SampleCmpLevelZero(ShadowSampler, uv + offset / size, depth);
+        }
+    return lerp(visibility / 16.0, 1.0, smoothstep(0.9, 1.0, edge));
 }
 
 float4 PSSolid(SolidVertexOutput input, out uint coverage : SV_Coverage) : SV_Target0

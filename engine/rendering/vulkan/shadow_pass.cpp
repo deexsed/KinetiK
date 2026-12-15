@@ -53,7 +53,7 @@ ShadowPass::ShadowPass(vk::PhysicalDevice adapter, PipelineCache& cache, const s
     const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1};
     view_ = device.createImageViewUnique({{}, *image_, vk::ImageViewType::e2D, format, {}, range});
     vk::SamplerCreateInfo sampler{};
-    sampler.minFilter = sampler.magFilter = vk::Filter::eNearest;
+    sampler.minFilter = sampler.magFilter = vk::Filter::eLinear;
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = vk::SamplerAddressMode::eClampToBorder;
     sampler.borderColor = vk::BorderColor::eFloatOpaqueWhite;
     sampler.compareEnable = true;
