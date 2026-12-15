@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-15
+
+Phase 12. Игровой контент и механики.
+
 ### Added
 
 - В Studio появился [редактор состава машин](docs/roadmap/phase-12.md). Для каждого места можно выбрать ходовую, скорость, действие, экипировку, цвет корпуса и след движения. Один файл `--lineup` используется сервером, Sandbox и ботами.
@@ -208,7 +212,8 @@
 
 - Phase 0. Основа репозитория, CMake-пресеты, общий Core, Windows Sandbox и Linux headless Server.
 
-[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/deexsed/KinetiK/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/deexsed/KinetiK/compare/v0.10.0...v0.12.0
 [0.10.0]: https://github.com/deexsed/KinetiK/compare/v0.9.0-preview.1...v0.10.0
 [0.9.0-preview.1]: https://github.com/deexsed/KinetiK/compare/v0.8.0...v0.9.0-preview.1
