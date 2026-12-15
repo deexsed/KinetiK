@@ -12,6 +12,8 @@
 
 [Phase 12. Состав машин в Studio и матч ботов](docs/roadmap/phase-12.md) показывает, как назначить технику, экипировку и оформление, проверить экспорт и запустить локальный TDM.
 
+[Phase 13. Аккаунты и магазин](docs/roadmap/phase-13.md) описывает сборку Linux Backend, миграции PostgreSQL, получение билетов, начисление наград и использование покупки в следующем матче.
+
 ## Windows x64
 
 Из x64 Native Tools Command Prompt, в корне проекта. В PATH нужны CMake 3.25+, Ninja и Bash из Git for Windows для сборки KTX-Software. Visual Studio устанавливает Ninja с компонентом C++ CMake Tools. Если команда `where ninja` его не находит, добавьте каталог `Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja` из установки Visual Studio в PATH текущей сессии.

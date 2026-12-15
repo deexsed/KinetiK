@@ -6,7 +6,7 @@
 
 Отдельный процесс читает [очередь SQLite](0037-match-results.md) в порядке записи. Локальный JSON преобразуется в [MatchResult v1](../../contracts/results/match.proto). Поля времени выражены в тиках, UUID занимают 16 байт в сетевом порядке, ревизия занимает 32 байта. Участники упорядочены по месту. Кодек обеих сторон проверяет схему, счёт, часы, состояния участников и баланс нанесённого и полученного урона. Принимается точное представление закреплённого кодека Protobuf. При смене версии нужно проверить эталонные байты и повторную отправку старых записей.
 
-Внутренний маршрут `POST /internal/v1/match-results` требует mTLS, `application/x-protobuf` и единственный Content-Length до 16 КиБ. Сжатие и Transfer-Encoding запрещены. Доверенный оператор задаёт сертификаты и отдельный центр сертификации отправителей. Каждый выданный им клиентский сертификат даёт право отправлять тестовые результаты. Привязка к конкретному экземпляру матча и аккаунтам пока отсутствует. Тестовые места не дают права на награды.
+Внутренний маршрут `POST /internal/v1/match-results` требует mTLS, `application/x-protobuf` и единственный Content-Length до 16 КиБ. Сжатие и Transfer-Encoding запрещены. Доверенный оператор задаёт сертификаты и отдельный центр сертификации отправителей. Каждый выданный им клиентский сертификат даёт право отправлять тестовые результаты. С Phase 13 [зарегистрированные места](0041-account-economy.md) привязаны к аккаунтам. Матчи без допуска сохраняются без наград.
 
 Backend зависит от контракта без игровых и графических модулей. Четыре обработчика обслуживают очередь до 32 ожидающих соединений. В PostgreSQL первичный ключ — UUID матча. Транзакция READ COMMITTED вставляет запись или сравнивает сохранённые байты отдельным запросом после ожидания конкурирующей вставки. Только после COMMIT возвращается 200 и Receipt с UUID и SHA-256 тела. Отличающийся повтор даёт 409 с записью UUID в журнале. Ошибка хранилища даёт 503.
 
@@ -24,12 +24,10 @@ cmake --preset linux-server-release -B builds/delivery -DKINETIK_RESULT_SENDER=O
 cmake --build builds/delivery --target kinetik-result-sender
 ```
 
-На отдельной тестовой базе владелец схемы однократно выполняет миграцию. Для существующей роли kinetik выдаются только указанные права. Используйте локальный сокет PostgreSQL с ограниченными правами. Доступ задают переменные libpq и защищённый файл паролей.
+Выполните [миграции и настройку прав Phase 13](../roadmap/phase-13.md#инициализация-postgresql). Публичная точка входа и внутренний маршрут используют разные роли. Для сборки также нужны ICU 76.1 и libcurl 8.14.1.
 
 ```sh
-psql -X -v ON_ERROR_STOP=1 -f backend/results/001_match_results.sql
-psql -X -v ON_ERROR_STOP=1 -c 'GRANT USAGE ON SCHEMA kinetik_results TO kinetik; GRANT SELECT, INSERT ON kinetik_results.match_results TO kinetik;'
-export PGUSER=kinetik
+export PGUSER=kinetik_receiver
 builds/linux-backend-release/backend/kinetik-game-backend 127.0.0.1 19444 client-ca.pem server.pem server.key
 ```
 
@@ -41,10 +39,10 @@ builds/delivery/apps/server/kinetik-result-sender "$QUEUE" https://localhost:194
 
 ## Проверки
 
-Для изолированной проверки нужны Python 3.13, psql, тестовая база с миграцией и правами роли kinetik, очередь с одним итогом и временные сертификаты общего тестового CA с назначениями serverAuth и clientAuth. У серверного сертификата единственный SAN DNS:localhost. Обе проверки работают с копиями SQLite. Вторая запускает Backend на loopback и оставляет в тестовой базе одну запись со случайным UUID.
+Для изолированной проверки нужны Python 3.13, psql, тестовая база со всеми миграциями и правами kinetik_receiver, очередь с одним итогом и временные сертификаты общего тестового CA с назначениями serverAuth и clientAuth. У серверного сертификата единственный SAN DNS:localhost. Обе проверки работают с копиями SQLite. Вторая запускает Backend на loopback и оставляет в тестовой базе одну запись со случайным UUID.
 
 ```sh
 set -- builds/delivery/apps/server/kinetik-result-sender "$QUEUE" ca.pem server.pem server.key client.pem client.key
 python3 -B tests/results/check_delivery.py "$@"
-PGUSER=kinetik python3 -B tests/results/check_backend.py "$@" builds/linux-backend-release/backend/kinetik-game-backend
+PGUSER=kinetik_receiver python3 -B tests/results/check_backend.py "$@" builds/linux-backend-release/backend/kinetik-game-backend
 ```
