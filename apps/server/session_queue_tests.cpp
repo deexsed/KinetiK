@@ -38,8 +38,24 @@ std::vector<std::byte> update(std::uint64_t generation)
     return encode(Destruction{generation, serialization::encodeDestructionState(state)});
 }
 
+void checkInputWindows()
+{
+    server::Peer peer{};
+    // Drain one second of queued traffic without advancing the application clock.
+    for (int i = 0; i < 60; ++i) {
+        require(peer.admitInput(i * 16667us), "Backlogged input counted as a burst");
+    }
+    for (int i = 0; i < 32; ++i) {
+        require(peer.admitInput(2s), "Valid burst rejected");
+    }
+    require(!peer.admitInput(2s + 99999us), "Input limit exceeded before the window ended");
+    require(!peer.admitInput(1s), "Older receipt reset the input window");
+    require(peer.admitInput(2100ms), "Next input window did not open at 100 ms");
+}
+
 void serve(Transport& transport)
 {
+    checkInputWindows();
     std::cout << test::bindLoopback(transport) << std::endl;
     const auto deadline = Clock::now() + 8s;
     const std::array<game::SeatId, 2> seats{1, 2};
@@ -48,6 +64,7 @@ void serve(Transport& transport)
     std::array<Connection, 2> connections{};
     while (peers.size() < 2 && Clock::now() < deadline) {
         transport.pump([&](Received packet) {
+            require(packet.receivedAt > 0us, "Missing transport receipt timestamp");
             const auto message = decode(packet.bytes);
             const auto* hello = message ? std::get_if<Hello>(&*message) : nullptr;
             require(hello && packet.reliable && (hello->seat == 1 || hello->seat == 2), "Invalid probe hello");

@@ -114,7 +114,7 @@ private:
     std::future<std::uint64_t> commit_;
     Transport transport_;
     server::Peers peers_;
-    std::uint64_t generation_{}, sequence_{}, rejected_{}, overruns_{};
+    std::uint64_t generation_{}, sequence_{}, rejected_{}, inputLimitDisconnects_{}, overruns_{};
     float peakPeerRate_{};
     double peakMatchRate_{};
     int peakReliableBytes_{};
@@ -158,6 +158,7 @@ private:
         std::cout << "tick=" << world_.elapsed().count() << " peers=" << peers_.size()
                   << " generation=" << generation_ << " snapshots=" << sequence_
                   << " rejected=" << rejected_ << " overruns=" << overruns_
+                  << " input_limit_disconnects=" << inputLimitDisconnects_
                   << " tx_bytes=" << stats.sentBytes << " rx_bytes=" << stats.receivedBytes
                   << " peak_peer_tx_Bps=" << std::llround(peakPeerRate_)
                   << " peak_match_tx_Bps=" << std::llround(peakMatchRate_)
@@ -241,12 +242,8 @@ private:
         if (!peer.seat || !peer.ready || !input) {
             return reject(id, "unauthorized command");
         }
-        const auto now = Clock::now();
-        if (now - peer.windowStart >= 100ms) {
-            peer.windowStart = now;
-            peer.messages = 0;
-        }
-        if (++peer.messages > 32) {
+        if (!peer.admitInput(packet.receivedAt)) {
+            ++inputLimitDisconnects_;
             return reject(id, "input limit");
         }
         peer.driver.queue.receive(*input, server::inputEpoch(match_ ? &*match_ : nullptr, peer.seat));

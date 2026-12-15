@@ -37,6 +37,8 @@ struct Received {
     Connection connection;
     std::span<const std::byte> bytes; // Borrowed only until the pump handler returns.
     bool reliable;
+    // Local transport clock at receipt, independent of the application pump.
+    std::chrono::microseconds receivedAt;
 };
 
 // Payload counters exclude UDP framing, encryption and retransmissions.

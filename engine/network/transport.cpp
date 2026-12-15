@@ -266,7 +266,8 @@ void Transport::pump(const std::function<void(Received)>& handler)
         ++diagnostics_.receivedMessages;
         diagnostics_.receivedBytes += size;
         handler({message->m_conn, {static_cast<const std::byte*>(message->m_pData), size},
-                 (message->m_nFlags & k_nSteamNetworkingSend_Reliable) != 0});
+                 (message->m_nFlags & k_nSteamNetworkingSend_Reliable) != 0,
+                 std::chrono::microseconds{message->m_usecTimeReceived}});
     }
 }
 

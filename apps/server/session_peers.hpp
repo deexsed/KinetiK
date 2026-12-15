@@ -5,6 +5,7 @@
 #include <kinetik/network/transport.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <optional>
 #include <span>
@@ -14,10 +15,22 @@ namespace kinetik::server {
 struct Peer {
     network::NetworkId seat;
     bool ready{};
-    core::MonotonicClock::time_point windowStart = core::MonotonicClock::now();
+    std::chrono::microseconds windowStart{};
     unsigned messages{};
     DriverInput driver;
     std::optional<core::MonotonicClock::time_point> reliableSince;
+
+    // Multiple windows of input can be drained by a single transport pump.
+    [[nodiscard]] bool admitInput(std::chrono::microseconds receivedAt) noexcept
+    {
+        if (!messages || receivedAt - windowStart >= std::chrono::milliseconds{100}) {
+            windowStart = receivedAt;
+            messages = 0;
+        }
+        if (messages >= 32) return false;
+        ++messages;
+        return true;
+    }
 };
 
 using Peers = std::map<network::Connection, Peer>;
