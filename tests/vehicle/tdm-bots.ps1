@@ -2,7 +2,7 @@
 
 # Called from Invoke-NetworkSession after the local server starts listening.
 # The ordered map manifest also contains scenery, so seat IDs need not be 1 and 2.
-function Start-TdmBots {
+function Start-TdmBots([string[]] $Content = @()) {
     $executable = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'game/bots/kinetik-bot.exe')).Path
     $report = Read-NetworkLog (Join-Path $logs 'server.out')
     $vehicles = [regex]::Matches($report, '(?m)^vehicle_id=([1-9][0-9]*) uuid=([0-9a-f-]{36}) ')
@@ -12,6 +12,6 @@ function Start-TdmBots {
     foreach ($vehicle in $vehicles) {
         $seat = $vehicle.Groups[1].Value
         $summary.BotSeats[$seat] = $vehicle.Groups[2].Value
-        Start-SessionChild "bot-$seat" $executable @($clientPackage, $endpoint, $seat)
+        Start-SessionChild "bot-$seat" $executable (@($clientPackage, $endpoint, $seat) + $Content)
     }
 }

@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)] [string] $BuildDirectory,
     [string] $PackageDirectory,
+    [string] $Lineup,
     [switch] $CloseAfterMatch,
     [ValidateRange(1, 65535)] [int] $Port = 28944
 )
@@ -18,13 +19,19 @@ $package = if ($PackageDirectory) {
     & (Join-Path $PSScriptRoot 'build-bot-arena.ps1') -BuildDirectory $build -OutputDirectory $run
 }
 $parts = @(Get-FleetParts $package)
+$content = @()
+$assignments = $fleet
+if ($Lineup) {
+    $content = @('--lineup', (Resolve-Path -LiteralPath $Lineup).Path)
+    $assignments = $content
+}
 
 Invoke-NetworkSession $build $package $run $Port '' $false `
     -ClientFile '../../apps/sandbox/kinetik-sandbox-vulkan.exe' `
-    -ServerOptions ($fleet + @('--tdm', '90,5,3')) -Scenario {
-        $observer = Start-SessionChild 'observer' $client (@('--map', $clientPackage, '--connect', $endpoint) + $parts)
+    -ServerOptions ($assignments + @('--tdm', '90,5,3')) -Scenario {
+        $observer = Start-SessionChild 'observer' $client (@('--map', $clientPackage, '--connect', $endpoint) + $parts + $content)
         Wait-SessionStage $observer 90 'network_frame_ready=1'
-        $bots = @(Start-TdmBots)
+        $bots = @(Start-TdmBots -Content $content)
         Write-Host 'Watching the match. Close the Sandbox window to stop the local session.'
         $elapsed = [Diagnostics.Stopwatch]::StartNew()
         $finished = $false
