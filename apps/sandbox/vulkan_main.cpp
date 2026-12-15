@@ -15,6 +15,7 @@
 
 #ifdef KINETIK_NETWORK_RUNTIME
 #include "match_hud.hpp"
+#include "duel.hpp"
 #include "network_scene.hpp"
 #include "vehicle_camera.hpp"
 #include <kinetik/network/client.hpp>
@@ -78,6 +79,7 @@ struct SandboxOptions {
 #ifdef KINETIK_NETWORK_RUNTIME
     std::string endpoint;
     bool driver = false;
+    bool duel = false;
     kinetik::network::NetworkId vehicle{};
     std::optional<kinetik::core::Uuid> vehicleParts;
     std::vector<kinetik::sandbox::PartRequest> parts;
@@ -90,7 +92,7 @@ SandboxOptions parseOptions(int argc, char** argv)
                            "[--quality low|medium|high|ultra] [--size WIDTHxHEIGHT] [--render-scale 50..100] [--no-validation] "
                            "[--resources <directory>] [--map <windows-client directory or .kpak> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
-                           " [--connect <ip:port> [--driver | --vehicle <network-id>]"
+                           " [--connect <ip:port> [--driver | --vehicle <network-id> [--duel]]"
                            " [--vehicle-parts <asset-uuid> | --part <instance-uuid>:<chassis-uuid>:<role> ...]]"
 #endif
                            "]";
@@ -153,6 +155,8 @@ SandboxOptions parseOptions(int argc, char** argv)
         } else if (argument == "--destruction") {
             readPath(options.destructionFile);
 #ifdef KINETIK_NETWORK_RUNTIME
+        } else if (argument == "--duel" && !options.duel) {
+            options.duel = true;
         } else if (argument == "--connect") {
             options.endpoint = readValue(!options.endpoint.empty());
         } else if (argument == "--vehicle-parts") {
@@ -192,6 +196,9 @@ SandboxOptions parseOptions(int argc, char** argv)
 #ifdef KINETIK_NETWORK_RUNTIME
     if ((options.driver || options.vehicle || options.vehicleParts || !options.parts.empty()) && options.endpoint.empty()) {
         throw std::runtime_error{"--driver, --vehicle, --vehicle-parts and --part require --connect"};
+    }
+    if (options.duel && ((options.vehicle != 1 && options.vehicle != 2) || !options.endpoint.starts_with("127.0.0.1:"))) {
+        throw std::runtime_error{"--duel requires localhost and --vehicle 1 or 2"};
     }
     if (options.vehicleParts && !options.parts.empty()) {
         throw std::runtime_error{"--vehicle-parts and --part cannot be combined"};
@@ -593,6 +600,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     kinetik::network::NetworkId seat{};
     std::uint64_t viewSnapshot{};
     kinetik::sandbox::MatchDisplay matchDisplay;
+    kinetik::sandbox::DuelDriver duel;
+    std::optional<Clock::time_point> duelEnd;
     std::optional<kinetik::sandbox::MatchView> match;
     bool hudDirty = false;
     const auto controlsTitle = options.vehicle
@@ -673,7 +682,10 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
 #ifdef KINETIK_NETWORK_RUNTIME
         if (client) {
             kinetik::physics::VehicleControl control;
-            if (focused && (options.driver || options.vehicle)) {
+            if (options.duel) {
+                if (duelEnd && Clock::now() >= *duelEnd) break;
+                if (client->ready()) control = duel.drive(client->latest(), seat);
+            } else if (focused && (options.driver || options.vehicle)) {
                 const auto* keys = SDL_GetKeyboardState(nullptr);
                 const auto axis = [](bool positive, bool negative) {
                     return static_cast<float>(positive) - static_cast<float>(negative);
@@ -706,6 +718,10 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             if (snapshot.sequence != viewSnapshot) {
                 viewSnapshot = snapshot.sequence;
                 const auto next = matchDisplay.update(snapshot, seat);
+                if (options.duel && !duelEnd && next && next->phase == kinetik::network::MatchPhase::finished) {
+                    std::println("duel_final={}:{} result={}", next->scores[0], next->scores[1], matchResult(*next));
+                    duelEnd = Clock::now() + std::chrono::seconds{5};
+                }
                 if (next != match) {
                     rebuild |= next.has_value() != withOverlay;
                     match = next;
@@ -992,7 +1008,15 @@ std::optional<unsigned> runSandbox(const SandboxOptions& options, const ClientMa
         throw std::runtime_error{SDL_GetError()};
     }
     const auto centered = SDL_WINDOWPOS_CENTERED_DISPLAY(primary);
-    if (!SDL_SetWindowPosition(window.get(), centered, centered)) {
+    int x = centered;
+#ifdef KINETIK_NETWORK_RUNTIME
+    if (options.duel) {
+        SDL_Rect area{};
+        if (!SDL_GetDisplayUsableBounds(primary, &area)) throw std::runtime_error{SDL_GetError()};
+        x = area.x + area.w * (options.vehicle == 1 ? 1 : 3) / 4 - options.width / 2;
+    }
+#endif
+    if (!SDL_SetWindowPosition(window.get(), x, centered)) {
         throw std::runtime_error{SDL_GetError()};
     }
     if (!SDL_ShowWindow(window.get())) {
