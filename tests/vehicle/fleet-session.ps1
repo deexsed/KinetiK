@@ -7,6 +7,25 @@ $fleet = @(
     '--wheeled', '9d7417d0-9ce3-4793-83be-000000000002'
 )
 
+function Get-FleetParts([string] $PackageDirectory) {
+    $file = Get-Item -LiteralPath (Join-Path $PackageDirectory 'vehicle-parts.txt')
+    if ($file.PSIsContainer -or $file.LinkType -or !$file.Length -or $file.Length -gt 32KB) {
+        throw 'Expected a regular, nonempty vehicle-parts.txt in the fleet package'
+    }
+    $bindings = [Collections.Generic.List[string]]::new()
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    foreach ($line in [IO.File]::ReadAllLines($file.FullName, $utf8)) {
+        # Sandbox validates canonical UUIDs, mesh ownership and drive layout.
+        if ($line -cnotmatch '\A[0-9a-f-]{36}:[0-9a-f-]{36}:[a-z-]+\z') {
+            throw 'Expected one <instance-uuid>:<chassis-uuid>:<role> per line in vehicle-parts.txt'
+        }
+        $bindings.Add('--part')
+        $bindings.Add($line)
+    }
+    if (!$bindings.Count) { throw 'No vehicle parts were supplied' }
+    return $bindings.ToArray()
+}
+
 function Start-FleetDrivers {
     Start-SessionClient 'tracked'
     Start-SessionClient 'wheeled'

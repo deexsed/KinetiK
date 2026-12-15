@@ -13,28 +13,14 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'fleet-session.ps1')
 
 $sandbox = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'apps/sandbox/kinetik-sandbox-vulkan.exe')).Path
-$file = Get-Item -LiteralPath (Join-Path $PackageDirectory 'vehicle-parts.txt')
-if ($file.PSIsContainer -or $file.LinkType -or !$file.Length -or $file.Length -gt 32KB) {
-    throw 'Expected a regular, nonempty vehicle-parts.txt in the fleet package'
-}
-$bindings = [Collections.Generic.List[string]]::new()
-$utf8 = [Text.UTF8Encoding]::new($false, $true)
-foreach ($line in [IO.File]::ReadAllLines($file.FullName, $utf8)) {
-    # Sandbox validates canonical UUIDs, mesh ownership and drive layout.
-    if ($line -cnotmatch '\A[0-9a-f-]{36}:[0-9a-f-]{36}:[a-z-]+\z') {
-        throw 'Expected one <instance-uuid>:<chassis-uuid>:<role> per line in vehicle-parts.txt'
-    }
-    $bindings.Add('--part')
-    $bindings.Add($line)
-}
-if (!$bindings.Count) { throw 'No vehicle parts were supplied' }
+$bindings = Get-FleetParts $PackageDirectory
 
 $output = Join-Path $PSScriptRoot '../../temp/phase9/visual'
 Invoke-NetworkSession $BuildDirectory $PackageDirectory $output $Port '' $false -ClientFile 'kinetik-fleet-client.exe' -ServerOptions $fleet -Scenario {
     $summary.Vehicle = $Vehicle
     $summary.Frames = $Frames
     $summary.SandboxSha256 = (Get-FileHash -LiteralPath $sandbox -Algorithm SHA256).Hash
-    $arguments = @('--map', $clientPackage, '--connect', $endpoint) + $bindings.ToArray()
+    $arguments = @('--map', $clientPackage, '--connect', $endpoint) + $bindings
     if ($Vehicle) { $arguments += @('--vehicle', [string] $Vehicle) }
     if ($Frames) { $arguments += [string] $Frames }
     $view = Start-SessionChild 'sandbox' $sandbox $arguments

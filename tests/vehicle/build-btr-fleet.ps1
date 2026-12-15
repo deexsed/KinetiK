@@ -4,7 +4,8 @@ param(
     [string] $BuildDirectory,
     [Parameter(Mandatory)]
     [string] $PackageDirectory,
-    [switch] $PassThru
+    [switch] $PassThru,
+    [switch] $Duel
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,6 +16,11 @@ $assets = Join-Path $stage 'assets'
 $null = New-Item -ItemType Directory -Path $assets
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets/unit.gltf'), (Join-Path $PSScriptRoot 'assets/unit.gltf.asset.meta') -Destination $assets
 $scene = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fleet.scene.json') | ConvertFrom-Json
+if ($Duel) {
+    $opponent = $scene.entities[1].components[0]
+    $opponent.position = @(-2.5, 0.88, -7)
+    $opponent.rotation = @(0, 1, 0, 0)
+}
 
 $bindings = [Collections.Generic.List[string]]::new()
 
@@ -23,7 +29,12 @@ function Add-FleetPart($Body, $Transform, $Fit, $OriginY, $Offset, $File, $Role)
     $id = 'ba97bdbc-aaf4-4a85-8752-{0:d12}' -f $number
     $asset = '393aab12-4118-4f2f-9c4f-{0:d12}' -f $number
     @{schemaVersion = 1; id = $asset} | ConvertTo-Json | Set-Content -LiteralPath "$assets/$File.asset.meta" -Encoding utf8NoBOM
-    $position = @(foreach ($axis in 0..2) { $Transform.position[$axis] + $Offset[$axis] * $Fit })
+    $rotation = [Numerics.Quaternion]::new.Invoke($Transform.rotation)
+    $local = [Numerics.Vector3]::new.Invoke($Offset)
+    $delta = [Numerics.Vector3]::Transform($local, $rotation) * [float] $Fit
+    $position = @($Transform.position[0] + $delta.X
+                  $Transform.position[1] + $delta.Y
+                  $Transform.position[2] + $delta.Z)
     $position[1] += $OriginY
     $scene.entities += @{
         id = $id
