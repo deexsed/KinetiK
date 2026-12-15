@@ -1,5 +1,6 @@
 #include "controls.h"
 #include "session.hpp"
+#include "crash_recorder.hpp"
 #include "../https/client.hpp"
 
 #include <kinetik/core/file.hpp>
@@ -8,7 +9,7 @@
 #include <session_limits.hpp>
 
 #include <windows.h>
-#include <shlobj.h>
+
 #include <array>
 #include <chrono>
 #include <format>
@@ -84,56 +85,6 @@ public:
         if (response.status != 200) throw std::runtime_error{"Service unavailable"};
         return serialization::detail::parseDocument(std::as_bytes(std::span{response.content()}),"service response");
     }
-};
-
-struct CrashRecord { char match[36]; DWORD code; };
-// The exception path cannot allocate, format strings or perform network I/O.
-class CrashRecorder {
-    static inline HANDLE file_ = INVALID_HANDLE_VALUE;
-    static inline CrashRecord record_{};
-    LPTOP_LEVEL_EXCEPTION_FILTER previous_{};
-    fs::path path_;
-    static LONG WINAPI capture(EXCEPTION_POINTERS* error)
-    {
-        record_.code = error->ExceptionRecord->ExceptionCode;
-        DWORD written{};
-        WriteFile(file_,&record_,sizeof(record_),&written,nullptr);
-        FlushFileBuffers(file_);
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-public:
-    static fs::path path()
-    {
-        PWSTR raw{};
-        if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&raw))) return {};
-        const std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> owner{raw,CoTaskMemFree};
-        return fs::path{raw}/L"KinetiK"/L"pending.crash";
-    }
-
-    explicit CrashRecorder(const std::string& id)
-    {
-        if (id.size()!=sizeof(record_.match)) return;
-        path_=path();
-        std::error_code ec;
-        if (path_.empty()) return;
-        fs::create_directories(path_.parent_path(),ec);
-        if (ec) return;
-        file_ = CreateFileW(path_.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
-        if (file_ == INVALID_HANDLE_VALUE) return;
-        std::copy(id.begin(),id.end(),record_.match);
-        previous_=SetUnhandledExceptionFilter(capture);
-    }
-    ~CrashRecorder()
-    {
-        if (file_ != INVALID_HANDLE_VALUE) {
-            SetUnhandledExceptionFilter(previous_);
-            CloseHandle(file_);
-            file_=INVALID_HANDLE_VALUE;
-            DeleteFileW(path_.c_str());
-        }
-    }
-    CrashRecorder(const CrashRecorder&)=delete;
-    CrashRecorder& operator=(const CrashRecorder&)=delete;
 };
 
 struct Lobby {
@@ -306,7 +257,7 @@ struct Lobby {
         const bool diagnostics=consent();
         client::Report report;
         try {
-            std::optional<CrashRecorder> crash;
+            std::optional<client::CrashRecorder> crash;
             if (diagnostics) crash.emplace(matchId);
             match->diagnostics=diagnostics;
             report=client::play(*match);
@@ -379,10 +330,10 @@ struct Lobby {
                 token=api.post(id==ID_SIGNIN?"/v1/signin":"/v1/signup",credentials).at("token").get<std::string>();
                 refresh();
                 if (diagnostics) {
-                    const auto path=CrashRecorder::path();
-                    const auto file=core::readBoundedFile(path,sizeof(CrashRecord),sizeof(CrashRecord));
+                    const auto path=client::CrashRecorder::path();
+                    const auto file=core::readBoundedFile(path,sizeof(client::CrashRecord),sizeof(client::CrashRecord));
                     if (file) {
-                        CrashRecord record{};
+                        client::CrashRecord record{};
                         std::memcpy(&record,file->data(),sizeof(record));
                         try {
                             (void)api.post("/v1/report",{{"matchId",std::string(record.match,36)},{"kind","crash"},
