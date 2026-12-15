@@ -1,0 +1,51 @@
+{
+  "vehicles": [
+    {
+      "drive": "tracked",
+      "entity": "9d7417d0-9ce3-4793-83be-000000000001",
+      "equipment": {
+        "duration": 0,
+        "operation": "multiply",
+        "priority": 10,
+        "removal": "manual",
+        "value": 80
+      },
+      "name": "Лазурный",
+      "skin": {
+        "paint": "#367EDA",
+        "trail": "dust"
+      },
+      "speed": 12,
+      "weapon": {
+        "cooldown": 24,
+        "kind": "pulse",
+        "power": 45,
+        "reach": 26
+      }
+    },
+    {
+      "drive": "wheeled",
+      "entity": "9d7417d0-9ce3-4793-83be-000000000002",
+      "equipment": {
+        "duration": 600,
+        "operation": "add",
+        "priority": 5,
+        "removal": "onDeath",
+        "value": -5
+      },
+      "name": "Янтарь",
+      "skin": {
+        "paint": "#F28C38",
+        "trail": "dust"
+      },
+      "speed": 19,
+      "weapon": {
+        "cooldown": 15,
+        "kind": "guard",
+        "power": 30,
+        "reach": 22
+      }
+    }
+  ],
+  "version": 1
+}
