@@ -58,6 +58,43 @@ void checkWallClearance()
             "Bot treated a position inside solid geometry as a clearance margin");
 }
 
+void checkShortReachGate()
+{
+    serialization::MapPackage map{};
+    serialization::CollisionAsset collision{};
+    const core::Uuid chassis{std::byte{1}}, gate{std::byte{2}}, left{std::byte{3}}, right{std::byte{4}};
+    map.entityIds = {chassis, gate, left, right};
+    map.bodies.push_back({chassis, world::MotionType::dynamic, 1, false, 0});
+    map.bodies.push_back({gate, world::MotionType::staticBody, 0, false, 0});
+    map.bodies.back().segment.emplace();
+    collision.boxes.push_back({chassis, {0, 1, 7}, {1, 0.5f, 1}, {0, 0, 0, 1}});
+    collision.boxes.push_back({gate, {0, 1, 0}, {3, 1, 0.5f}, {0, 0, 0, 1}});
+    for (const auto& id : {left, right}) {
+        map.bodies.push_back({id, world::MotionType::staticBody, 0, false, 0});
+        collision.boxes.push_back({id, {id == left ? -3.5f : 3.5f, 1, 0}, {0.5f, 1, 20}, {0, 0, 0, 1}});
+    }
+    bots::Driver driver{map, collision, 1, {.reach = 6.5f}};
+    network::Snapshot frame{};
+    frame.match.emplace();
+    frame.match->phase = network::MatchPhase::playing;
+    frame.actors = {actor(1, 0, 7, 0), actor(5, 0, -7, 1)};
+    const auto open = driver.drive(frame);
+    require(open.interact && open.brake == 1, "Bot ignored a gate in reach with its opponent farther away");
+    require(!driver.drive(frame).interact, "Bot ignored cooldown while waiting for gate removal");
+    driver.updateNavigation([&](const auto& id) { return id == gate; });
+    frame.tick += 60;
+    const auto resume = driver.drive(frame);
+    require(!resume.interact && resume.throttle > 0 && resume.steering == 0,
+            "Bot failed to resume movement through an opened gate");
+
+    bots::Driver shortRange{map, collision, 1, {.reach = 4.f}};
+    const auto approach = shortRange.drive(frame);
+    require(!approach.interact && approach.throttle > 0 && approach.steering == 0,
+            "Bot did not approach a distant gate in a corridor");
+    frame.actors.front().position[2] = 4.f;
+    require(shortRange.drive(frame).interact, "Bot failed to open the gate after approaching");
+}
+
 void checkDriver()
 {
     serialization::MapPackage map{};
@@ -123,6 +160,7 @@ int main() try
 {
     checkDriver();
     checkWallClearance();
+    checkShortReachGate();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

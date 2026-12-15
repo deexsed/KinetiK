@@ -51,38 +51,42 @@ float Driver::distance(Point a, Point b)
     return std::hypot(a.x - b.x, a.z - b.z);
 }
 
-bool Driver::clear(Point a, Point b, bool driving) const
+std::optional<float> Driver::entry(const Obstacle& rect, Point a, Point b, float margin)
 {
-    const float margin = driving ? clearance_ : 0.f;
-    for (const auto& rect : obstacles_) {
-        if (!driving && rect.segment) continue;
-        float enter = 0, exit = 1;
-        const auto overlaps = [&](float start, float delta, float low, float high) {
-            low -= margin;
-            high += margin;
-            if (delta == 0) return start >= low && start <= high;
-            const auto t0 = (low - start) / delta;
-            const auto t1 = (high - start) / delta;
-            enter = std::max(enter, std::min(t0, t1));
-            exit = std::min(exit, std::max(t0, t1));
-            return enter <= exit;
-        };
-        if (!overlaps(a.x, b.x - a.x, rect.low.x, rect.high.x) ||
-            !overlaps(a.z, b.z - a.z, rect.low.z, rect.high.z)) continue;
+    float enter = 0, exit = 1;
+    const auto overlaps = [&](float start, float delta, float low, float high) {
+        low -= margin;
+        high += margin;
+        if (delta == 0) return start >= low && start <= high;
+        const auto t0 = (low - start) / delta;
+        const auto t1 = (high - start) / delta;
+        enter = std::max(enter, std::min(t0, t1));
+        exit = std::min(exit, std::max(t0, t1));
+        return enter <= exit;
+    };
+    if (!overlaps(a.x, b.x - a.x, rect.low.x, rect.high.x) ||
+        !overlaps(a.z, b.z - a.z, rect.low.z, rect.high.z)) return std::nullopt;
 
-        // A live vehicle can fit closer to a face than its turning radius.
-        // Allow the first or last leg to cross that margin only when moving
-        // outward from the same face. Interior edges retain full clearance.
-        const auto leavesMargin = [&](Point nearPoint, Point farPoint) {
-            return (nearPoint.x < rect.low.x && farPoint.x < rect.low.x - margin) ||
-                   (nearPoint.x > rect.high.x && farPoint.x > rect.high.x + margin) ||
-                   (nearPoint.z < rect.low.z && farPoint.z < rect.low.z - margin) ||
-                   (nearPoint.z > rect.high.z && farPoint.z > rect.high.z + margin);
-        };
-        if (driving && ((enter == 0 && leavesMargin(a, b)) || (exit == 1 && leavesMargin(b, a)))) continue;
-        return false;
+    // A live vehicle can fit closer to a face than its turning radius.
+    // Allow the first or last leg to cross that margin only when moving
+    // outward from the same face. Interior edges retain full clearance.
+    const auto leavesMargin = [&](Point nearPoint, Point farPoint) {
+        return (nearPoint.x < rect.low.x && farPoint.x < rect.low.x - margin) ||
+               (nearPoint.x > rect.high.x && farPoint.x > rect.high.x + margin) ||
+               (nearPoint.z < rect.low.z && farPoint.z < rect.low.z - margin) ||
+               (nearPoint.z > rect.high.z && farPoint.z > rect.high.z + margin);
+    };
+    if (margin > 0 && ((enter == 0 && leavesMargin(a, b)) || (exit == 1 && leavesMargin(b, a)))) {
+        return std::nullopt;
     }
-    return true;
+    return enter;
+}
+
+bool Driver::clear(Point a, Point b) const
+{
+    return std::ranges::none_of(obstacles_, [&](const Obstacle& rect) {
+        return entry(rect, a, b, clearance_).has_value();
+    });
 }
 
 void Driver::rebuild(Point from, Point to)
@@ -106,13 +110,13 @@ void Driver::rebuild(Point from, Point to)
     graph_.clear();
     for (const auto& candidate : corners) {
         const auto corner = candidate.point;
-        if (!clear(corner, corner, true)) continue;
+        if (!clear(corner, corner)) continue;
         if (std::ranges::any_of(graph_, [&](const Node& node) { return distance(node.position, corner) < 0.01f; })) {
             continue;
         }
         Node node{corner, {}};
         for (std::size_t i = 0; i < graph_.size(); ++i) {
-            if (clear(corner, graph_[i].position, true)) {
+            if (clear(corner, graph_[i].position)) {
                 node.neighbours.push_back(i);
                 graph_[i].neighbours.push_back(graph_.size());
             }
@@ -126,7 +130,7 @@ void Driver::rebuild(Point from, Point to)
 
 std::optional<Driver::Point> Driver::waypoint(Point from, Point to)
 {
-    if (clear(from, to, true)) return to;
+    if (clear(from, to)) return to;
     const float refreshDistance = 2 * clearance_;
     if (!graphOrigin_ || distance(from, *graphOrigin_) > refreshDistance || distance(to, graphGoal_) > refreshDistance) {
         rebuild(from, to);
@@ -137,7 +141,7 @@ std::optional<Driver::Point> Driver::waypoint(Point from, Point to)
     std::vector<Point> first(graph_.size());
     for (std::size_t i = 0; i < graph_.size(); ++i) {
         const auto p = graph_[i].position;
-        if (!clear(from, p, true)) continue;
+        if (!clear(from, p)) continue;
         first[i] = p;
         costs[i] = distance(from, p);
         queue.emplace(costs[i], i);
@@ -150,7 +154,7 @@ std::optional<Driver::Point> Driver::waypoint(Point from, Point to)
         if (cost > costs[i] || cost >= best) continue;
         const auto& node = graph_[i];
         const float total = cost + distance(node.position, to);
-        if (total < best && clear(node.position, to, true)) {
+        if (total < best && clear(node.position, to)) {
             result = first[i];
             best = total;
         }
@@ -196,12 +200,30 @@ physics::VehicleControl Driver::drive(const network::Snapshot& frame)
     };
     const float error = physics::wrapVehicleAngle(bearing(target) - self->vehicle->turretYaw);
     command.turret = std::clamp(error * 2.f, -1.f, 1.f);
-    const bool visible = nearest <= weapon_.reach && clear(origin, target, false);
+    // A closed gate can be reached before the opponent. Only the first obstruction
+    // matters, and a solid wall takes precedence over a coincident segment.
+    float fraction = 1.f;
+    bool blocked = false;
+    for (const auto& obstacle : obstacles_) {
+        const auto hit = entry(obstacle, origin, target, 0.f);
+        if (hit && (*hit < fraction || (*hit == fraction && !obstacle.segment))) {
+            fraction = *hit;
+            blocked = !obstacle.segment;
+        }
+    }
+    const float contact = fraction * nearest;
+    const bool visible = !blocked && contact <= weapon_.reach;
     if (visible && std::abs(error) < 0.03f && frame.tick >= nextAction_) {
         command.interact = true;
         nextAction_ = frame.tick + weapon_.cooldown.count() + 3;
     }
-    if (visible && nearest <= 8.f) return command;
+    if (visible && (fraction < 1.f || nearest <= 8.f)) return command;
+    if (!blocked && fraction < 1.f) {
+        // Plan to an accessible point in front of the gate, even in a corridor
+        // where no path to the opponent exists until destruction is confirmed.
+        const float approach = (contact - 0.5f * (clearance_ + weapon_.reach)) / nearest;
+        target = {std::lerp(origin.x, target.x, approach), std::lerp(origin.z, target.z, approach)};
+    }
     const auto next = waypoint(origin, target);
     if (!next) return command;
     const float turn = bearing(*next);

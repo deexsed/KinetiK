@@ -36,7 +36,8 @@ private:
     };
 
     void rebuild(Point from, Point to);
-    [[nodiscard]] bool clear(Point a, Point b, bool driving) const;
+    [[nodiscard]] static std::optional<float> entry(const Obstacle& rect, Point a, Point b, float margin);
+    [[nodiscard]] bool clear(Point a, Point b) const;
     [[nodiscard]] std::optional<Point> waypoint(Point from, Point to);
     static float distance(Point a, Point b);
 
