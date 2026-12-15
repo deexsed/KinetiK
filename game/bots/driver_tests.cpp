@@ -22,6 +22,42 @@ network::Actor actor(network::NetworkId id, float x, float z, std::uint8_t team)
     return a;
 }
 
+void checkWallClearance()
+{
+    serialization::MapPackage map{};
+    serialization::CollisionAsset collision{};
+    const core::Uuid chassis{std::byte{1}}, wall{std::byte{2}};
+    map.entityIds = {chassis, wall};
+    map.bodies.push_back({chassis, world::MotionType::dynamic, 1, false, 0});
+    map.bodies.push_back({wall, world::MotionType::staticBody, 0, false, 0});
+    // The chassis fits with a 25 cm gap, but its turning circle overlaps the wall.
+    collision.boxes.push_back({chassis, {0, 1, -1.75f}, {1, 0.5f, 1}, {0, 0, 0, 1}});
+    collision.boxes.push_back({wall, {0, 1, 0}, {3, 1, 0.5f}, {0, 0, 0, 1}});
+    bots::Driver driver{map, collision, 1};
+    network::Snapshot frame{};
+    frame.match.emplace();
+    frame.match->phase = network::MatchPhase::playing;
+    frame.actors = {actor(1, 0, -1.75f, 0), actor(2, 0, -14, 1)};
+    const auto escape = driver.drive(frame);
+    require(escape.throttle > 0 && escape.steering == 0 && escape.brake == 0,
+            "Bot could not leave the wall clearance zone");
+
+    frame.actors[0].position[2] = 1.75f;
+    const auto blocked = driver.drive(frame);
+    require(!blocked.interact && blocked.steering != 0 && blocked.throttle == 0,
+            "Bot must route around the wall when starting near its face");
+
+    frame.actors[0].position[2] = 14;
+    frame.actors[1].position[2] = -1.75f;
+    const auto approach = driver.drive(frame);
+    require(!approach.interact && approach.steering != 0 && approach.brake == 0,
+            "Bot could not approach an opponent beside the far face of a wall");
+
+    frame.actors[0].position[2] = 0;
+    require(driver.drive(frame) == physics::VehicleControl{.brake = 1},
+            "Bot treated a position inside solid geometry as a clearance margin");
+}
+
 void checkDriver()
 {
     serialization::MapPackage map{};
@@ -86,6 +122,7 @@ void checkDriver()
 int main() try
 {
     checkDriver();
+    checkWallClearance();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

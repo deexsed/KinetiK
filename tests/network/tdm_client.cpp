@@ -125,8 +125,14 @@ void runBots(const serialization::MapPackage& map, Client& client, bool late)
         require(match.phase == MatchPhase::finished && remaining > 0 && std::max(scores[0], scores[1]) == 3 &&
                     std::min(scores[0], scores[1]) < 3 && gate,
                 "Bot match did not reach its score limit after clearing the gate");
-        require(late || (waiting && playing && moved.all() && damaged && killed && respawned),
-                "Bot match missed movement, damage, a kill or a respawn");
+        if (!late) {
+            require(waiting && playing, "Bot observer missed a match phase");
+            require(moved[0], "Tracked bot did not leave its spawn");
+            require(moved[1], "Wheeled bot did not leave its spawn");
+            require(damaged, "Bot observer missed the first health loss");
+            require(killed, "Bot observer missed an elimination");
+            require(respawned, "Bot observer missed a respawn");
+        }
         const std::array players{*frame.actors[0].participant, *frame.actors[1].participant};
         if (!finishedTick) {
             finishedTick = frame.tick;

@@ -15,7 +15,7 @@ $forge = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'tools/forge/map/
 $invalid = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'engine/network/kinetik-invalid-client.exe')).Path
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $stage = [IO.Directory]::CreateDirectory((Join-Path $output "Матч ботов $([guid]::NewGuid().ToString('N'))")).FullName
-$packages = New-TeamMatchPackage $forge $stage -Moving
+$packages = New-TeamMatchPackage $forge $stage -Moving -SpawnWalls
 
 Invoke-NetworkSession $BuildDirectory $packages $stage $Port '' $false -ClientFile 'kinetik-tdm-client.exe' `
     -ServerOptions ($fleet + @('--tdm', '30,3,1')) -Scenario {

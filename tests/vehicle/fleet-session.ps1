@@ -32,7 +32,8 @@ function Start-FleetDrivers {
 }
 
 function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFixture, [switch] $BlockedSpawn,
-                              [switch] $FullRoster, [switch] $Moving) {
+                              [switch] $FullRoster, [switch] $Moving, [switch] $SpawnWalls) {
+    if ($SpawnWalls -and !$Moving) { throw 'Spawn walls require the moving arena' }
     if ($FullRoster -and ($HudFixture -or $BlockedSpawn)) { throw 'Full roster requires the gate arena' }
     if ($Moving -and ($FullRoster -or $HudFixture -or $BlockedSpawn)) { throw 'Moving match requires its own arena' }
     $source = Join-Path $stage 'Арена.scene.json'
@@ -74,6 +75,18 @@ function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFix
         # The second gate stays outside the interaction area for the entire match.
         $scene.entities[2].components[0].scale[2] = 0.1
         $scene.entities[3].components[0].position = @(7, 1, -24)
+    }
+    if ($SpawnWalls) {
+        # A 10 cm physical gap behind each chassis is inside its conservative
+        # 1.69 m turning radius. Both drivers must still be able to drive out.
+        $template = $scene.entities[4] | ConvertTo-Json -Depth 12
+        foreach ($i in 0..1) {
+            $wall = $template | ConvertFrom-Json
+            $wall.id = '9d7417d0-9ce3-4793-83be-{0:d12}' -f ($scene.entities.Count + 1)
+            $wall.components[0].position = @(0, 1, (9.1 * (1 - 2 * $i)))
+            $wall.components[0].scale = @(8, 2, 1)
+            $scene.entities += $wall
+        }
     }
     if ($FullRoster) {
         # Keep the entity order deterministic across both packages and all clients.

@@ -67,8 +67,20 @@ bool Driver::clear(Point a, Point b, bool driving) const
             exit = std::min(exit, std::max(t0, t1));
             return enter <= exit;
         };
-        if (overlaps(a.x, b.x - a.x, rect.low.x, rect.high.x) &&
-            overlaps(a.z, b.z - a.z, rect.low.z, rect.high.z)) return false;
+        if (!overlaps(a.x, b.x - a.x, rect.low.x, rect.high.x) ||
+            !overlaps(a.z, b.z - a.z, rect.low.z, rect.high.z)) continue;
+
+        // A live vehicle can fit closer to a face than its turning radius.
+        // Allow the first or last leg to cross that margin only when moving
+        // outward from the same face. Interior edges retain full clearance.
+        const auto leavesMargin = [&](Point nearPoint, Point farPoint) {
+            return (nearPoint.x < rect.low.x && farPoint.x < rect.low.x - margin) ||
+                   (nearPoint.x > rect.high.x && farPoint.x > rect.high.x + margin) ||
+                   (nearPoint.z < rect.low.z && farPoint.z < rect.low.z - margin) ||
+                   (nearPoint.z > rect.high.z && farPoint.z > rect.high.z + margin);
+        };
+        if (driving && ((enter == 0 && leavesMargin(a, b)) || (exit == 1 && leavesMargin(b, a)))) continue;
+        return false;
     }
     return true;
 }
