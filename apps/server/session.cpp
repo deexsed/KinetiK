@@ -1,6 +1,7 @@
 #include "session.hpp"
 #include "session_peers.hpp"
 #include "result_queue.hpp"
+#include "tick_monitor.hpp"
 
 #include <kinetik/game/pulse.hpp>
 #include <kinetik/network/replication.hpp>
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <csignal>
+#include <cstdlib>
 #include <future>
 #include <iostream>
 #include <utility>
@@ -91,22 +93,42 @@ public:
     {
         std::cout << "listening_udp=" << transport_.listen(parseEndpoint(endpoint))
                   << " test_session=1 seat=" << (match_ ? 0 : roster_.seat) << std::endl;
-        constexpr auto interval = std::chrono::duration_cast<Clock::duration>(core::simulationStep);
+        constexpr auto interval = server::TickMonitor::interval;
+        server::TickMonitor monitor;
+        const auto* samples = std::getenv("KINETIK_TICK_SAMPLES");
+        const bool detailed = samples && std::string_view{samples} == "1";
+        Clock::duration work{};
         auto next = Clock::now() + interval;
         auto report = Clock::now() + 1s;
         while (!stopping.test()) {
+            const auto pumpStart = Clock::now();
             transport_.pump([this](Received packet) { receive(packet); });
             std::erase_if(peers_, [this](const auto& pair) { return !transport_.owns(pair.first); });
+            sampleNetwork();
             const auto now = Clock::now();
+            if (now >= drainedAt_) break;
+            work += now - pumpStart;
             if (now - next > 3 * interval) {
                 ++overruns_;
                 next = now - 3 * interval;
             }
             while (now >= next) {
+                const auto start = Clock::now();
                 step();
+                const auto end = Clock::now();
+                work += end - start;
+                monitor.sample(std::cout, work, physicsCost_);
+                if (detailed) {
+                    std::cout << "sample=" << world_.elapsed().count()
+                              << " work_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(work).count()
+                              << " physics_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(physicsCost_).count()
+                              << " end_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(end.time_since_epoch()).count()
+                              << " tx_bytes=" << transport_.diagnostics().sentBytes
+                              << " segments=" << world_.segmentChanges().size() << '\n';
+                }
+                work = {};
                 next += interval;
             }
-            sampleNetwork();
             if (now >= report) {
                 diagnostics();
                 report = now + 1s;
@@ -114,6 +136,7 @@ public:
             std::this_thread::sleep_until(std::min(next, now + 2ms));
         }
         if (commit_.valid()) announceResult();
+        monitor.flush(std::cout);
         diagnostics();
     }
 
@@ -128,6 +151,8 @@ private:
     std::optional<server::ResultQueue> results_;
     core::Uuid matchId_{};
     std::future<std::uint64_t> commit_;
+    Clock::time_point drainedAt_{Clock::time_point::max()};
+    Clock::duration physicsCost_{};
     Transport transport_;
     server::Peers peers_;
     std::uint64_t generation_{}, sequence_{}, rejected_{}, inputLimitDisconnects_{}, overruns_{};
@@ -355,6 +380,9 @@ private:
     void announceResult()
     {
         const auto tick = commit_.get();
+        // Registered instances stop after drivers have had time to observe
+        // the durable result. Free test sessions keep accepting observers.
+        if (admission_) drainedAt_ = Clock::now() + 12s;
         const auto [first, second] = match_->scores();
         std::cout << "match_finished_tick=" << tick << " scores=" << first << ',' << second
                   << " remaining_ticks=" << match_->remaining().count() << std::endl;
@@ -395,7 +423,9 @@ private:
                 throw std::runtime_error{"Unable to drive the assigned chassis"};
             }
         }
+        const auto physicsStart = Clock::now();
         world_.step();
+        physicsCost_ = Clock::now() - physicsStart;
         if (playing) {
             match_->advance([&](NetworkId id) {
                 auto& seat = seats_.at(id);
