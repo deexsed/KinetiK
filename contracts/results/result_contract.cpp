@@ -14,7 +14,6 @@ namespace {
 constexpr auto schemaVersion = 1u;
 constexpr auto uuidBytes = 16u;
 constexpr auto revisionBytes = 32u;
-constexpr auto maxSeat = 4'096u;
 constexpr auto maxHealth = 100u;
 
 bool validId(std::string_view id, std::size_t size)

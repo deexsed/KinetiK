@@ -1,14 +1,14 @@
 #pragma once
 
-#include <string_view>
+#include <result_contract.hpp>
 
 namespace kinetik::backend {
 
 enum class SaveResult { accepted, conflict };
 
-// Store a validated test-session result using the libpq environment. matchId
-// contains the 16 UUID bytes in network order. wire is the canonical protobuf.
+// Store the validated result and reward registered seats atomically.
+// wire must be the canonical protobuf from which result was parsed.
 // Accepted means the exact record is committed. Storage failures throw.
-[[nodiscard]] SaveResult saveResult(std::string_view matchId, std::string_view wire);
+[[nodiscard]] SaveResult saveResult(const results::v1::MatchResult& result, std::string_view wire);
 
 } // namespace kinetik::backend

@@ -1,11 +1,10 @@
 #include "store.hpp"
-#include <result_contract.hpp>
 
 #include "db.hpp"
 
 #include <array>
 #include <cstddef>
-#include <memory>
+#include <algorithm>
 #include <stdexcept>
 
 namespace kinetik::backend {
@@ -27,10 +26,38 @@ QueryResult binaryQuery(PGconn* db, const char* sql, std::string_view id, std::s
     return result;
 }
 
+void award(PGconn* db, const results::v1::MatchResult& match, const std::string& id)
+{
+    // Lock accounts in a stable order across simultaneous matches.
+    const auto roster = query(db, "SELECT seat, account_id FROM economy.match_seats "
+                                  "WHERE match_id=$1 ORDER BY account_id", {id});
+    const int count = PQntuples(roster.get());
+    if (!count) return; // Unassigned test matches never award account rewards.
+    if (count != match.participants_size()) throw std::invalid_argument{"Roster size mismatch"};
+    for (int index = 0; index < count; ++index) {
+        if (match.participants(index).team() != static_cast<unsigned>(index % 2)) {
+            throw std::invalid_argument{"Team assignment mismatch"};
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        const auto seat = std::stoul(PQgetvalue(roster.get(),i,0));
+        const auto& players = match.participants();
+        const auto player = std::find_if(players.begin(), players.end(), [seat](const auto& p) {
+            return p.seat() == seat;
+        });
+        if (player == players.end()) throw std::invalid_argument{"Unexpected seat"};
+        const bool won = match.has_winner() && match.winner() == player->team();
+        (void)query(db, "SELECT economy.reward($1,$2,$3,$4,$5,$6)",
+                    {id, PQgetvalue(roster.get(),i,1), std::to_string(player->kills()),
+                     std::to_string(player->deaths()), std::to_string(player->damage_dealt()), won ? "true" : "false"});
+    }
+}
+
 } // namespace
 
-SaveResult saveResult(std::string_view matchId, std::string_view wire)
+SaveResult saveResult(const results::v1::MatchResult& match, std::string_view wire)
 {
+    const auto& matchId = match.match_id();
     if (matchId.size() != uuidBytes || wire.empty() || wire.size() > results::maxPayloadBytes) {
         throw std::invalid_argument{"Invalid match result UUID or protobuf size"};
     }
@@ -38,7 +65,7 @@ SaveResult saveResult(std::string_view matchId, std::string_view wire)
     Transaction db;
     const auto inserted = binaryQuery(db.get(),
         "INSERT INTO kinetik_results.match_results (match_id, wire) VALUES ($1::uuid, $2::bytea) "
-        "ON CONFLICT (match_id) DO NOTHING RETURNING 1",
+        "ON CONFLICT (match_id) DO NOTHING RETURNING match_id::text",
         matchId, wire);
     auto status = SaveResult::accepted;
     if (PQntuples(inserted.get()) == 0) {
@@ -54,6 +81,8 @@ SaveResult saveResult(std::string_view matchId, std::string_view wire)
         if (stored != wire) {
             status = SaveResult::conflict;
         }
+    } else {
+        award(db.get(), match, PQgetvalue(inserted.get(),0,0));
     }
     // Closing the connection rolls back on error. Return a status only once
     // PostgreSQL confirms that the transaction completed.

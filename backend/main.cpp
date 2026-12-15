@@ -1,10 +1,12 @@
 #include "results/store.hpp"
+#include "public_api.hpp"
 #include <result_contract.hpp>
 
 #include <httplib.h>
 #include <openssl/ssl.h>
 
 #include <charconv>
+#include <array>
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
@@ -36,7 +38,7 @@ void receiveResult(const httplib::Request& request, httplib::Response& response)
 {
     try {
         const auto result = results::parseResult(request.body);
-        if (backend::saveResult(result.match_id(), request.body) == backend::SaveResult::conflict) {
+        if (backend::saveResult(result, request.body) == backend::SaveResult::conflict) {
             constexpr char digits[] = "0123456789abcdef";
             std::osyncstream log{std::cerr};
             log << "Match result conflict id=";
@@ -60,6 +62,17 @@ void receiveResult(const httplib::Request& request, httplib::Response& response)
 
 int main(int argc, char** argv) try
 {
+    if (argc == 2 && std::string_view{argv[1]} == "--prepare") {
+        std::array<char, 81921> buffer{};
+        std::cin.read(buffer.data(),buffer.size());
+        if (!std::cin.eof() || std::cin.bad()) throw std::invalid_argument{"Invalid match input size"};
+        try {
+            std::cout << backend::prepareMatch({buffer.data(),static_cast<std::size_t>(std::cin.gcount())}) << std::endl;
+            return std::cout ? EXIT_SUCCESS : EXIT_FAILURE;
+        } catch (const std::exception&) {
+            throw std::runtime_error{"Could not authorize match"};
+        }
+    }
     if (argc != 6) {
         throw std::invalid_argument{"Usage: kinetik-game-backend <bind-address> <port> <client-ca.pem> <server.pem> <server.key>"};
     }
@@ -69,6 +82,7 @@ int main(int argc, char** argv) try
     const auto [next, error] = std::from_chars(number.data(), end, port);
     if (!*argv[1] || error != std::errc{} || next != end || !port) throw std::invalid_argument{"Invalid bind address or port"};
     std::signal(SIGPIPE, SIG_IGN);
+    if (std::string_view{argv[3]} == "--accounts") return backend::serveAccounts(argv[1],port,argv[4],argv[5]);
     httplib::SSLServer service{argv[4], argv[5], argv[3]};
     auto* context = service.ssl_context();
     // OpenSSL requires a session context to resume mutually authenticated TLS.
