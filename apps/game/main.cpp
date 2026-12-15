@@ -52,6 +52,10 @@ Json readObject(const fs::path& file)
     return serialization::detail::parseDocument(*bytes,"release metadata");
 }
 
+struct TemporaryFailure : std::runtime_error {
+    TemporaryFailure() : std::runtime_error{"Temporary service failure"} {}
+};
+
 class Api {
     std::string origin_, ca_;
 public:
@@ -68,6 +72,10 @@ public:
         https::Client request{origin_.c_str(),route,ca_.c_str(),"application/json",256*1024};
         if (!token.empty()) request.bearer(token);
         const auto& response = request.post(body.dump(),8s);
+        if (response.code==CURLE_OPERATION_TIMEDOUT || response.code==CURLE_COULDNT_CONNECT ||
+            response.code==CURLE_RECV_ERROR || response.code==CURLE_SEND_ERROR ||
+            response.code==CURLE_SSL_CONNECT_ERROR || response.code==CURLE_GOT_NOTHING ||
+            response.status==503) throw TemporaryFailure{};
         https::checkCurl(response.code);
         request.verifyType("application/json");
         if (response.status == 429) throw std::length_error{"Rate limit"};
@@ -229,8 +237,19 @@ struct Lobby {
         const auto ticket=api.post("/v1/join",{{"map",map},{"revision",revision},{"protocol",7}},token);
         const Json key{{"ticketId",ticket.at("ticketId")}};
         const auto deadline=std::chrono::steady_clock::now()+240s;
+        unsigned failures{};
         while (!stop.stop_requested() && std::chrono::steady_clock::now()<deadline) {
-            const auto result=api.post("/v1/poll",key,token);
+            Json result;
+            try {
+                result=api.post("/v1/poll",key,token);
+                failures=0;
+            } catch (const TemporaryFailure&) {
+                // Only the idempotent heartbeat can be retried without losing the ticket secret.
+                if (++failures>4) throw;
+                std::this_thread::sleep_for(1s);
+                continue;
+            }
+            if (stop.stop_requested()) break;
             const auto& state=result.at("state");
             if (state=="ready") {
                 if (result.at("revision")!=revision || result.at("protocol")!=7 || result.at("map")!=map)
