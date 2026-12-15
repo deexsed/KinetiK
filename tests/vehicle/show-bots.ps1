@@ -1,7 +1,9 @@
 #Requires -Version 7.3
+[CmdletBinding(DefaultParameterSetName = 'Build')]
 param(
     [Parameter(Mandatory)] [string] $BuildDirectory,
-    [string] $PackageDirectory,
+    [Parameter(ParameterSetName = 'Package', Mandatory)] [string] $PackageDirectory,
+    [Parameter(ParameterSetName = 'Build')] [ValidateSet('Alley', 'Pavilion', 'Tower')] [string] $Route = 'Alley',
     [string] $Lineup,
     [switch] $Teams,
     [switch] $CloseAfterMatch,
@@ -17,7 +19,7 @@ $run = Join-Path $PSScriptRoot "../../temp/phase12/bots-$([guid]::NewGuid().ToSt
 $package = if ($PackageDirectory) {
     (Resolve-Path -LiteralPath $PackageDirectory).Path
 } else {
-    & (Join-Path $PSScriptRoot 'build-bot-arena.ps1') -BuildDirectory $build -OutputDirectory $run -Teams:$Teams
+    & (Join-Path $PSScriptRoot 'build-bot-arena.ps1') -BuildDirectory $build -OutputDirectory $run -Teams:$Teams -Route $Route
 }
 $parts = @(Get-FleetParts $package)
 $content = @()

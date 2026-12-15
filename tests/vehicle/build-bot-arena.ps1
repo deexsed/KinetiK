@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)] [string] $BuildDirectory,
     [Parameter(Mandatory)] [string] $OutputDirectory,
+    [ValidateSet('Alley', 'Pavilion', 'Tower')] [string] $Route = 'Alley',
     [switch] $Teams
 )
 
@@ -20,14 +21,19 @@ $fleetPackage = Join-Path $run 'fleet'
 $vehicleSource = & (Join-Path $PSScriptRoot 'build-btr-fleet.ps1') -BuildDirectory $build `
     -PackageDirectory $fleetPackage -Duel -PassThru
 $parts = @(Get-FleetParts $fleetPackage)
-# Place the two hulls 28 metres apart in the east lane, between walls at Z = +/-18.
-$offsets = @{ $fleet[1] = 7; $fleet[3] = -7 }
+# World-space centres of the three encounters on the lower square.
+$centreX, $centreZ = switch ($Route) {
+    'Alley'    { 16, 0 }
+    'Pavilion' { 0, 0 }
+    'Tower'    { 21, 21 }
+}
+$owners = @{ $fleet[1] = $fleet[1]; $fleet[3] = $fleet[3] }
 $bindings = [Collections.Generic.List[string]]::new()
 $copies = @{ $fleet[1] = $teamFleet[5]; $fleet[3] = $teamFleet[7] }
 for ($i = 1; $i -lt $parts.Count; $i += 2) {
     $part, $owner, $role = $parts[$i] -split ':'
     if ($owner -notin @($fleet[1], $fleet[3])) { throw "Unknown vehicle for part $part" }
-    $offsets.Add($part, $offsets[$owner])
+    $owners.Add($part, $owner)
     $bindings.Add($parts[$i])
     if ($Teams) {
         $id = 'c0917cab-4022-44e3-a1a1-{0:d12}' -f $i
@@ -36,15 +42,22 @@ for ($i = 1; $i -lt $parts.Count; $i += 2) {
     }
 }
 $vehicleScene = Get-Content -Raw -LiteralPath (Join-Path $vehicleSource.FleetSource 'fleet.scene.json') | ConvertFrom-Json
-$vehicles = @($vehicleScene.entities | Where-Object { $offsets.ContainsKey($_.id) })
-if ($vehicles.Count -ne $offsets.Count) { throw 'Missing BTR chassis or model part in the fleet scene' }
+$vehicles = @($vehicleScene.entities | Where-Object { $owners.ContainsKey($_.id) })
+if ($vehicles.Count -ne $owners.Count) { throw 'Missing BTR chassis or model part in the fleet scene' }
 
-# Move both facing spawns sideways into the clear lane east of the pavilion.
-# Translate the chassis and their detached visual pieces together.
+# Position each chassis and its detached parts with the same translation.
+$offsets = @{}
+foreach ($vehicle in $vehicles) {
+    if ($vehicle.id -notin @($fleet[1], $fleet[3])) { continue }
+    $pose = $vehicle.components | Where-Object type -eq 'kinetik.transform'
+    $spawnZ = $centreZ + ($vehicle.id -eq $fleet[1] ? 14 : -14)
+    $offsets[$vehicle.id] = @{ X = $centreX - $pose.position[0]; Z = $spawnZ - $pose.position[2] }
+}
 foreach ($vehicle in $vehicles) {
     $pose = $vehicle.components | Where-Object type -eq 'kinetik.transform'
-    $pose.position[0] += 18.5
-    $pose.position[2] += $offsets[$vehicle.id]
+    $offset = $offsets[$owners[$vehicle.id]]
+    $pose.position[0] += $offset.X
+    $pose.position[2] += $offset.Z
 }
 if ($Teams) {
     # Reuse mesh assets. Each instance has its own UUID and chassis binding.
