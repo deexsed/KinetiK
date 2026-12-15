@@ -5,13 +5,18 @@ import json
 import os
 from pathlib import Path
 import platform
-import re
 import socket
 import sqlite3
 import subprocess as sp
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+
+
+def client_environment():
+    # Only the receiver talks to PostgreSQL. The remaining processes must
+    # never inherit database connection parameters or credentials.
+    return {k:v for k,v in os.environ.items() if not k.startswith("PG")}
 
 
 def require(condition, message):
@@ -50,10 +55,11 @@ def usage(pid):
 def processes():
     children = []
 
-    def launch(log, command, mask, **env):
+    def launch(log, command, mask, *, receiver=False, **env):
+        base = os.environ if receiver else client_environment()
         with log.open("xb") as out:
             child = sp.Popen(["taskset", "-c", ",".join(map(str,mask)), *command],
-                             stdout=out, stderr=sp.STDOUT, env={**os.environ, **env})
+                             stdout=out, stderr=sp.STDOUT, env={**base, **env})
         children.append(child)
         return child
 
@@ -85,17 +91,18 @@ def free_port():
         return sock.getsockname()[1]
 
 
-def deliver(args, queue, port, finish_ns):
+def deliver(args, queue, port):
     with closing(sqlite3.connect(queue,timeout=2)) as db:
         rows = db.execute("SELECT payload FROM pending").fetchall()
         require(len(rows) == 1, "Missing durable match result")
         record = json.loads(rows[0][0])
         queue.with_suffix(".json").write_text(json.dumps(record))
     result = sp.run([args.sender, queue, f"https://localhost:{port}", args.certs/"ca.pem",
-                     args.certs/"client.pem", args.certs/"client.key"], timeout=65, stdout=sp.PIPE, check=True)
+                     args.certs/"client.pem", args.certs/"client.key"], timeout=65, stdout=sp.PIPE, check=True,
+                    env=client_environment())
     acknowledged = time.monotonic_ns()
     require(b"results_acknowledged=1" in result.stdout, "No backend receipt")
-    return {"id":record["matchId"], "finish_ns":finish_ns, "ack_ns":acknowledged}
+    return {"id":record["matchId"], "ack_ns":acknowledged}
 
 
 def run(args):
@@ -110,7 +117,8 @@ def run(args):
     manifest = dict(revision=args.revision, os=platform.platform(), cpu=next(row.split(":",1)[1].strip()
                     for row in Path("/proc/cpuinfo").read_text().splitlines() if row.startswith("model name")),
                     cpus=cpus, server_cpus=cores, clk_tck=os.sysconf("SC_CLK_TCK"), memory_kib=memory()[0],
-                    matches=count, players=players, warmup=args.warmup, duration=args.duration,
+                    matches=count, players=players, warmup=args.warmup, duration=args.duration, impaired=args.impaired,
+                    trace=args.trace or args.impaired,
                     hashes={path.name:digest(path) for path in [server, client, args.sender, args.receiver,
                     args.map/"windows-client.kpak", args.map/"linux-server.kpak", args.map/"lineup.json"]})
     require(not any(Path.cwd().iterdir()), "Use an empty directory for each run")
@@ -118,7 +126,7 @@ def run(args):
     port = free_port()
     with processes() as launch, ThreadPoolExecutor(max_workers=count) as executor:
         receiver = launch(Path("receiver.log"), [args.receiver,"127.0.0.1", str(port), args.certs/"ca.pem",
-                          args.certs/"server.pem", args.certs/"server.key"], rest)
+                          args.certs/"server.pem", args.certs/"server.key"], rest, receiver=True)
         wait_for(receiver, Path("receiver.log"), "listening_https=")
         servers, clients, logs, queues, endpoints = [], [], [], [], []
         for index in range(count):
@@ -132,10 +140,11 @@ def run(args):
                 "--tdm",f"{span},1000,2"],cores,KINETIK_TICK_SAMPLES="1"))
         for server_process, log in zip(servers, logs):
             wait_for(server_process,log,"listening_udp=")
+        profile = ["impaired"] if args.impaired else ["trace"] if args.trace else []
         for seat in range(1,players+1):
             for index, endpoint in enumerate(endpoints):
                 clients.append(launch(Path(str(index))/f"peer-{seat}.log",
-                                      [client,args.map,endpoint,str(seat),"start"],rest))
+                                      [client,args.map,endpoint,str(seat),"start",*profile],rest))
         for server_process, log in zip(servers, logs):
             wait_for(server_process,log,"match_started_tick=",timeout=30)
         print(f"Started {count} x {players}, warmup {args.warmup}s",flush=True)
@@ -144,7 +153,6 @@ def run(args):
         delivered = {}
         readers = [log.open() for log in logs]
         pending = [""]*count
-        last_end = [0]*count
         try:
             with Path("resources.jsonl").open("x") as resources:
                 next_poll = 0
@@ -161,11 +169,9 @@ def run(args):
                         lines = (pending[index]+reader.read()).split("\n")
                         pending[index] = lines.pop()
                         for line in lines:
-                            if line.startswith("sample="):
-                                last_end[index] = int(re.search(r"end_ns=(\d+)",line)[1])
                             if line.startswith("match_finished_tick="):
                                 # The commit is asynchronous and finish_tick may precede the log.
-                                delivered[index] = executor.submit(deliver,args,queues[index],port,last_end[index])
+                                delivered[index] = executor.submit(deliver,args,queues[index],port)
                     if now>=next_poll:
                         snap = dict(ns=time.monotonic_ns(),cpu=cpu_snapshot(),memory=memory(),
                                     servers=[usage(proc.pid) for proc in servers])
@@ -193,6 +199,8 @@ if __name__=="__main__":
     parser.add_argument("--port",type=int,default=29510)
     parser.add_argument("--warmup",type=int,default=60)
     parser.add_argument("--duration",type=int,default=300)
+    parser.add_argument("--impaired",action="store_true",help="Apply the §42 GNS test profile to all load clients")
+    parser.add_argument("--trace",action="store_true",help="Record GNS snapshot fragment ranges")
     args = parser.parse_args()
     require(1024<=args.port<=65532 and 2<=args.warmup<=60 and 10<=args.duration<=300,"Invalid scenario")
     os.umask(0o077)

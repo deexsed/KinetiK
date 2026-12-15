@@ -1,5 +1,6 @@
 """Reduce independent Linux load runs. Reject incomplete evidence before publication."""
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import statistics
@@ -22,6 +23,28 @@ def fields(line):
 
 def percentile(ordered, p):
     return ordered[(len(ordered)*p+99)//100-1]
+
+
+def fragment_counts(lines, size):
+    messages = {}
+    for line in lines:
+        if line.startswith("fragment="):
+            row = fields(line)
+            offset, length = int(row["offset"]), int(row["size"])
+            require(0<=offset<offset+length<=size, "Invalid fragment bounds")
+            messages.setdefault(row["fragment"],set()).add((offset,length))
+    require(messages, "Missing GNS fragment trace")
+    counts = Counter()
+    for segments in messages.values():
+        end = 0
+        for offset,length in sorted(segments):
+            require(offset>=end, "Overlapping GNS fragments")
+            if offset!=end:
+                break
+            end += length
+        counts[len(segments) if end==size else 0] += 1
+    require(sum(counts.values())>counts[0], "No complete snapshots")
+    return counts
 
 
 def reduce_match(folder, manifest, receipt):
@@ -65,8 +88,12 @@ def reduce_match(folder, manifest, receipt):
     online = [r for r in network if start <= r["tick"] < finished]
     require(online and all(r["peers"] == players for r in online), "Disconnected load client")
     peers = []
+    fragments = Counter()
     for seat in range(1, players+1):
-        peer = fields((folder/f"peer-{seat}.log").read_text().splitlines()[-1])
+        lines = (folder/f"peer-{seat}.log").read_text().splitlines()
+        peer = fields(next(line for line in reversed(lines) if line.startswith("seat=")))
+        if manifest.get("trace"):
+            fragments.update(fragment_counts(lines,network[-1]["snapshot_bytes"]))
         require(int(peer["seat"]) == seat and int(peer["broken"]) == 8, "Missing peer confirmation")
         peers.append(peer)
     last = network[-1]
@@ -84,6 +111,15 @@ def reduce_match(folder, manifest, receipt):
         min_frames=min(int(p["frames"]) for p in peers),
         max_correction_p95_m=max(float(p["correction_p95_m"]) for p in peers),
         delivery_ms=round(delay/1e6,3), burst_ms=round((max(burst)-min(burst))/1e6,3))
+    if manifest.get("trace"):
+        # Every client has installed all eight changes by this point. Use
+        # the first server change for a conservative upper bound.
+        observed = [int(peer["observed_ns"]) for peer in peers]
+        require(min(observed)>=min(burst), "Invalid observation time")
+        metrics.update(snapshot_fragments=dict(sorted(fragments.items())),
+                       collision_sync_upper_ms=round((max(observed)-min(burst))/1e6,3),
+                       corrections=sum(int(peer["corrections"]) for peer in peers),
+                       max_peer_ping_ms=max(int(peer["ping_ms"]) for peer in peers))
     return metrics, burst, ends[0], ends[-1]
 
 
@@ -125,6 +161,8 @@ def scenario(folder):
         headroom=max(host["cpu_percent"]["peak"],host["server_set_percent"]["peak"],
                      host["memory_peak_percent"])<=MAX_USAGE_PERCENT,
         peers=all(not (m["expired"] or m["input_limit_disconnects"] or m["rejected"]) for m in matches))
+    if manifest.get("trace"):
+        gates["collision_sync"] = all(m["collision_sync_upper_ms"]<=500 for m in matches)
     return dict(manifest=manifest, host=host, sessions=matches, burst_spread_ms=round(spread/1e6,3),
                 gates=gates, passed=all(gates.values()))
 
@@ -136,6 +174,8 @@ def matrix(paths):
             ==[(16,1),(16,2),(16,4),(32,1)], "Expected matrix 1/2/4 x 16 and 1 x 32")
     for key in ("revision","cpu","os","cpus","server_cpus","memory_kib"):
         require(all(r["manifest"][key]==runs[0]["manifest"][key] for r in runs), f"Inconsistent {key}")
+    for key in ("impaired","trace"):
+        require(len({r["manifest"].get(key,False) for r in runs})==1, f"Mixed {key} profiles")
     baseline = statistics.mean(m["work_p95_ns"] for m in runs[0]["sessions"])
     limit = 0
     for run in runs[:3]:
