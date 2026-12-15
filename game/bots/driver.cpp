@@ -1,7 +1,5 @@
 #include "driver.hpp"
 
-#include <kinetik/game/pulse.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -26,7 +24,7 @@ std::array<float, 3> envelope(const serialization::StaticBox& box)
 } // namespace
 
 Driver::Driver(const serialization::MapPackage& map, const serialization::CollisionAsset& collision,
-               network::NetworkId seat) : seat_{seat}
+               network::NetworkId seat, game::Weapon weapon) : seat_{seat}, weapon_{weapon}
 {
     const auto& boxes = collision.boxes;
     if (!seat || seat > map.entityIds.size() || map.bodies.size() != boxes.size()) {
@@ -186,10 +184,10 @@ physics::VehicleControl Driver::drive(const network::Snapshot& frame)
     };
     const float error = physics::wrapVehicleAngle(bearing(target) - self->vehicle->turretYaw);
     command.turret = std::clamp(error * 2.f, -1.f, 1.f);
-    const bool visible = nearest <= game::Pulse::range && clear(origin, target, false);
+    const bool visible = nearest <= weapon_.reach && clear(origin, target, false);
     if (visible && std::abs(error) < 0.03f && frame.tick >= nextAction_) {
         command.interact = true;
-        nextAction_ = frame.tick + game::Pulse::interval.count() + 3;
+        nextAction_ = frame.tick + weapon_.cooldown.count() + 3;
     }
     if (visible && nearest <= 8.f) return command;
     const auto next = waypoint(origin, target);

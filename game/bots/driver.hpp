@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kinetik/network/protocol.hpp>
+#include <kinetik/game/lineup.hpp>
 #include <kinetik/serialization/map_package.hpp>
 
 #include <optional>
@@ -13,7 +14,7 @@ namespace kinetik::bots {
 class Driver {
 public:
     Driver(const serialization::MapPackage& map, const serialization::CollisionAsset& collision,
-           network::NetworkId seat);
+           network::NetworkId seat, game::Weapon weapon = {});
     void updateNavigation(const auto& destroyed)
     {
         std::erase_if(obstacles_, [&](const auto& box) { return box.segment && destroyed(box.id); });
@@ -40,6 +41,7 @@ private:
     static float distance(Point a, Point b);
 
     network::NetworkId seat_;
+    game::Weapon weapon_;
     float clearance_{};
     std::vector<Obstacle> obstacles_;
     std::vector<Node> graph_;

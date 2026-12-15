@@ -20,7 +20,9 @@ int main(int argc, char** argv) try
 {
     using namespace kinetik;
     using namespace std::chrono_literals;
-    if (argc != 4) throw std::invalid_argument{"Usage: kinetik-bot <client-package> <ip:port> <seat>"};
+    if (argc != 4 && !(argc == 6 && network::asciiArgument(argv[4]) == "--lineup")) {
+        throw std::invalid_argument{"Usage: kinetik-bot <client-package> <ip:port> <seat> [--lineup <file>]"};
+    }
     const auto endpoint = network::asciiArgument(argv[2]);
     const auto id = network::asciiArgument(argv[3]);
     const auto end = id.data() + id.size();
@@ -28,8 +30,17 @@ int main(int argc, char** argv) try
     const auto [cursor, error] = std::from_chars(id.data(), end, seat);
     if (error != std::errc{} || cursor != end || !seat) throw std::invalid_argument{"Invalid bot seat"};
     const serialization::MapSource source{std::filesystem::path{argv[1]}, serialization::MapTarget::client};
-    bots::Driver bot{source.manifest(), source.collision(), seat};
-    network::Client client{source.manifest(), endpoint.c_str(), seat};
+    network::SessionContent content;
+    game::Weapon weapon;
+    if (argc == 6) {
+        const auto lineup = game::loadLineup(argv[5], source.manifest());
+        const auto& profile = lineup.driver(source.manifest(), seat);
+        weapon = profile.weapon;
+        content = {lineup.sessionRevision, profile.tuning.maxSpeed};
+        std::cout << "profile=" << profile.name << " role=" << profile.role() << '\n';
+    }
+    bots::Driver bot{source.manifest(), source.collision(), seat, weapon};
+    network::Client client{source.manifest(), endpoint.c_str(), seat, content};
     physics::VehicleControl input{};
     std::uint64_t sequence{}, generation{};
     bool waiting = false;

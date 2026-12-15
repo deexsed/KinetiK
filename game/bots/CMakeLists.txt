@@ -1,5 +1,5 @@
 add_library(kinetik-bot-driver STATIC driver.cpp)
-target_link_libraries(kinetik-bot-driver PUBLIC kinetik-replication PRIVATE kinetik-game-modes)
+target_link_libraries(kinetik-bot-driver PUBLIC kinetik-replication kinetik-game-modes)
 
 add_executable(kinetik-bot main.cpp)
 target_link_libraries(kinetik-bot PRIVATE kinetik-bot-driver kinetik-network-client kinetik-kpak)
