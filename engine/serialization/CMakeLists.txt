@@ -1,13 +1,5 @@
+include(${PROJECT_SOURCE_DIR}/cmake/StrictJson.cmake)
 include(FetchContent)
-
-set(JSON_BuildTests OFF)
-set(JSON_Install OFF)
-FetchContent_Declare(nlohmann_json
-    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
-    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
-    DOWNLOAD_EXTRACT_TIMESTAMP FALSE
-    SYSTEM)
-FetchContent_MakeAvailable(nlohmann_json)
 
 set(BLAKE3_SIMD_TYPE none CACHE STRING "BLAKE3 backend for the collision prototype")
 FetchContent_Declare(blake3
