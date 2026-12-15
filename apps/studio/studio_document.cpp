@@ -1,4 +1,5 @@
 #include "studio_document.hpp"
+#include "studio_file.hpp"
 #include "studio_uuid.hpp"
 
 #include <kinetik/physics/jolt_runtime.hpp>
@@ -7,7 +8,6 @@
 #include <kinetik/serialization/scene.hpp>
 
 #include <QFileInfo>
-#include <QSaveFile>
 
 #include <algorithm>
 #include <array>
@@ -24,7 +24,9 @@
 namespace {
 
 using kinetik::core::Uuid;
+using kinetik::studio::localFile;
 using kinetik::studio::newUuid;
+using kinetik::studio::publishFile;
 
 QString uuidText(const Uuid& id)
 {
@@ -34,24 +36,6 @@ QString uuidText(const Uuid& id)
 Uuid parseId(const QString& value)
 {
     return kinetik::core::parseUuid(value.toLatin1().toStdString());
-}
-
-QString localFile(const QUrl& url)
-{
-    const auto file = url.toLocalFile();
-    if (!url.isLocalFile() || file.isEmpty() || file.contains(QChar::Null) || url.hasQuery() || url.hasFragment()) {
-        throw std::runtime_error{"Choose a local file"};
-    }
-    return file;
-}
-
-void publishFile(const QString& path, std::string_view bytes)
-{
-    QSaveFile output{path};
-    const auto size = static_cast<qint64>(bytes.size());
-    if (!output.open(QIODevice::WriteOnly) || output.write(bytes.data(), size) != size || !output.commit()) {
-        throw std::runtime_error{output.errorString().toUtf8().toStdString()};
-    }
 }
 
 float representableValue(double value, const char* diagnostic)

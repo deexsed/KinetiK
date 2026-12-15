@@ -4,6 +4,7 @@
 
 #include "asset_browser.hpp"
 #include "asset_thumbnail_provider.hpp"
+#include "lineup_document.hpp"
 #include "scale_gizmo.hpp"
 #include "studio_document.hpp"
 #include "viewport.hpp"
@@ -1468,6 +1469,7 @@ int main(int argc, char** argv) try
     const kinetik::rendering::VulkanValidation validation{instance.vkInstance()};
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
     qmlRegisterType<Viewport>("KinetiK", 1, 0, "VulkanViewport");
+    qmlRegisterType<LineupDocument>("KinetiK", 1, 0, "LineupDocument");
     qmlRegisterUncreatableType<StudioDocument>("KinetiK", 1, 0, "StudioDocument", QStringLiteral("Owned by Studio"));
     qmlRegisterUncreatableType<AssetBrowser>("KinetiK", 1, 0, "AssetBrowser", QStringLiteral("Owned by Studio"));
     StudioDocument document;

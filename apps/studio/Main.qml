@@ -6,7 +6,7 @@ import QtQuick.Layouts
 import KinetiK
 import KinetiK.Studio
 
-Controls.ApplicationWindow {
+StudioWindow {
     id: studio
 
     required property StudioDocument document
@@ -26,7 +26,7 @@ Controls.ApplicationWindow {
                                          || bodyInspector.editing || segmentInspector.editing || entityNameField.activeFocus
                                          || lightingInspector.editing
     readonly property bool documentModalOpen: discardDialog.visible || openDialog.visible || saveDialog.visible
-                                               || projects.modalOpen
+                                               || projects.modalOpen || lineup.visible
                                                || assetFolderDialog.visible || importAssetDialog.visible
                                                || savePrefabDialog.visible || placePrefabDialog.visible || prefabMenu.visible
     readonly property bool playing: document.playing
@@ -38,23 +38,6 @@ Controls.ApplicationWindow {
     visible: false
     title: assets.projectName.length ? qsTr("%1 · %2 · KinetiK Studio").arg(sceneTitle).arg(assets.projectName)
                                      : qsTr("%1 · KinetiK Studio").arg(sceneTitle)
-    color: StudioTheme.windowBackground
-    font.family: StudioTheme.fontFamily
-    font.pixelSize: StudioTheme.bodyPixelSize
-    palette.window: StudioTheme.windowBackground
-    palette.windowText: StudioTheme.textPrimary
-    palette.text: StudioTheme.textPrimary
-    palette.buttonText: StudioTheme.textPrimary
-    palette.brightText: StudioTheme.textPrimary
-    palette.base: StudioTheme.inputBackground
-    palette.alternateBase: StudioTheme.alternateBackground
-    palette.button: StudioTheme.buttonBackground
-    palette.dark: StudioTheme.paletteDark
-    palette.mid: StudioTheme.paletteMid
-    palette.highlight: StudioTheme.accent
-    palette.highlightedText: StudioTheme.textOnAccent
-    palette.placeholderText: mutedText
-
     function performAction(action: string) {
         if (action === "new")
             document.newScene()
@@ -145,7 +128,7 @@ Controls.ApplicationWindow {
     }
 
     onClosing: function(event) {
-        if (projects.modalOpen) {
+        if (projects.modalOpen || lineup.visible) {
             event.accepted = false
             return
         }
@@ -292,6 +275,12 @@ Controls.ApplicationWindow {
                 ProjectMenu {
                     id: projects
                     assets: studio.assets
+                    onEditLineup: {
+                        if (entityNameField.commitName() && lightingInspector.commitPending()) {
+                            viewport.cancelTransform()
+                            lineup.begin()
+                        }
+                    }
                     onRequested: action => studio.requestAction(action)
                     onActivated: {
                         if (studio.projectDiscardApproved)
@@ -1070,6 +1059,10 @@ Controls.ApplicationWindow {
         onActivated: studio.document.redo()
     }
 
+    LineupEditor {
+        id: lineup
+        scene: studio.document
+    }
     Dialogs.FileDialog {
         id: importAssetDialog
         title: qsTr("Import glTF from the asset folder")

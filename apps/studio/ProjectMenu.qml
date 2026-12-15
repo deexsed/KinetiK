@@ -14,6 +14,7 @@ EditorButton {
     property bool opening: false
     signal requested(string action)
     signal activated()
+    signal editLineup()
 
     objectName: "projectControl"
     text: qsTr("Project")
@@ -65,6 +66,12 @@ EditorButton {
             objectName: "openProjectControl"
             text: qsTr("Open project…")
             onTriggered: projects.requested("openProject")
+        }
+        Controls.MenuSeparator {}
+        Controls.MenuItem {
+            objectName: "lineupControl"
+            text: qsTr("Vehicle lineup…")
+            onTriggered: projects.editLineup()
         }
     }
     Dialogs.FolderDialog {
