@@ -10,6 +10,8 @@
 
 [Сетевой матч Phase 11](docs/roadmap/phase-11.md) описывает запуск Team Deathmatch и проверку победы по очкам, победы по времени и ничьей. Для `--tdm` укажите `--result-db` с путём к локальной [очереди результатов](docs/adr/0037-match-results.md). Сетевая сборка сервера загружает SQLite 3.55.0 через CMake. Для Linux доступна [доставка итогов в PostgreSQL по mTLS](docs/adr/0038-result-delivery.md).
 
+[Phase 12. Состав машин в Studio и матч ботов](docs/roadmap/phase-12.md) показывает, как назначить технику, экипировку и оформление, проверить экспорт и запустить локальный TDM.
+
 ## Windows x64
 
 Из x64 Native Tools Command Prompt, в корне проекта. В PATH нужны CMake 3.25+, Ninja и Bash из Git for Windows для сборки KTX-Software. Visual Studio устанавливает Ninja с компонентом C++ CMake Tools. Если команда `where ninja` его не находит, добавьте каталог `Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja` из установки Visual Studio в PATH текущей сессии.
