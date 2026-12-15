@@ -326,16 +326,31 @@ bool Presentation::predict(Command command)
     return true;
 }
 
+std::size_t Presentation::playbackIndex(double tick) const
+{
+    const auto after = std::ranges::upper_bound(history_, tick, {}, [](const Snapshot& snapshot) {
+        return static_cast<double>(snapshot.tick);
+    });
+    return after == history_.begin() ? 0 : static_cast<std::size_t>(after - history_.begin() - 1);
+}
+
+const Snapshot& Presentation::displaySnapshot(double tick) const
+{
+    if (history_.empty() || !std::isfinite(tick)) {
+        throw std::logic_error{"No valid playback frame"};
+    }
+    return controlled_ ? history_.back() : history_[playbackIndex(tick)];
+}
+
 std::vector<Actor> Presentation::sample(double tick, std::optional<float> localFraction) const
 {
     if (history_.empty() || !std::isfinite(tick) ||
         (localFraction && !(*localFraction >= 0 && *localFraction <= 1))) {
         return {};
     }
-    const auto after = std::ranges::upper_bound(history_, tick, {}, [](const Snapshot& snapshot) {
-        return static_cast<double>(snapshot.tick);
-    });
-    const auto& before = after == history_.begin() ? history_.front() : *std::prev(after);
+    const auto index = playbackIndex(tick);
+    const auto& before = history_[index];
+    const auto after = history_.begin() + static_cast<std::ptrdiff_t>(index + 1);
     const auto start = static_cast<double>(before.tick);
     const float fraction = after != history_.end() && tick > start
         ? static_cast<float>((tick - start) / (static_cast<double>(after->tick) - start)) : 0.0F;

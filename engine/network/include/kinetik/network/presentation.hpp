@@ -36,6 +36,9 @@ public:
     [[nodiscard]] std::uint16_t inputEpoch() const noexcept;
     // Predict one fixed step after the first snapshot. Interactions remain server-only.
     [[nodiscard]] bool predict(Command command);
+    // Discrete HUD state at the remote playback tick, or latest for a driver.
+    // Requires accepted history and a finite tick. Borrow until the next accept.
+    [[nodiscard]] const Snapshot& displaySnapshot(double tick) const;
     // Remote poses clamp to the available history. Omit localFraction for the
     // exact prediction or pass [0, 1] through the current input step for display.
     [[nodiscard]] std::vector<Actor> sample(double tick, std::optional<float> localFraction = {}) const;
@@ -47,6 +50,7 @@ public:
     [[nodiscard]] float correctionP95() const;
 
 private:
+    [[nodiscard]] std::size_t playbackIndex(double tick) const;
     NetworkId controlled_;
     std::optional<float> maxSpeed_;
     std::deque<Snapshot> history_;

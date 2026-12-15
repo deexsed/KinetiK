@@ -193,6 +193,11 @@ std::uint64_t Client::generation() const noexcept { return impl_->generation; }
 const Snapshot& Client::latest() const noexcept { return impl_->latest; }
 float Client::correctionP95() const { return impl_->presentation.correctionP95(); }
 
+const Snapshot& Client::displaySnapshot() const
+{
+    return impl_->presentation.displaySnapshot(impl_->playbackTick);
+}
+
 std::vector<Actor> Client::sample() const
 {
     const double elapsed = FrameTicks{impl_->frameAt - impl_->predictionAt}.count();

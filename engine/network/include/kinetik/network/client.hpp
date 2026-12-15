@@ -30,6 +30,8 @@ public:
     [[nodiscard]] bool leave();
     [[nodiscard]] bool ready() const noexcept;
     [[nodiscard]] std::vector<Actor> sample() const;
+    // HUD state for sample(). Requires ready(). Borrow until the next update.
+    [[nodiscard]] const Snapshot& displaySnapshot() const;
     [[nodiscard]] bool destroyed(const core::Uuid& id) const noexcept;
     [[nodiscard]] std::uint64_t generation() const noexcept;
     // Valid until update. Sequence zero indicates no snapshot has arrived.

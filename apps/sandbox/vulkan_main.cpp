@@ -733,7 +733,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                 SDL_Delay(2);
                 continue;
             }
-            const auto& snapshot = client->latest();
+            const auto& snapshot = client->displaySnapshot();
             if (snapshot.sequence != viewSnapshot) {
                 viewSnapshot = snapshot.sequence;
                 const auto next = matchDisplay.update(snapshot, seat);

@@ -318,6 +318,14 @@ void matchTransitions()
     frame.match = Match{MatchPhase::finished, 113, 3, {1, 3}};
     frame.actors[0].participant = Participant{0, 0, 60, 2};
     require(view.accept(frame), "Early clock stop at the score limit rejected");
+    const auto beforeEnd = frame.tick - 0.25;
+    require(view.displaySnapshot(beforeEnd).match->phase == MatchPhase::playing &&
+                view.displaySnapshot(beforeEnd).match->scores[1] == 1 &&
+                view.sample(beforeEnd).front().participant->health == 100,
+            "Spectator announced the result before displaying the last elimination");
+    require(view.displaySnapshot(frame.tick).match == frame.match &&
+                view.sample(frame.tick).front().participant->health == 0,
+            "Spectator missed the result on the elimination frame");
     ++frame.sequence;
     ++frame.tick;
     rejects([](auto& bad) { --bad.match->remainingTicks; });
@@ -415,6 +423,9 @@ void matchPlayback()
     require(local.accept(death) && remote.accept(death) && local.sample(death.tick, 0.5F).front() == death.actors[0] &&
                 remote.sample(death.tick - 1).front() == frame.actors[0] && remote.sample(death.tick).front() == death.actors[0],
             "Playback interpolated through death");
+    require(local.displaySnapshot(death.tick - 1).match == death.match &&
+                remote.displaySnapshot(death.tick - 1).match == frame.match,
+            "Driver and spectator HUDs used the wrong playback clocks");
     require(local.predict({3, {1, 1, 0, 1}}) && local.sample(death.tick, 0.5F).front() == death.actors[0],
             "Dead input moved the vehicle or steering");
 
