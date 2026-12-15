@@ -16,7 +16,7 @@
 #ifdef KINETIK_NETWORK_RUNTIME
 #include "match_hud.hpp"
 #include "duel.hpp"
-#include <kinetik/game/lineup.hpp>
+#include <kinetik/game/admission.hpp>
 #include "network_scene.hpp"
 #include "vehicle_camera.hpp"
 #include <kinetik/network/client.hpp>
@@ -80,6 +80,7 @@ struct SandboxOptions {
 #ifdef KINETIK_NETWORK_RUNTIME
     std::string endpoint;
     std::filesystem::path lineupPath;
+    std::filesystem::path ticketPath;
     bool driver = false;
     bool duel = false;
     kinetik::network::NetworkId vehicle{};
@@ -94,7 +95,7 @@ SandboxOptions parseOptions(int argc, char** argv)
                            "[--quality low|medium|high|ultra] [--size WIDTHxHEIGHT] [--render-scale 50..100] [--no-validation] "
                            "[--resources <directory>] [--map <windows-client directory or .kpak> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
-                           " [--connect <ip:port> [--lineup <file>] [--driver | --vehicle <network-id> [--duel]]"
+                           " [--connect <ip:port> [--lineup <file> [--ticket <file>]] [--driver | --vehicle <network-id> [--duel]]"
                            " [--vehicle-parts <asset-uuid> | --part <instance-uuid>:<chassis-uuid>:<role> ...]]"
 #endif
                            "]";
@@ -159,6 +160,8 @@ SandboxOptions parseOptions(int argc, char** argv)
 #ifdef KINETIK_NETWORK_RUNTIME
         } else if (argument == "--lineup") {
             readPath(options.lineupPath);
+        } else if (argument == "--ticket") {
+            readPath(options.ticketPath);
         } else if (argument == "--duel" && !options.duel) {
             options.duel = true;
         } else if (argument == "--connect") {
@@ -200,6 +203,9 @@ SandboxOptions parseOptions(int argc, char** argv)
 #ifdef KINETIK_NETWORK_RUNTIME
     if ((options.driver || options.vehicle || options.vehicleParts || !options.parts.empty()) && options.endpoint.empty()) {
         throw std::runtime_error{"--driver, --vehicle, --vehicle-parts and --part require --connect"};
+    }
+    if (!options.ticketPath.empty() && (options.lineupPath.empty() || !options.vehicle)) {
+        throw std::runtime_error{"--ticket requires --lineup and --vehicle"};
     }
     if (!options.lineupPath.empty() && (options.endpoint.empty() || options.driver)) {
         throw std::runtime_error{"--lineup requires a connected vehicle or observer"};
@@ -635,7 +641,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         kinetik::network::SessionContent content;
         if (!options.lineupPath.empty()) {
             lineup = kinetik::game::loadLineup(options.lineupPath, map->manifest);
-            content.revision = lineup->sessionRevision;
+            content.revision = options.ticketPath.empty() ? lineup->sessionRevision
+                : kinetik::game::ticketProof(options.ticketPath, *lineup);
             if (seat) {
                 const auto& profile = lineup->driver(map->manifest, seat);
                 content.maxSpeed = profile.tuning.maxSpeed;

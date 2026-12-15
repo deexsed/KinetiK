@@ -1,5 +1,6 @@
 #include "driver.hpp"
 
+#include <kinetik/game/admission.hpp>
 #include <kinetik/network/client.hpp>
 #include <kinetik/network/endpoint_argument.hpp>
 #include <kinetik/serialization/kpak.hpp>
@@ -20,8 +21,9 @@ int main(int argc, char** argv) try
 {
     using namespace kinetik;
     using namespace std::chrono_literals;
-    if (argc != 4 && !(argc == 6 && network::asciiArgument(argv[4]) == "--lineup")) {
-        throw std::invalid_argument{"Usage: kinetik-bot <client-package> <ip:port> <seat> [--lineup <file>]"};
+    if (argc != 4 && !((argc == 6 || argc == 8) && network::asciiArgument(argv[4]) == "--lineup" &&
+                       (argc == 6 || network::asciiArgument(argv[6]) == "--ticket"))) {
+        throw std::invalid_argument{"Usage: kinetik-bot <client-package> <ip:port> <seat> [--lineup <file> [--ticket <file>]]"};
     }
     const auto endpoint = network::asciiArgument(argv[2]);
     const auto id = network::asciiArgument(argv[3]);
@@ -32,11 +34,12 @@ int main(int argc, char** argv) try
     const serialization::MapSource source{std::filesystem::path{argv[1]}, serialization::MapTarget::client};
     network::SessionContent content;
     game::Weapon weapon;
-    if (argc == 6) {
+    if (argc >= 6) {
         const auto lineup = game::loadLineup(argv[5], source.manifest());
         const auto& profile = lineup.driver(source.manifest(), seat);
         weapon = profile.weapon;
-        content = {lineup.sessionRevision, profile.tuning.maxSpeed};
+        const auto proof = argc == 8 ? game::ticketProof(argv[7], lineup) : lineup.sessionRevision;
+        content = {proof, profile.tuning.maxSpeed};
         std::cout << "profile=" << profile.name << " role=" << profile.role() << '\n';
     }
     bots::Driver bot{source.manifest(), source.collision(), seat, weapon};

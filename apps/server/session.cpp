@@ -81,7 +81,8 @@ public:
                 }
             }
             results_.emplace(resultDatabase);
-            matchId_ = server::newMatchId();
+            admission_ = mode->admission;
+            matchId_ = admission_ ? admission_->matchId : server::newMatchId();
             std::cout << "match_id=" << core::uuidString(matchId_) << std::endl;
         }
     }
@@ -119,6 +120,7 @@ public:
 private:
     const serialization::MapPackage& map_;
     serialization::Revision sessionRevision_{map_.revision};
+    std::optional<game::Admission> admission_;
     Roster roster_;
     physics::SimulationWorld& world_;
     std::map<NetworkId, Seat> seats_;
@@ -218,7 +220,9 @@ private:
         }
         if (it == peers_.end()) {
             const auto* hello = std::get_if<Hello>(&*message);
-            if (!hello || hello->map != map_.mapId || hello->revision != sessionRevision_) {
+            if (!hello || hello->map != map_.mapId ||
+                (admission_ && hello->seat ? !admission_->accepts(hello->seat, hello->revision)
+                                           : hello->revision != sessionRevision_)) {
                 return reject(id, "session or content mismatch");
             }
             if (hello->seat && (!seats_.contains(hello->seat) || std::ranges::any_of(peers_, [this, hello](const auto& pair) {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <kinetik/game/lineup.hpp>
+#include <kinetik/game/admission.hpp>
 #include <kinetik/physics/simulation_world.hpp>
 #include <kinetik/serialization/map_package.hpp>
 
@@ -14,6 +14,7 @@ struct MatchRules {
     kinetik::game::MatchConfig config;
     std::optional<kinetik::game::RespawnShield> shield;
     std::optional<kinetik::game::Lineup> lineup{};
+    std::optional<kinetik::game::Admission> admission{};
 };
 
 // Runs on the caller thread until a termination signal. The caller retains

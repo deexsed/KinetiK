@@ -47,6 +47,7 @@ int main(int argc, char** argv) try
 #ifdef KINETIK_NETWORK_RUNTIME
         std::filesystem::path resultDatabase;
         std::filesystem::path lineupFile;
+        std::filesystem::path admissionFile;
         std::string endpoint;
         VehicleAssignments vehicles;
         std::optional<MatchRules> mode;
@@ -69,6 +70,8 @@ int main(int argc, char** argv) try
                 resultDatabase = argv[i + 1];
             } else if (flag == "--lineup" && lineupFile.empty()) {
                 lineupFile = argv[i + 1];
+            } else if (flag == "--admission" && admissionFile.empty()) {
+                admissionFile = argv[i + 1];
             } else if (flag == "--tdm" && !mode) {
                 mode = MatchRules{kinetik::game::MatchConfig::parse(kinetik::network::asciiArgument(argv[i + 1])), {}};
             } else if (flag == "--respawn-shield" && !shield) {
@@ -99,6 +102,9 @@ int main(int argc, char** argv) try
         if (mode.has_value() == resultDatabase.empty()) {
             throw std::invalid_argument{"Specify --tdm and --result-db <local database path> together"};
         }
+        if (!admissionFile.empty() && lineupFile.empty()) {
+            throw std::invalid_argument{"--admission requires --lineup"};
+        }
         if (!lineupFile.empty() && (!mode || !vehicles.empty() || endpoint.empty())) {
             throw std::invalid_argument{"--lineup requires --tdm and --listen-test and replaces vehicle flags"};
         }
@@ -116,6 +122,9 @@ int main(int argc, char** argv) try
 #ifdef KINETIK_NETWORK_RUNTIME
             if (!lineupFile.empty()) {
                 mode->lineup = kinetik::game::loadLineup(lineupFile, map);
+                if (!admissionFile.empty()) {
+                    mode->admission = kinetik::game::loadAdmission(admissionFile, map, *mode->lineup);
+                }
                 for (const auto& [id, profile] : mode->lineup->vehicles) vehicles.emplace(id, profile.tuning);
             }
 #endif
