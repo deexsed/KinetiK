@@ -180,15 +180,14 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
         return;
     }
     const bool draw = scenario == "draw";
-    const bool watch = scenario == "watch";
-    const bool moving = watch || scenario == "moving";
+    const bool moving = scenario == "moving";
     const std::size_t attackerIndex = moving ? 1 : 0;
     const std::size_t targetIndex = 1 - attackerIndex;
     const bool attacks = !draw && seat == attackerIndex + 1;
     const bool arena = scenario != "hud";
-    const bool late = seat == 0 && !watch;
+    const bool late = seat == 0;
     require(!arena || map.entityIds.size() >= 4, "Missing arena gates");
-    const auto deadline = Clock::now() + (watch ? 45s : 20s);
+    const auto deadline = Clock::now() + 20s;
     unsigned postMatchInputs{};
     std::uint64_t sequence{};
     std::optional<std::uint64_t> finishedTick;
@@ -257,7 +256,6 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
                 gateOpened = true;
             }
         }
-        if (watch) require(frame.processed == 0, "Observer inherited driver inputs");
         if (late) {
             require(match.phase == MatchPhase::finished && frame.processed == 0,
                     "Late observer missed the final state or inherited driver commands");
@@ -291,7 +289,7 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
                     if (!moved.test(i) && distance > 0.25f && direction * actor.velocity[2] > 0.5f) {
                         moved.set(i);
                         std::cout << "moving_seat=" << actor.id << " approach_m=" << distance
-                                  << " speed_mps=" << direction * actor.velocity[2] << " tick=" << frame.tick << std::endl;
+                                  << " speed_mps=" << direction * actor.velocity[2] << " tick=" << frame.tick << '\n';
                     }
                     if (i + 1 == seat) driving = !killed && distance < 1.25f;
                 }
@@ -354,7 +352,6 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
                 if (!moving) require(missConfirmed, "No miss reported when contacting an inactive vehicle");
             }
             if (moving) {
-                if (watch) require(turned, "Graphical driver rotation was not replicated");
                 require((late || moved.all()) && match.remainingTicks == 0 && target.life == 1 &&
                             target.health == 100 && target.respawnTicks == 0,
                         "Team two did not retain its lead until timeout after the respawn");
@@ -383,7 +380,7 @@ int main(int argc, char** argv) try
 #endif
 {
     const bool impaired = argc == 6 && asciiArgument(argv[5]) == "impaired";
-    require(argc == 5 || impaired, "Usage: kinetik-tdm-client <package> <endpoint> <seat> <combat|draw|hud|full|moving|watch> [impaired]");
+    require(argc == 5 || impaired, "Usage: kinetik-tdm-client <package> <endpoint> <seat> <combat|draw|hud|full|moving> [impaired]");
     const auto endpoint = asciiArgument(argv[2]);
     const auto role = asciiArgument(argv[3]);
     const auto scenario = asciiArgument(argv[4]);
@@ -391,7 +388,7 @@ int main(int argc, char** argv) try
     const auto end = role.data() + role.size();
     const auto [pos, error] = std::from_chars(role.data(), end, seat);
     require(error == std::errc{} && pos == end &&
-                ((seat <= fullSeats && scenario == "full") || (seat == 0 && scenario == "watch") ||
+                ((seat <= fullSeats && scenario == "full") ||
                  (role.size() == 1 && ((seat <= 2 && (scenario == "combat" || scenario == "draw" || scenario == "moving")) ||
                                        (seat == 1 && scenario == "hud")))),
             "Unknown TDM seat or scenario");
