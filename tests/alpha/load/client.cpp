@@ -1,5 +1,6 @@
 #include "../../../game/bots/depot_driver.hpp"
 #include "impairment.hpp"
+#include <kinetik/game/admission.hpp>
 #include <kinetik/game/lineup.hpp>
 #include <kinetik/network/client.hpp>
 #include <kinetik/serialization/kpak.hpp>
@@ -47,10 +48,13 @@ int main(int argc, char** argv) try
     using namespace std::chrono_literals;
     const bool impaired = argc == 6 && std::string_view{argv[5]} == "impaired";
     const bool trace = impaired || (argc == 6 && std::string_view{argv[5]} == "trace");
-    if (argc != 5 && !trace) {
-        throw std::invalid_argument{"Expected depot directory, endpoint, seat, barrier and optional impaired/trace"};
+    const bool assigned = argc == 8 && std::string_view{argv[4]} == "--lineup" &&
+                          std::string_view{argv[6]} == "--ticket";
+    if (argc != 5 && !trace && !assigned) {
+        throw std::invalid_argument{"Expected <depot> <endpoint> <seat> <barrier> [impaired|trace] "
+                                    "or <client-package> <endpoint> <seat> --lineup <file> --ticket <file>"};
     }
-    const std::filesystem::path dir{argv[1]};
+    const std::filesystem::path input{argv[1]};
     const std::string_view number{argv[3]};
     const auto end = number.data() + number.size();
     network::NetworkId seat{};
@@ -58,15 +62,17 @@ int main(int argc, char** argv) try
     if (ec != std::errc{} || last != end || seat == 0 || seat > network::maxActors) {
         throw std::invalid_argument{"Invalid load-test seat"};
     }
-    const serialization::MapSource source{dir / "windows-client.kpak", serialization::MapTarget::client};
+    const serialization::MapSource source{assigned ? input : input / "windows-client.kpak",
+                                          serialization::MapTarget::client};
     const auto& map = source.manifest();
-    const auto lineup = game::loadLineup(dir / "lineup.json", map);
+    const auto lineup = game::loadLineup(assigned ? std::filesystem::path{argv[5]} : input / "lineup.json", map);
     const auto& profile = lineup.driver(map, seat);
     constexpr unsigned gates = 8;
     if (lineup.vehicles.size() != network::maxActors || map.entityIds.size() < network::maxActors + gates) {
         throw std::invalid_argument{"Incompatible depot profile"};
     }
-    network::Client client{map, argv[2], seat, {lineup.sessionRevision, profile.tuning.maxSpeed}};
+    const auto proof = assigned ? game::ticketProof(argv[7], lineup) : lineup.sessionRevision;
+    network::Client client{map, argv[2], seat, {proof, profile.tuning.maxSpeed}};
     if (impaired) network::test::enableImpairment();
     if (trace) {
         auto* utils = SteamNetworkingUtils();
@@ -114,12 +120,15 @@ int main(int argc, char** argv) try
             if (!client.leave()) throw std::runtime_error{"Missing leave confirmation"};
             std::cout << "seat=" << seat << " frames=" << frames << " broken=" << broken
                       << " distance=" << distance << " observed_ns=" << observed.count()
-                      << ' ' << diagnostics << std::endl;
+                      << ' ' << diagnostics << " result=passed" << std::endl;
             return EXIT_SUCCESS;
         }
         if (!running) {
-            // The harness publishes one barrier for all matches after warmup.
-            if (!std::filesystem::exists(argv[4])) continue;
+            // Signed games share the authoritative match clock across machines.
+            constexpr auto release = std::chrono::duration_cast<core::SimulationTicks>(365s - 61s);
+            if (assigned ? frame.match->remainingTicks > release.count() : !std::filesystem::exists(argv[4])) {
+                continue;
+            }
             running = true;
         }
         ++frames;
