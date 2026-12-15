@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="240" height="288" viewBox="0 0 240 288">
+  <title>KinetiK account ranks</title>
+  <defs>
+    <g id="shield">
+      <path d="M24 2 44 9 42 32 24 46 6 32 4 9Z" fill="#101C2B"/>
+      <path d="M24 5 41 11 39 30 24 42 9 30 7 11Z" fill="none" stroke="#547390" stroke-width="2"/>
+      <path d="M24 7 39 12 37 29 24 39Z" fill="#A8CDE9" opacity=".09"/>
+    </g>
+    <path id="chevron" d="M13 19 24 13 35 19V24L24 18 13 24Z"/>
+    <path id="lozenge" d="M24 10 33 18 24 26 15 18ZM24 15 21 18 24 21 27 18Z" fill-rule="evenodd"/>
+    <path id="star" d="M24 8 27 15 35 15 29 20 31 27 24 23 17 27 19 20 13 15 21 15Z"/>
+    <path id="wings" d="M10 13 15 14 18 22 13 20ZM38 13 33 14 30 22 35 20Z"/>
+    <g id="bronze" color="#E49971" fill="#E49971"><use xlink:href="#shield"/><use xlink:href="#chevron"/></g>
+    <g id="silver" color="#B8D4E3" fill="#B8D4E3"><use xlink:href="#shield"/><use xlink:href="#chevron" y="-3"/><use xlink:href="#chevron" y="3"/></g>
+    <g id="aqua" color="#54DAC3" fill="#54DAC3"><use xlink:href="#shield"/><use xlink:href="#lozenge"/></g>
+    <g id="azure" color="#66B9FF" fill="#66B9FF"><use xlink:href="#shield"/><use xlink:href="#lozenge"/><use xlink:href="#wings"/></g>
+    <g id="violet" color="#CF9BFF" fill="#CF9BFF"><use xlink:href="#shield"/><use xlink:href="#star"/></g>
+    <g id="gold" color="#FFCB54" fill="#FFCB54"><use xlink:href="#shield"/><use xlink:href="#wings"/><use xlink:href="#star"/></g>
+    <path id="bars1" fill="#FFFFFF" d="M22.5 29h3v3h-3Z"/>
+    <path id="bars2" fill="#FFFFFF" d="M20.5 29h3v3h-3Z M24.5 29h3v3h-3Z"/>
+    <path id="bars3" fill="#FFFFFF" d="M18.5 29h3v3h-3Z M22.5 29h3v3h-3Z M26.5 29h3v3h-3Z"/>
+    <path id="bars4" fill="#FFFFFF" d="M16.5 29h3v3h-3Z M20.5 29h3v3h-3Z M24.5 29h3v3h-3Z M28.5 29h3v3h-3Z"/>
+    <path id="bars5" fill="#FFFFFF" d="M14.5 29h3v3h-3Z M18.5 29h3v3h-3Z M22.5 29h3v3h-3Z M26.5 29h3v3h-3Z M30.5 29h3v3h-3Z"/>
+  </defs>
+  <g id="recruit" transform="translate(0 0)"><use xlink:href="#bronze"/><use xlink:href="#bars1"/></g>
+  <g id="private" transform="translate(48 0)"><use xlink:href="#bronze"/><use xlink:href="#bars2"/></g>
+  <g id="corporal" transform="translate(96 0)"><use xlink:href="#bronze"/><use xlink:href="#bars3"/></g>
+  <g id="junior_sergeant" transform="translate(144 0)"><use xlink:href="#bronze"/><use xlink:href="#bars4"/></g>
+  <g id="sergeant" transform="translate(192 0)"><use xlink:href="#bronze"/><use xlink:href="#bars5"/></g>
+  <g id="senior_sergeant" transform="translate(0 48)"><use xlink:href="#silver"/><use xlink:href="#bars1"/></g>
+  <g id="master_sergeant" transform="translate(48 48)"><use xlink:href="#silver"/><use xlink:href="#bars2"/></g>
+  <g id="warrant_officer" transform="translate(96 48)"><use xlink:href="#silver"/><use xlink:href="#bars3"/></g>
+  <g id="chief_warrant" transform="translate(144 48)"><use xlink:href="#silver"/><use xlink:href="#bars4"/></g>
+  <g id="junior_lieutenant" transform="translate(192 48)"><use xlink:href="#silver"/><use xlink:href="#bars5"/></g>
+  <g id="lieutenant" transform="translate(0 96)"><use xlink:href="#aqua"/><use xlink:href="#bars1"/></g>
+  <g id="senior_lieutenant" transform="translate(48 96)"><use xlink:href="#aqua"/><use xlink:href="#bars2"/></g>
+  <g id="captain" transform="translate(96 96)"><use xlink:href="#aqua"/><use xlink:href="#bars3"/></g>
+  <g id="major" transform="translate(144 96)"><use xlink:href="#aqua"/><use xlink:href="#bars4"/></g>
+  <g id="lieutenant_colonel" transform="translate(192 96)"><use xlink:href="#aqua"/><use xlink:href="#bars5"/></g>
+  <g id="colonel" transform="translate(0 144)"><use xlink:href="#azure"/><use xlink:href="#bars1"/></g>
+  <g id="brigadier" transform="translate(48 144)"><use xlink:href="#azure"/><use xlink:href="#bars2"/></g>
+  <g id="major_general" transform="translate(96 144)"><use xlink:href="#azure"/><use xlink:href="#bars3"/></g>
+  <g id="lieutenant_general" transform="translate(144 144)"><use xlink:href="#azure"/><use xlink:href="#bars4"/></g>
+  <g id="general" transform="translate(192 144)"><use xlink:href="#azure"/><use xlink:href="#bars5"/></g>
+  <g id="field_marshal" transform="translate(0 192)"><use xlink:href="#violet"/><use xlink:href="#bars1"/></g>
+  <g id="marshal" transform="translate(48 192)"><use xlink:href="#violet"/><use xlink:href="#bars2"/></g>
+  <g id="commander" transform="translate(96 192)"><use xlink:href="#violet"/><use xlink:href="#bars3"/></g>
+  <g id="high_commander" transform="translate(144 192)"><use xlink:href="#violet"/><use xlink:href="#bars4"/></g>
+  <g id="strategist" transform="translate(192 192)"><use xlink:href="#violet"/><use xlink:href="#bars5"/></g>
+  <g id="grand_strategist" transform="translate(0 240)"><use xlink:href="#gold"/><use xlink:href="#bars1"/></g>
+  <g id="vanguard" transform="translate(48 240)"><use xlink:href="#gold"/><use xlink:href="#bars2"/></g>
+  <g id="champion" transform="translate(96 240)"><use xlink:href="#gold"/><use xlink:href="#bars3"/></g>
+  <g id="hero" transform="translate(144 240)"><use xlink:href="#gold"/><use xlink:href="#bars4"/></g>
+  <g id="legend" transform="translate(192 240)"><use xlink:href="#gold"/><use xlink:href="#bars5"/></g>
+</svg>
