@@ -99,6 +99,12 @@ struct Match {
     std::uint16_t scoreLimit{};
     std::array<std::uint16_t, 2> scores{};
     ContactFeedback feedback{}; // Recipient's contact result during play.
+    bool shielded{}; // Private, active driver only. Includes guard and respawn protection.
+    bool equipped{}; // The recipient's equipment effect is active.
+    [[nodiscard]] bool hasPrivateStatus() const noexcept
+    {
+        return feedback != ContactFeedback::none || shielded || equipped;
+    }
     bool operator==(const Match&) const = default;
 };
 

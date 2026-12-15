@@ -348,9 +348,19 @@ void feedbackRecipients()
     --frame.match->remainingTicks;
     frame.match->feedback = ContactFeedback::miss;
     require(!observer.accept(frame), "Observer accepted private feedback");
+    frame.match->feedback = ContactFeedback::none;
+    frame.match->shielded = true;
+    require(!observer.accept(frame), "Observer accepted a private shield");
+    frame.match->shielded = false;
+    frame.match->equipped = true;
+    require(!observer.accept(frame), "Observer accepted private equipment");
+    frame.match->shielded = true;
+    frame.match->feedback = ContactFeedback::miss;
+    require(!observer.accept(frame), "Observer accepted combined private status");
     frame.processed = 1;
     require(driver.accept(frame), "Active driver lost feedback");
     frame.match->feedback = ContactFeedback::none;
+    frame.match->shielded = frame.match->equipped = false;
     frame.processed = 0;
     require(observer.accept(frame), "Rejected feedback advanced observer history");
 
@@ -360,6 +370,12 @@ void feedbackRecipients()
     ++frame.match->scores[1];
     frame.actors.front().participant = Participant{0, 0, 59};
     frame.processed = 1;
+    frame.match->equipped = true;
+    require(!driver.accept(frame), "Inactive driver accepted stale equipment");
+    frame.match->equipped = false;
+    frame.match->shielded = true;
+    require(!driver.accept(frame), "Inactive driver accepted stale protection");
+    frame.match->shielded = false;
     frame.match->feedback = ContactFeedback::miss;
     require(!driver.accept(frame), "Inactive driver accepted stale feedback");
     frame.match->feedback = ContactFeedback::none;

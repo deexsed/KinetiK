@@ -197,7 +197,7 @@ bool Presentation::accept(const Snapshot& snapshot)
         return false;
     }
     const auto* local = controlled_ ? findActor(snapshot, controlled_) : nullptr;
-    if (snapshot.match && snapshot.match->feedback != ContactFeedback::none &&
+    if (snapshot.match && snapshot.match->hasPrivateStatus() &&
         (!local || !hasControl(snapshot, *local))) {
         return false;
     }

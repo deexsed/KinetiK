@@ -35,6 +35,7 @@ void hudLayout()
         MatchView{playing, {45, 85}, 120, 1, 0, 1, 0, network::ContactFeedback::segment},
         MatchView{playing, {0, 0}, 1000, 3600, 1, 100, 0, network::ContactFeedback::miss},
         MatchView{playing, {1, 0}, 1000, 3599, 1, 50, 0, network::ContactFeedback::hit},
+        MatchView{playing, {999, 998}, 1000, 3599, 1, 100, 0, network::ContactFeedback::segment, false, true, true},
         MatchView{playing, {1, 2}, 5, 59, std::nullopt},
         spectatorWin,
         MatchView{finished, {1, 2}, 5, 0, 0},
@@ -94,6 +95,10 @@ void hudLayout()
     checkLine(spectatorWin, 64, 64, 52, "SCORE");
     checkLine({finished, {0, 0}, 2, 0, 0}, 183, 103, 91, "TIME UP");
     checkLine({playing, {0, 0}, 2, 30, 0, 100, 0, network::ContactFeedback::miss}, 64, 64, 38, "MISS");
+    const MatchView protectedDriver{playing, {0, 0}, 2, 30, 0, 100, 0, network::ContactFeedback::hit, false, true, true};
+    checkLine(protectedDriver, 64, 64, 52, "T1 100 S G");
+    checkLine(protectedDriver, 64, 64, 38, "HIT");
+    checkLine(protectedDriver, 184, 104, 66, "SHIELD / GEAR");
 }
 
 void matchHud()
@@ -124,6 +129,18 @@ void matchHud()
     const auto hit = display.update(snapshot, 5).value();
     require(hit.feedback == network::ContactFeedback::hit && sandbox::matchTitle(hit).ends_with(" | HIT"),
             "Driver lost authoritative hit confirmation");
+    snapshot.match->equipped = true;
+    require(sandbox::matchTitle(display.update(snapshot, 5).value()).ends_with(" | GEAR | HIT"),
+            "Equipment disappeared during contact feedback");
+    snapshot.match->shielded = true;
+    require(sandbox::matchTitle(display.update(snapshot, 5).value()).ends_with(" | SHIELD / GEAR | HIT"),
+            "Combined effects did not reach the driver");
+    snapshot.match->equipped = false;
+    require(sandbox::matchTitle(display.update(snapshot, 5).value()).ends_with(" | SHIELD | HIT"),
+            "Expired equipment remained visible");
+    snapshot.match->shielded = false;
+    require(display.update(snapshot, 5) == hit, "Expired shield remained visible");
+    snapshot.match->shielded = snapshot.match->equipped = true;
     const auto observer = display.update(snapshot, 0).value();
     require(observer == sandbox::MatchView{playing, {2, 4}, 5, 62, std::nullopt} &&
                 display.update(snapshot, 9) == observer && sandbox::matchTitle(observer) ==
@@ -132,7 +149,8 @@ void matchHud()
     snapshot.actors.back().participant = network::Participant{1, 0, 1};
     snapshot.match->remainingTicks = 1;
     const auto dead = display.update(snapshot, 5).value();
-    require(dead.feedback == network::ContactFeedback::none && dead.seconds == 1 && dead.respawnSeconds == 1 && sandbox::matchTitle(dead) ==
+    require(!dead.shielded && !dead.equipped && dead.feedback == network::ContactFeedback::none &&
+            dead.seconds == 1 && dead.respawnSeconds == 1 && sandbox::matchTitle(dead) ==
                 "KinetiK - TDM | Team 1 2 - 4 Team 2 (limit 5) | 0:01 | You: Team 2 | HP 0 | Respawn in 1s",
             "A pending sub-second timeout was shown as zero or the respawn state was lost");
     snapshot.tick += 3;
@@ -149,6 +167,7 @@ void matchHud()
     require(display.update(snapshot, 5)->waitingForSpawn, "Second blocked spawn was not detected");
     snapshot.actors.back().participant = network::Participant{1, 100, 0, 2};
     snapshot.match->feedback = network::ContactFeedback::none;
+    snapshot.match->shielded = snapshot.match->equipped = false;
     snapshot.tick += 3;
     const auto alive = display.update(snapshot, 5).value();
     require(!alive.waitingForSpawn && alive.health == 100 && !alive.respawnSeconds,

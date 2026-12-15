@@ -89,6 +89,9 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
                 canvas.text(center, h - 26, 1, status, white);
             }
             auto label = view.team ? std::format("T{} HP {}", *view.team + 1, view.health) : "SPECTATOR";
+            if (const auto effects = effectLabel(view, true); view.team && !effects.empty()) {
+                label = std::format("T{} {} {}", *view.team + 1, view.health, effects);
+            }
             if (view.phase == MatchPhase::finished) label = finishReason(view, true);
             canvas.rect(center - 31, h - 15, 62, 13, panel);
             canvas.text(center, h - 12, 1, label, muted);
@@ -137,6 +140,10 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
         const int x = center - 52 * u;
         const int y = h - 26 * u;
         const auto color = view.health <= 25 ? danger : teamColors[*view.team];
+        if (const auto effects = effectLabel(view); !effects.empty()) {
+            canvas.rect(x + 10 * u, y - 15 * u, 84 * u, 13 * u, inset);
+            canvas.text(center, y - 12 * u, u, effects, white);
+        }
         canvas.rect(x, y, 104 * u, 20 * u, panel);
         canvas.text(x + 22 * u, y + 3 * u, u, std::format("TEAM {}", *view.team + 1), teamColors[*view.team]);
         canvas.text(x + 81 * u, y + 3 * u, u, std::format("{} HP", view.health), white);

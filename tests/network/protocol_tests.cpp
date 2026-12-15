@@ -85,6 +85,7 @@ void handshake()
     badByte(wire, 0, 0);
     badByte(wire, 4, 4);
     badByte(wire, 4, 5);
+    badByte(wire, 4, 6);
     badByte(wire, 5, 255);
     badByte(wire, 6, 0);
     badByte(wire, 22, 0);
@@ -100,7 +101,7 @@ void inputs()
 {
     const auto wire = check(Input{{{1, {-0.5F, 1, 0, 0, true}, 1'000}, {2, {1.0F, 0, 0.5F, -1}, 0}}}, false);
     constexpr unsigned char expected[]{
-        'K', 'N', 'E', 'T', 6, 4, 2,
+        'K', 'N', 'E', 'T', 7, 4, 2,
         1, 0, 0, 0, 0, 0, 0, 0xbf, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 0xd1, 0x07,
         2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x3f, 0, 0, 0x80, 0xbf, 0, 0};
     require(std::ranges::equal(wire, std::as_bytes(std::span{expected})), "Nonportable input encoding");
@@ -199,6 +200,8 @@ void matchSnapshots()
             waiting[37] == std::byte{0x03} && waiting[38] == std::byte{0xE8} && waiting[39] == std::byte{0x03},
             "Incorrect match header layout");
     badByte(waiting, 37, 0x43); // Waiting has no contact feedback.
+    badByte(waiting, 37, 0x07);
+    badByte(waiting, 37, 0x0B);
     badByte(waiting, 40, 1); // Waiting scores must be zero.
     badByte(waiting, 108, 101); // Waiting vehicles must be healthy.
     badByte(waiting, 152, 1); // A match requires both teams.
@@ -217,6 +220,8 @@ void matchSnapshots()
     rejects([](auto& value) { value.match->remainingTicks = 59; });
     rejects([](auto& value) { value.match->remainingTicks = 216'001; });
     rejects([](auto& value) { value.match->feedback = ContactFeedback::miss; });
+    rejects([](auto& value) { value.match->shielded = true; });
+    rejects([](auto& value) { value.match->equipped = true; });
     rejects([](auto& value) { value.actors[0].participant.reset(); });
     rejects([](auto& value) { value.actors[0].vehicle.reset(); });
     rejects([](auto& value) { value.actors[0].participant->team = 2; });
@@ -235,17 +240,22 @@ void matchSnapshots()
     badByte(playing, 174, 0); // Zero status has no representation.
     badByte(playing, 35, 0); // A playing match cannot have expired time.
     badByte(playing, 4, 5); // KNET 5 does not carry contact feedback.
-    for (const auto reserved : {0x04, 0x08, 0x10, 0x20}) {
+    badByte(playing, 4, 6); // KNET 6 does not carry active effect flags.
+    for (const auto reserved : {0x10, 0x20}) {
         badByte(playing, 37, static_cast<unsigned char>(0x80 | reserved));
     }
     auto feedbackFrame = frame;
     feedbackFrame.match->remainingTicks = 216'000;
-    for (const auto feedback : {ContactFeedback::miss, ContactFeedback::hit, ContactFeedback::segment}) {
+    for (const auto feedback : {ContactFeedback::none, ContactFeedback::miss, ContactFeedback::hit, ContactFeedback::segment}) {
         feedbackFrame.match->feedback = feedback;
-        const auto packed = check(feedbackFrame, false);
-        const auto highByte = static_cast<std::byte>(0x03u | (static_cast<unsigned>(feedback) << 6));
-        require(packed[35] == std::byte{0xC0} && packed[36] == std::byte{0x4B} && packed[37] == highByte,
-                "Contact feedback changed the clock layout");
+        for (unsigned flags = 0; flags < 4; ++flags) {
+            feedbackFrame.match->shielded = (flags & 1u) != 0;
+            feedbackFrame.match->equipped = (flags & 2u) != 0;
+            const auto packed = check(feedbackFrame, false);
+            const auto highByte = static_cast<std::byte>(0x03u | (flags << 2) | (static_cast<unsigned>(feedback) << 6));
+            require(packed[35] == std::byte{0xC0} && packed[36] == std::byte{0x4B} && packed[37] == highByte,
+                    "Private effects or contact feedback changed the clock layout");
+        }
     }
     rejects([](auto& value) { value.match->feedback = static_cast<ContactFeedback>(4); });
     rejects([](auto& value) { value.actors[0].participant->respawnTicks = 0; });
@@ -262,6 +272,8 @@ void matchSnapshots()
     badByte(finished, 35, 0); // A score-limit win stops the clock before its last decrement.
     rejects([](auto& value) { value.match->remainingTicks = 0; });
     badByte(finished, 37, 0x80); // Finished has no contact feedback.
+    badByte(finished, 37, 0x04);
+    badByte(finished, 37, 0x08);
     rejects([](auto& value) { value.match->feedback = ContactFeedback::hit; });
     rejects([](auto& value) {
         value.actors[0].participant = Participant{0, 100, 0, 3}; // Respawns cannot reach the score limit.
@@ -306,7 +318,9 @@ void matchSnapshots()
     frame.match->phase = MatchPhase::playing;
     frame.match->remainingTicks = 216'000;
     frame.match->feedback = ContactFeedback::segment;
-    require(check(frame, false).size() == 1100, "Contact feedback exceeded the datagram budget");
+    frame.match->shielded = true;
+    frame.match->equipped = true;
+    require(check(frame, false).size() == 1100, "Private status exceeded the datagram budget");
 }
 
 void destruction()

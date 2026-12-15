@@ -24,6 +24,8 @@ struct MatchView {
     unsigned respawnSeconds{};
     network::ContactFeedback feedback{};
     bool waitingForSpawn{};
+    bool shielded{};
+    bool equipped{};
 
     bool operator==(const MatchView&) const = default;
 };
@@ -64,6 +66,8 @@ inline std::optional<MatchView> MatchDisplay::update(const network::Snapshot& sn
             if (match.phase == network::MatchPhase::playing) {
                 if (local.health) {
                     view.feedback = match.feedback;
+                    view.shielded = match.shielded;
+                    view.equipped = match.equipped;
                 } else {
                     // A single tick can be the last countdown tick or a failed spawn.
                     // Only a later snapshot of the same life can distinguish them.
@@ -77,6 +81,14 @@ inline std::optional<MatchView> MatchDisplay::update(const network::Snapshot& sn
         }
     }
     return view;
+}
+
+[[nodiscard]] inline std::string_view effectLabel(const MatchView& view, bool compact = false)
+{
+    if (view.shielded && view.equipped) return compact ? "S G" : "SHIELD / GEAR";
+    if (view.shielded) return compact ? "S" : "SHIELD";
+    if (view.equipped) return compact ? "G" : "GEAR";
+    return {};
 }
 
 [[nodiscard]] inline std::string_view contactLabel(network::ContactFeedback feedback)
@@ -128,6 +140,10 @@ inline std::optional<MatchView> MatchDisplay::update(const network::Snapshot& sn
         } else if (view.respawnSeconds > 0) {
             title += std::format(" | Respawn in {}s", view.respawnSeconds);
         }
+    }
+    if (const auto effects = effectLabel(view); !effects.empty()) {
+        title += " | ";
+        title += effects;
     }
     if (const auto cue = contactLabel(view.feedback); !cue.empty()) {
         title += " | ";

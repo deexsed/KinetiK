@@ -14,7 +14,7 @@
 namespace kinetik::network {
 namespace {
 
-constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{6}};
+constexpr std::array prefix{std::byte{'K'}, std::byte{'N'}, std::byte{'E'}, std::byte{'T'}, std::byte{7}};
 enum class Kind : std::uint8_t {
     hello = 1, welcome = 2, ready = 3, input = 4, snapshot = 5, destruction = 6, leave = 7
 };
@@ -36,11 +36,13 @@ constexpr auto maxHealth = 100u;
 constexpr auto maxLife = 999u;
 constexpr auto maxInputEpoch = maxLife + 1u;
 constexpr std::uint32_t maxRemainingTicks = 216'000;
-// The 24-bit clock field reserves bits 18–21 and carries contact feedback in bits 22–23.
+// The 24-bit clock packs two effect flags and contact feedback without growing a full snapshot.
 constexpr std::uint32_t ticksMask = (1u << 18) - 1;
+constexpr std::uint32_t shieldMask = 1u << 18;
+constexpr std::uint32_t equipmentMask = 1u << 19;
 constexpr auto feedbackShift = 22;
 constexpr std::uint32_t feedbackMask = 0b11u << feedbackShift;
-constexpr std::uint32_t reservedClockMask = 0xff'ffffu & ~(ticksMask | feedbackMask);
+constexpr std::uint32_t reservedClockMask = 0xff'ffffu & ~(ticksMask | shieldMask | equipmentMask | feedbackMask);
 constexpr std::uint32_t maxRespawnTicks = 36'000;
 constexpr std::size_t snapshotFields = 8 + 8 + 4 + 8 + 1;
 constexpr std::size_t largestSnapshot = headerBytes + snapshotFields + matchBytes +
@@ -85,7 +87,7 @@ bool validMatch(const Match& match)
     const auto [first, second] = match.scores;
     if (match.remainingTicks > maxRemainingTicks || match.scoreLimit == 0 || match.scoreLimit > 1'000 ||
         match.feedback > ContactFeedback::segment ||
-        (match.phase != MatchPhase::playing && match.feedback != ContactFeedback::none) ||
+        (match.phase != MatchPhase::playing && match.hasPrivateStatus()) ||
         first > match.scoreLimit || second > match.scoreLimit || (first == match.scoreLimit && second == match.scoreLimit)) {
         return false;
     }
@@ -300,7 +302,9 @@ std::vector<std::byte> encode(const Message& message)
             writer.byte(static_cast<std::uint8_t>((phase << phaseShift) | value.actors.size()));
             if (value.match) {
                 const auto& match = *value.match;
-                const auto clock = match.remainingTicks | (static_cast<std::uint32_t>(match.feedback) << feedbackShift);
+                const auto clock = match.remainingTicks | (match.shielded ? shieldMask : 0u) |
+                                   (match.equipped ? equipmentMask : 0u) |
+                                   (static_cast<std::uint32_t>(match.feedback) << feedbackShift);
                 writer.integer(static_cast<std::uint16_t>(clock));
                 writer.byte(static_cast<std::uint8_t>(clock >> 16));
                 writer.integer(match.scoreLimit);
@@ -446,7 +450,8 @@ std::optional<Message> decode(std::span<const std::byte> bytes)
             snapshot.match = Match{static_cast<MatchPhase>(phase - 1), clock & ticksMask,
                                    reader.integer<std::uint16_t>(),
                                    {reader.integer<std::uint16_t>(), reader.integer<std::uint16_t>()},
-                                   static_cast<ContactFeedback>(clock >> feedbackShift)};
+                                   static_cast<ContactFeedback>(clock >> feedbackShift),
+                                   (clock & shieldMask) != 0, (clock & equipmentMask) != 0};
         }
         const auto maxActorBytes = actorBytes + vehicleBytes + (snapshot.match ? participantBytes : 0);
         if (count > maxActors || reader.bytes.size() < count * actorBytes ||
