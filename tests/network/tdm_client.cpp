@@ -52,6 +52,11 @@ void runBots(const serialization::MapPackage& map, Client& client, bool late)
 {
     constexpr auto duration = 30 * second;
     require(map.entityIds.size() >= 5, "Missing vehicles, gates or floor in bot arena");
+    const auto central = std::ranges::find(map.bodies, map.entityIds[2], &serialization::MapBody::entityId);
+    require(central != map.bodies.end() && central->motion == world::MotionType::staticBody,
+            "Missing static obstacle in bot arena");
+    const bool solid = !central->segment;
+    float lateralTravel{};
     const auto deadline = Clock::now() + (late ? 10s : 40s);
     std::uint64_t sequence{};
     std::optional<std::uint64_t> finishedTick;
@@ -78,7 +83,7 @@ void runBots(const serialization::MapPackage& map, Client& client, bool late)
         scores = match.scores;
 
         const bool gate = client.destroyed(map.entityIds[2]);
-        require(frame.generation == (gate ? 1u : 0u) && !client.destroyed(map.entityIds[3]) &&
+        require((!solid || !gate) && frame.generation == (gate ? 1u : 0u) && !client.destroyed(map.entityIds[3]) &&
                     !client.destroyed(map.entityIds[4]),
                 "Bot arena destruction state does not match the central gate");
         for (std::size_t i = 0; i < frame.actors.size(); ++i) {
@@ -90,10 +95,12 @@ void runBots(const serialization::MapPackage& map, Client& client, bool late)
             const auto& bot = *actor.participant;
             const auto deaths = scores[1 - i];
             const auto down = bot.health == 0;
-            require((bot.health == 100 || (gate && (bot.health == 50 || down))) && deaths == bot.life + down &&
+            require((bot.health == 100 || ((solid || gate) && (bot.health == 50 || down))) &&
+                        deaths == bot.life + down &&
                         (down ? bot.respawnTicks > 0 && bot.respawnTicks <= second : bot.respawnTicks == 0),
                     "Bot health, score and respawn state disagree");
             if (match.phase == MatchPhase::playing) {
+                lateralTravel = std::max(lateralTravel, std::abs(actor.position[0]));
                 const float spawnZ = i == 0 ? 7.f : -7.f;
                 if (std::hypot(actor.position[0], actor.position[2] - spawnZ) > 0.25f &&
                     std::hypot(actor.velocity[0], actor.velocity[2]) > 0.5f) {
@@ -123,10 +130,11 @@ void runBots(const serialization::MapPackage& map, Client& client, bool late)
             continue;
         }
         require(match.phase == MatchPhase::finished && remaining > 0 && std::max(scores[0], scores[1]) == 3 &&
-                    std::min(scores[0], scores[1]) < 3 && gate,
-                "Bot match did not reach its score limit after clearing the gate");
+                    std::min(scores[0], scores[1]) < 3 && (solid || gate),
+                "Bot match did not reach its score limit after navigating the barrier");
         if (!late) {
             require(waiting && playing, "Bot observer missed a match phase");
+            require(!solid || lateralTravel > 2.f, "Neither bot travelled past the edge of the four-metre wall");
             require(moved[0], "Tracked bot did not leave its spawn");
             require(moved[1], "Wheeled bot did not leave its spawn");
             require(damaged, "Bot observer missed the first health loss");
@@ -142,6 +150,7 @@ void runBots(const serialization::MapPackage& map, Client& client, bool late)
             require(match == *finalMatch && players == finalPlayers, "Finished bot match state changed");
         }
         if (frame.tick - *finishedTick >= second) {
+            if (!late) std::cout << "max_lateral_m=" << lateralTravel << '\n';
             std::cout << "bots_moved=" << moved.count() << '\n';
             for (std::size_t i = 0; i < players.size(); ++i) {
                 const auto& bot = players[i];

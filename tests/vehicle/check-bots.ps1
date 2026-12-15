@@ -4,6 +4,7 @@ param(
     [string] $BuildDirectory,
     [ValidateRange(1, 65535)]
     [int] $Port = 28945,
+    [switch] $SolidBarrier,
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '../../temp/phase12/bots')
 )
 
@@ -15,7 +16,8 @@ $forge = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'tools/forge/map/
 $invalid = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'engine/network/kinetik-invalid-client.exe')).Path
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $stage = [IO.Directory]::CreateDirectory((Join-Path $output "Матч ботов $([guid]::NewGuid().ToString('N'))")).FullName
-$packages = New-TeamMatchPackage $forge $stage -Moving -SpawnWalls
+$packages = New-TeamMatchPackage $forge $stage -Moving -SpawnWalls -SolidBarrier:$SolidBarrier
+$expectedGeneration = [int] (!$SolidBarrier)
 
 Invoke-NetworkSession $BuildDirectory $packages $stage $Port '' $false -ClientFile 'kinetik-tdm-client.exe' `
     -ServerOptions ($fleet + @('--tdm', '30,3,1')) -Scenario {
@@ -73,7 +75,7 @@ Invoke-NetworkSession $BuildDirectory $packages $stage $Port '' $false -ClientFi
         foreach ($peer in $watcher, $observer) {
             $result = Read-SessionOutput $peer
             if (!$result.Contains("score=$score ") -or
-                !$result.Contains("remaining_ticks=$($record.remainingTicks) generation=1 ")) {
+                !$result.Contains("remaining_ticks=$($record.remainingTicks) generation=$expectedGeneration ")) {
                 throw "$($peer.Role) disagrees with the final bot match score, clock or destruction state"
             }
             foreach ($bot in $record.players) {
@@ -82,6 +84,7 @@ Invoke-NetworkSession $BuildDirectory $packages $stage $Port '' $false -ClientFi
                 }
             }
         }
+        $summary.SolidBarrier = $SolidBarrier.IsPresent
         $summary.MatchId = $record.matchId
         $summary.FinalScore = $score
         $summary.EndReason = $record.endReason

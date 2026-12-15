@@ -32,8 +32,8 @@ function Start-FleetDrivers {
 }
 
 function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFixture, [switch] $BlockedSpawn,
-                              [switch] $FullRoster, [switch] $Moving, [switch] $SpawnWalls) {
-    if ($SpawnWalls -and !$Moving) { throw 'Spawn walls require the moving arena' }
+                              [switch] $FullRoster, [switch] $Moving, [switch] $SpawnWalls, [switch] $SolidBarrier) {
+    if (($SpawnWalls -or $SolidBarrier) -and !$Moving) { throw 'Walls require the moving arena' }
     if ($FullRoster -and ($HudFixture -or $BlockedSpawn)) { throw 'Full roster requires the gate arena' }
     if ($Moving -and ($FullRoster -or $HudFixture -or $BlockedSpawn)) { throw 'Moving match requires its own arena' }
     $source = Join-Path $stage 'Арена.scene.json'
@@ -75,6 +75,12 @@ function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFix
         # The second gate stays outside the interaction area for the entire match.
         $scene.entities[2].components[0].scale[2] = 0.1
         $scene.entities[3].components[0].position = @(7, 1, -24)
+    }
+    if ($SolidBarrier) {
+        $barrier = $scene.entities[2]
+        $barrier.components = @($barrier.components | Where-Object type -ne 'kinetik.destructible_segment')
+        $barrier.components += $scene.entities[4].components | Where-Object type -eq 'kinetik.rigid_body'
+        $barrier.components[0].scale = @(4, 2, 1)
     }
     if ($SpawnWalls) {
         # A 10 cm physical gap behind each chassis is inside its conservative
