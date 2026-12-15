@@ -138,6 +138,42 @@ struct Lobby {
     std::wstring message;
     std::optional<client::Match> match;
     std::string matchId;
+    Json shop;
+    struct Cosmetic {
+        int control;
+        const char* id;
+        const wchar_t* name;
+    };
+    static constexpr std::array cosmetics{Cosmetic{ID_PAINT,"paint.cobalt",L"Кобальт"},
+                                          Cosmetic{ID_TRAIL,"trail.spark",L"Искры"}};
+    struct Offer {
+        const char* route{};
+        Json request;
+        std::wstring label;
+    };
+    Offer offer(const Cosmetic& cosmetic) const
+    {
+        const std::wstring name=cosmetic.name;
+        if (token.empty() || shop.empty()) return {nullptr,{},name};
+        const auto drive=SendDlgItemMessageW(window,ID_CHASSIS,CB_GETCURSEL,0,0)==1 ? "wheeled" : "tracked";
+        for (const auto& item : shop.at("items")) {
+            if (item.at("id")!=cosmetic.id) continue;
+            const auto& state=item.at("state");
+            if (state=="owned" || state=="equipped") {
+                const auto slot=item.at("kind").get<std::string>();
+                if (shop.at("loadouts").at(drive).value(slot,"") == item.at("content").get<std::string>())
+                    return {"/v1/unequip",{{"drive",drive},{"slot",slot}},L"Снять · "+name};
+                return {"/v1/equip",{{"drive",drive},{"item",cosmetic.id}},L"Применить · "+name};
+            }
+            for (const auto& entry : shop.at("offers")) {
+                if (entry.at("id")!=cosmetic.id || entry.at("currency")!="credits") continue;
+                const auto price=entry.at("price").get<std::int64_t>();
+                return {entry.at("reasons").empty()?"/v1/buy":nullptr,{{"offer",cosmetic.id}},
+                        std::format(L"{} · {} Credits",name,price)};
+            }
+        }
+        return {nullptr,{},name};
+    }
     bool busy{}, searching{}, closing{};
     explicit Lobby(const fs::path& folder) : root{folder},api{folder} {}
     ~Lobby()
@@ -151,7 +187,12 @@ struct Lobby {
     {
         const bool login = token.empty() && !busy;
         for (int id : {ID_NAME,ID_PASSWORD,ID_SIGNIN,ID_SIGNUP}) EnableWindow(GetDlgItem(window,id),login);
-        for (int id : {ID_MAP,ID_JOIN,ID_RELOAD}) EnableWindow(GetDlgItem(window,id),!token.empty() && !busy);
+        for (int id : {ID_MAP,ID_JOIN,ID_RELOAD,ID_CHASSIS}) EnableWindow(GetDlgItem(window,id),!token.empty() && !busy);
+        for (const auto& item : cosmetics) {
+            const auto current=offer(item);
+            SetDlgItemTextW(window,item.control,current.label.c_str());
+            EnableWindow(GetDlgItem(window,item.control),!busy && current.route);
+        }
         ShowWindow(GetDlgItem(window,ID_JOIN),searching ? SW_HIDE : SW_SHOW);
         ShowWindow(GetDlgItem(window,ID_CANCEL_QUEUE),searching ? SW_SHOW : SW_HIDE);
         EnableWindow(GetDlgItem(window,ID_REPORT),!busy);
@@ -163,10 +204,22 @@ struct Lobby {
     void refresh()
     {
         const auto data=api.post("/v1/profile",Json::object(),token);
+        shop=data.at("shop");
         profile=std::format(L"{}   /   {}   ·   {} XP   ·   {} Credits",
             wide(data.at("nickname").get<std::string>()),
             wide(data.at("progress").at("name").at("ru").get<std::string>()),
             data.at("progress").at("xp").get<std::int64_t>(),data.at("wallet").at("credits").get<std::int64_t>());
+        if (matchId.empty()) return;
+        message=L"Матч завершён. Итог обрабатывается.";
+        for (const auto& reward : data.at("progress").at("history")) {
+            if (reward.at("matchId")!=matchId) continue;
+            const auto& reason=reward.at("reason");
+            if (reason=="inactive") message=L"Матч завершён. Без урона или победы награда не начисляется.";
+            else if (reason=="daily_limit") message=L"Матч завершён. Достигнут дневной лимит наград.";
+            else message=std::format(L"Матч завершён. +{} XP и +{} Credits за игру.",
+                reward.at("xp").get<int>(),reward.at("credits").get<int>());
+            break;
+        }
     }
 
     void search(std::stop_token stop, const std::string& map)
@@ -245,8 +298,10 @@ struct Lobby {
                 } catch (...) { /* Optional diagnostics must not prevent a profile refresh. */ }
             }
             refresh();
-            message=report.finished ? L"Матч завершён. Награды появятся после обработки итога." :
-                                      L"Матч прерван. Проверьте соединение и версию игры.";
+            if (!report.finished) {
+                matchId.clear();
+                message=L"Матч прерван. Проверьте соединение и версию игры.";
+            }
         });
     }
 
@@ -265,7 +320,30 @@ struct Lobby {
         if (id==IDCANCEL) { close(); return; }
         if (id==ID_CANCEL_QUEUE) { if (searching) worker.request_stop(); return; }
         if (busy) return;
+        if (id==ID_CHASSIS) { controls(); return; }
+        for (const auto& item : cosmetics) {
+            if (id!=item.control) continue;
+            auto operation=offer(item);
+            if (!operation.route) return;
+            if (std::string_view{operation.route}=="/v1/buy" &&
+                MessageBoxW(window,operation.label.c_str(),L"Купить за Credits?",MB_YESNO|MB_DEFBUTTON2)!=IDYES) return;
+            GUID key{};
+            if (FAILED(CoCreateGuid(&key))) throw std::runtime_error{"Operation ID"};
+            wchar_t text[39]{};
+            if (!StringFromGUID2(key,text,39)) throw std::runtime_error{"Operation ID"};
+            auto uuid=utf8({text+1,36});
+            std::ranges::transform(uuid,uuid.begin(),[](char c){return c>='A' && c<='F'?char(c+32):c;});
+            operation.request["key"]=uuid;
+            start(L"Сохраняем…",false,[this,op=std::move(operation)](std::stop_token) {
+                const auto result=api.post(op.route,op.request,token);
+                refresh();
+                message=result.at("ok").get<bool>()?L"Изменения сохранены.":L"Операция недоступна. Профиль обновлён.";
+            });
+            return;
+        }
         if (id==ID_SIGNUP || id==ID_SIGNIN) {
+            matchId.clear();
+            shop.clear();
             const auto read=[this](int field) {
                 std::array<wchar_t,258> buf{};
                 const auto length=GetDlgItemTextW(window,field,buf.data(),static_cast<int>(buf.size()));
@@ -317,6 +395,9 @@ INT_PTR CALLBACK dialog(HWND window,UINT event,WPARAM w,LPARAM l) try
             SendDlgItemMessageW(window,ID_MAP,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name.c_str()));
         }
         SendDlgItemMessageW(window,ID_MAP,CB_SETCURSEL,0,0);
+        for (const auto name : {L"Гусеничная",L"Колёсная"})
+            SendDlgItemMessageW(window,ID_CHASSIS,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
+        SendDlgItemMessageW(window,ID_CHASSIS,CB_SETCURSEL,0,0);
         for (int field : {ID_PASSWORD,ID_NAME}) SendDlgItemMessageW(window,field,EM_SETLIMITTEXT,257,0);
         lobby.controls();
         return TRUE;
@@ -331,7 +412,9 @@ INT_PTR CALLBACK dialog(HWND window,UINT event,WPARAM w,LPARAM l) try
         return reinterpret_cast<INT_PTR>(lobby->brush);
     }
     case WM_CLOSE: lobby->close(); return TRUE;
-    case WM_COMMAND: lobby->command(LOWORD(w)); return TRUE;
+    case WM_COMMAND:
+        if (LOWORD(w)==ID_CHASSIS && HIWORD(w)!=CBN_SELCHANGE) return FALSE;
+        lobby->command(LOWORD(w)); return TRUE;
     case responseMessage: if(lobby->busy) lobby->completed(); return TRUE;
     }
     return FALSE;

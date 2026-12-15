@@ -14,3 +14,6 @@
 #define ID_CONTROLS 113
 #define ID_CANCEL_QUEUE 114
 #define ID_RELOAD 115
+#define ID_CHASSIS 116
+#define ID_PAINT 117
+#define ID_TRAIL 118

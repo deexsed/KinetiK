@@ -2,7 +2,7 @@
 #include <windows.h>
 #include "controls.h"
 
-ID_LOGIN DIALOGEX 0, 0, 344, 303
+ID_LOGIN DIALOGEX 0, 0, 344, 360
 STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "KinetiK"
 FONT 10, "Segoe UI"
@@ -22,6 +22,10 @@ BEGIN
     PUSHBUTTON "Отменить поиск", ID_CANCEL_QUEUE, 175, 153, 151, 22, NOT WS_VISIBLE
     LTEXT "WASD  движение     Q / E  башня     Shift  тормоз\nПробел  действие     Esc  выход из матча", ID_CONTROLS, 18, 189, 308, 30
     CONTROL "Отправлять статистику кадров и коды сбоев", ID_REPORT, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 18, 224, 308, 15
-    LTEXT "", ID_STATUS, 18, 252, 222, 39
-    PUSHBUTTON "Обновить", ID_RELOAD, 247, 250, 79, 22
+    COMBOBOX ID_CHASSIS, 18, 247, 150, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    RTEXT "Оформление техники", -1, 175, 248, 151, 14
+    PUSHBUTTON "Кобальт", ID_PAINT, 18, 269, 150, 22
+    PUSHBUTTON "Искры", ID_TRAIL, 175, 269, 151, 22
+    LTEXT "", ID_STATUS, 18, 306, 222, 44
+    PUSHBUTTON "Обновить", ID_RELOAD, 247, 304, 79, 22
 END
