@@ -20,6 +20,15 @@ public:
         }
     }
 
+    [[nodiscard]] double p95() const
+    {
+        if (samples_.empty()) return 0;
+        auto copy = samples_;
+        const auto position = copy.begin() + static_cast<std::ptrdiff_t>(std::ceil(copy.size()*0.95)-1);
+        std::nth_element(copy.begin(),position,copy.end());
+        return *position;
+    }
+
     void report(std::string_view name)
     {
         if (samples_.empty()) {
