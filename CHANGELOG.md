@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-15
+
+Phase 13. Аккаунты, экономика и прогрессия.
+
 ### Added
 
 - В [Phase 13](docs/roadmap/phase-13.md) появились аккаунты с Unicode-именами, вход через HTTPS, профиль и консольный клиент Linux.
@@ -228,7 +232,8 @@ Phase 12. Игровой контент и механики.
 
 - Phase 0. Основа репозитория, CMake-пресеты, общий Core, Windows Sandbox и Linux headless Server.
 
-[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/deexsed/KinetiK/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/deexsed/KinetiK/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/deexsed/KinetiK/compare/v0.10.0...v0.12.0
 [0.10.0]: https://github.com/deexsed/KinetiK/compare/v0.9.0-preview.1...v0.10.0
