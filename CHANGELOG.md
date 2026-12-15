@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.15.0-preview.1] - 2026-12-15
+
+Phase 14. Локальная предварительная сборка закрытой альфы. [Ограничения приёмки](docs/roadmap/phase-14.md#ограничения-приёмки).
+
 ### Added
 
 - [Закрытая альфа](docs/roadmap/phase-14.md) получила устанавливаемый клиент Windows с регистрацией, подбором игроков, результатом матча, покупкой и сменой оформления.
@@ -249,7 +253,8 @@ Phase 12. Игровой контент и механики.
 
 - Phase 0. Основа репозитория, CMake-пресеты, общий Core, Windows Sandbox и Linux headless Server.
 
-[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/deexsed/KinetiK/compare/v0.15.0-preview.1...HEAD
+[0.15.0-preview.1]: https://github.com/deexsed/KinetiK/compare/v0.14.0...v0.15.0-preview.1
 [0.14.0]: https://github.com/deexsed/KinetiK/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/deexsed/KinetiK/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/deexsed/KinetiK/compare/v0.10.0...v0.12.0
