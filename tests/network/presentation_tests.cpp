@@ -336,6 +336,36 @@ void matchTransitions()
     require(lateJoin.accept(frame), "Late join after a match finished rejected");
 }
 
+void feedbackRecipients()
+{
+    auto frame = matchFrame();
+    frame.match->phase = MatchPhase::playing;
+    Presentation observer{0}, driver{1};
+    require(observer.accept(frame) && driver.accept(frame), "Playing baseline rejected");
+    require(driver.predict({1, {.interact = true}, 1}), "Driver action rejected");
+    ++frame.sequence;
+    ++frame.tick;
+    --frame.match->remainingTicks;
+    frame.match->feedback = ContactFeedback::miss;
+    require(!observer.accept(frame), "Observer accepted private feedback");
+    frame.processed = 1;
+    require(driver.accept(frame), "Active driver lost feedback");
+    frame.match->feedback = ContactFeedback::none;
+    frame.processed = 0;
+    require(observer.accept(frame), "Rejected feedback advanced observer history");
+
+    ++frame.sequence;
+    ++frame.tick;
+    --frame.match->remainingTicks;
+    ++frame.match->scores[1];
+    frame.actors.front().participant = Participant{0, 0, 59};
+    frame.processed = 1;
+    frame.match->feedback = ContactFeedback::miss;
+    require(!driver.accept(frame), "Inactive driver accepted stale feedback");
+    frame.match->feedback = ContactFeedback::none;
+    require(driver.accept(frame), "Rejected feedback advanced driver history");
+}
+
 void matchPlayback()
 {
     auto frame = matchFrame();
@@ -489,6 +519,7 @@ int main() try
     reconciliation();
     largeVehicleCorrection();
     matchTransitions();
+    feedbackRecipients();
     matchPlayback();
     teammateRespawn();
     boundsAndMetrics();

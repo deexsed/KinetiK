@@ -44,7 +44,7 @@ bool consistentMatch(const Snapshot& previous, const Snapshot& next)
     return to.phase != MatchPhase::waiting || to.remainingTicks == from.remainingTicks;
 }
 
-bool canPredict(const Snapshot& baseline, const Actor& actor)
+bool hasControl(const Snapshot& baseline, const Actor& actor)
 {
     return !baseline.match || (baseline.match->phase == MatchPhase::playing &&
                                actor.participant && actor.participant->health != 0);
@@ -197,6 +197,10 @@ bool Presentation::accept(const Snapshot& snapshot)
         return false;
     }
     const auto* local = controlled_ ? findActor(snapshot, controlled_) : nullptr;
+    if (snapshot.match && snapshot.match->feedback != ContactFeedback::none &&
+        (!local || !hasControl(snapshot, *local))) {
+        return false;
+    }
     if (controlled_ && !local) {
         return false;
     }
@@ -241,7 +245,7 @@ bool Presentation::accept(const Snapshot& snapshot)
     }
     if (local) {
         pending_.erase(pending_.begin(), pending_.begin() + acknowledged);
-        const bool allowPrediction = canPredict(snapshot, *local);
+        const bool allowPrediction = hasControl(snapshot, *local);
         if ((localDiscontinuity || !allowPrediction) && !pending_.empty()) {
             // Preserve sequence accounting but do not replay controls from before the new life or phase.
             predictionSuppressedThrough_ = pending_.back().sequence;
@@ -273,7 +277,7 @@ bool Presentation::accept(const Snapshot& snapshot)
 
 std::uint16_t Presentation::inputEpoch() const noexcept
 {
-    if (!predicted_ || !predicted_->participant || !canPredict(history_.back(), *predicted_)) return 0;
+    if (!predicted_ || !predicted_->participant || !hasControl(history_.back(), *predicted_)) return 0;
     return activeInputEpoch(predicted_->participant->life);
 }
 
@@ -287,7 +291,7 @@ bool Presentation::predict(Command command)
         return false;
     }
     pending_.push_back(command);
-    if (!canPredict(history_.back(), *predicted_)) {
+    if (!hasControl(history_.back(), *predicted_)) {
         predictionSuppressedThrough_ = command.sequence;
         return true;
     }

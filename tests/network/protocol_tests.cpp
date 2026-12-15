@@ -259,6 +259,8 @@ void matchSnapshots()
     frame.match->scores[1] = 3;
     frame.actors[0].participant->life = 2;
     const auto finished = check(frame, false);
+    badByte(finished, 35, 0); // A score-limit win stops the clock before its last decrement.
+    rejects([](auto& value) { value.match->remainingTicks = 0; });
     badByte(finished, 37, 0x80); // Finished has no contact feedback.
     rejects([](auto& value) { value.match->feedback = ContactFeedback::hit; });
     rejects([](auto& value) {

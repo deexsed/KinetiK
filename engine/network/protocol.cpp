@@ -89,11 +89,13 @@ bool validMatch(const Match& match)
         first > match.scoreLimit || second > match.scoreLimit || (first == match.scoreLimit && second == match.scoreLimit)) {
         return false;
     }
-    const bool ended = match.remainingTicks == 0 || first == match.scoreLimit || second == match.scoreLimit;
+    const bool scoreLimit = first == match.scoreLimit || second == match.scoreLimit;
+    const bool timeLimit = match.remainingTicks == 0;
     switch (match.phase) {
     case MatchPhase::waiting: return match.remainingTicks >= 60 && first == 0 && second == 0;
-    case MatchPhase::playing: return !ended;
-    case MatchPhase::finished: return ended;
+    case MatchPhase::playing: return !timeLimit && !scoreLimit;
+    // A deciding point ends the match before the clock advances.
+    case MatchPhase::finished: return timeLimit != scoreLimit;
     }
     return false;
 }
