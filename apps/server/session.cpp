@@ -2,6 +2,7 @@
 #include "session_controls.hpp"
 #include "result_queue.hpp"
 
+#include <kinetik/game/pulse.hpp>
 #include <kinetik/network/replication.hpp>
 #include <kinetik/network/transport.hpp>
 
@@ -268,7 +269,7 @@ private:
             if (it != map_.entityIds.end() && *it == target) {
                 const auto id = static_cast<NetworkId>(it - map_.entityIds.begin() + 1);
                 if (seats_.contains(id)) {
-                    return match_->damage(source, id, 50) ? ContactFeedback::hit : ContactFeedback::miss;
+                    return match_->damage(source, id, game::Pulse::damage) ? ContactFeedback::hit : ContactFeedback::miss;
                 }
             }
         }
@@ -288,7 +289,19 @@ private:
         const auto entity = scene.find(shape.id).value();
         const auto box = seatBox(shape, scene, entity);
         const physics::QueryFilter obstacles{true, true, true, shape.id};
-        // Sweep only the local bumper. The owner cannot nominate a target or damage.
+        if (match_) {
+            // Resolve the pulse against the last completed authoritative pose.
+            // A miss costs the same cooldown as a hit.
+            seat.nextInteraction = world_.elapsed() + game::Pulse::interval;
+            const auto yaw = world_.vehicleState(shape.id).value().turretYaw;
+            const auto travel = game::Pulse::displacement(scene.worldMatrix(entity).value(), yaw);
+            for (std::size_t i = 0; i < travel.size(); ++i) {
+                if (!validCoordinate(double{box.center[i]} + travel[i])) return ContactFeedback::miss;
+            }
+            const auto hit = world_.raycast(box.center, travel, obstacles);
+            return hit ? contact(id, hit->entity) : ContactFeedback::miss;
+        }
+        // Free driving still uses a short bumper sweep in the direction of travel.
         const float reach = control.throttle < 0 ? -0.25f : 0.25f;
         std::array<float, 3> travel{reach, 0, 0};
         if (seat.tuning) {

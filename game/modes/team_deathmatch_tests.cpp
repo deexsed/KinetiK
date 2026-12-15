@@ -1,8 +1,10 @@
 #include <kinetik/game/team_deathmatch.hpp>
+#include <kinetik/game/pulse.hpp>
 
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace {
@@ -128,6 +130,26 @@ void timeout()
     }
 }
 
+void pulseDirection()
+{
+    constexpr float turn = std::numbers::pi_v<float> / 2;
+    // A rotated vehicle with different width and length, far from the origin.
+    const std::array<double, 16> pose{0,0,2,0, 0,1,0,0, -3,0,0,0, 40,1,2,1};
+    const auto straight = Pulse::displacement(pose, 0);
+    check(straight == std::array{Pulse::range, 0.f, 0.f}, "Pulse ignored chassis heading");
+    for (const float side : {-1.f, 1.f}) {
+        const auto lateral = Pulse::displacement(pose, side * turn);
+        check(std::abs(lateral[0]) < 0.00001f && lateral[1] == 0 && lateral[2] == side * Pulse::range,
+              "Pulse direction disagrees with local yaw");
+        const auto diagonal = Pulse::displacement(pose, side * turn / 2);
+        check(std::abs(diagonal[0] - side * diagonal[2]) < 0.00001f &&
+              std::abs(std::hypot(diagonal[0], diagonal[2]) - Pulse::range) < 0.00001f,
+              "Visual scale changed pulse direction or range");
+    }
+    rejects([&] { (void)Pulse::displacement({}, 0); });
+    rejects([&] { (void)Pulse::displacement(pose, std::numeric_limits<float>::quiet_NaN()); });
+}
+
 void finalTick()
 {
     // Seats are sparse and all odd. Teams must follow roster order, not ID parity.
@@ -164,6 +186,7 @@ int main() try {
     statisticsSurviveRespawn();
     timeout();
     finalTick();
+    pulseDirection();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
