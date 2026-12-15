@@ -1,6 +1,6 @@
 #pragma once
 
-#include <kinetik/game/team_deathmatch.hpp>
+#include <kinetik/game/lineup.hpp>
 #include <kinetik/physics/simulation_world.hpp>
 #include <kinetik/serialization/map_package.hpp>
 
@@ -13,6 +13,7 @@ using VehicleAssignments = std::map<kinetik::core::Uuid, kinetik::physics::Vehic
 struct MatchRules {
     kinetik::game::MatchConfig config;
     std::optional<kinetik::game::RespawnShield> shield;
+    std::optional<kinetik::game::Lineup> lineup{};
 };
 
 // Runs on the caller thread until a termination signal. The caller retains

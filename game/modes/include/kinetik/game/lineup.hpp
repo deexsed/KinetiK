@@ -2,6 +2,7 @@
 
 #include <kinetik/game/effects.hpp>
 #include <kinetik/game/pulse.hpp>
+#include <kinetik/game/team_deathmatch.hpp>
 #include <kinetik/physics/vehicle.hpp>
 #include <kinetik/serialization/map_package.hpp>
 
@@ -15,6 +16,7 @@ namespace kinetik::game {
 
 inline constexpr std::size_t maxLineupBytes = 64 * 1024;
 inline constexpr std::uint32_t equipmentSource = 2;
+inline constexpr std::uint32_t guardSource = 3;
 
 enum class WeaponKind { pulse, guard };
 enum class Trail { none, spark, dust };
@@ -24,6 +26,9 @@ struct Weapon {
     unsigned power{Pulse::damage};
     core::SimulationTicks cooldown{Pulse::interval};
     float reach{Pulse::range};
+
+    // Server only, after the map query has identified the first contact.
+    [[nodiscard]] bool contact(TeamDeathmatch& match, SeatId source, SeatId target) const noexcept;
 };
 
 struct Skin {

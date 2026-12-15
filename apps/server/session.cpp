@@ -32,13 +32,14 @@ struct Seat {
     serialization::StaticBox shape;
     std::optional<physics::VehicleTuning> tuning;
     core::SimulationTicks nextInteraction{};
+    game::Weapon weapon{};
 };
 
 class Session {
 public:
     Session(const serialization::MapPackage& map, const serialization::CollisionAsset& collision,
             physics::SimulationWorld& simulation, const VehicleAssignments& vehicles,
-            std::optional<MatchRules> mode, const std::filesystem::path& resultDatabase)
+            const std::optional<MatchRules>& mode, const std::filesystem::path& resultDatabase)
         : map_{map}, roster_{map}, world_{simulation}
     {
         const auto addSeat = [&](NetworkId id, std::optional<physics::VehicleTuning> tuning) {
@@ -67,6 +68,18 @@ public:
             std::vector<NetworkId> ids;
             for (const auto& [seat, _] : seats_) ids.push_back(seat);
             match_.emplace(mode->config, ids, mode->shield);
+            if (mode->lineup) {
+                sessionRevision_ = mode->lineup->sessionRevision;
+                for (auto& [id, seat] : seats_) {
+                    const auto& profile = mode->lineup->driver(map_, id);
+                    seat.weapon = profile.weapon;
+                    if (!match_->applyEffect(id, profile.equipment)) {
+                        throw std::invalid_argument{"Cannot equip vehicle"};
+                    }
+                    std::cout << "lineup_seat=" << id << " role=" << profile.role()
+                              << " speed=" << profile.tuning.maxSpeed << " power=" << seat.weapon.power << '\n';
+                }
+            }
             results_.emplace(resultDatabase);
             matchId_ = server::newMatchId();
             std::cout << "match_id=" << core::uuidString(matchId_) << std::endl;
@@ -105,6 +118,7 @@ public:
 
 private:
     const serialization::MapPackage& map_;
+    serialization::Revision sessionRevision_{map_.revision};
     Roster roster_;
     physics::SimulationWorld& world_;
     std::map<NetworkId, Seat> seats_;
@@ -204,7 +218,7 @@ private:
         }
         if (it == peers_.end()) {
             const auto* hello = std::get_if<Hello>(&*message);
-            if (!hello || hello->map != map_.mapId || hello->revision != map_.revision) {
+            if (!hello || hello->map != map_.mapId || hello->revision != sessionRevision_) {
                 return reject(id, "session or content mismatch");
             }
             if (hello->seat && (!seats_.contains(hello->seat) || std::ranges::any_of(peers_, [this, hello](const auto& pair) {
@@ -257,7 +271,7 @@ private:
             if (it != map_.entityIds.end() && *it == target) {
                 const auto id = static_cast<NetworkId>(it - map_.entityIds.begin() + 1);
                 if (seats_.contains(id)) {
-                    return match_->damage(source, id, game::Pulse::damage) ? ContactFeedback::hit : ContactFeedback::miss;
+                    return seats_.at(source).weapon.contact(*match_, source, id) ? ContactFeedback::hit : ContactFeedback::miss;
                 }
             }
         }
@@ -280,9 +294,9 @@ private:
         if (match_) {
             // Resolve the pulse against the last completed authoritative pose.
             // A miss costs the same cooldown as a hit.
-            seat.nextInteraction = world_.elapsed() + game::Pulse::interval;
+            seat.nextInteraction = world_.elapsed() + seat.weapon.cooldown;
             const auto yaw = world_.vehicleState(shape.id).value().turretYaw;
-            const auto travel = game::Pulse::displacement(scene.worldMatrix(entity).value(), yaw);
+            const auto travel = game::Pulse::displacement(scene.worldMatrix(entity).value(), yaw, seat.weapon.reach);
             for (std::size_t i = 0; i < travel.size(); ++i) {
                 if (!validCoordinate(double{box.center[i]} + travel[i])) return ContactFeedback::miss;
             }
@@ -444,7 +458,11 @@ private:
                 snapshot.processed = peer.driver.queue.processed();
                 if (snapshot.match) {
                     // The snapshot is reused across recipients. Never inherit another driver's cue.
-                    snapshot.match->feedback = peer.seat && match_->active(peer.seat) && world_.elapsed() <= peer.driver.feedbackUntil
+                    const bool active = peer.seat && match_->active(peer.seat);
+                    snapshot.match->shielded = active && (match_->shielded(peer.seat) ||
+                        match_->hasEffect(peer.seat, game::guardSource));
+                    snapshot.match->equipped = active && match_->hasEffect(peer.seat, game::equipmentSource);
+                    snapshot.match->feedback = active && world_.elapsed() <= peer.driver.feedbackUntil
                         ? peer.driver.feedback : ContactFeedback::none;
                 }
                 const auto payload = encode(snapshot);

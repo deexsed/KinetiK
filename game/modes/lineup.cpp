@@ -116,6 +116,18 @@ std::string parse(std::string_view text, Lineup& lineup) try
 
 } // namespace
 
+bool Weapon::contact(TeamDeathmatch& match, SeatId source, SeatId target) const noexcept
+{
+    if (source == target || !match.active(source) || !match.active(target)) return false;
+    if (match.players().at(source).team != match.players().at(target).team) {
+        return match.damage(source, target, power);
+    }
+    // All support vehicles refresh the same shield instead of multiplying it.
+    return kind == WeaponKind::guard &&
+           match.applyEffect(target, {guardSource, EffectOp::multiply, 50, 200,
+                                      std::chrono::seconds{3}, Stacking::refresh, Removal::onDeath});
+}
+
 std::string normalizeLineup(std::string_view utf8)
 {
     Lineup lineup;

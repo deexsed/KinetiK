@@ -72,6 +72,18 @@ void check(const std::filesystem::path& root)
     const auto& scout = variant.vehicles.at(map.entityIds[0]);
     const auto& support = original.vehicles.at(map.entityIds[1]);
     require(defender.role() == "Defender" && scout.role() == "Scout" && support.role() == "Support");
+    constexpr std::array<SeatId, 3> seats{1, 2, 3};
+    TeamDeathmatch match{MatchConfig::parse("30,3,1"), seats};
+    require(match.applyEffect(1, defender.equipment));
+    require(!support.weapon.contact(match, 3, 1));
+    match.start();
+    require(!defender.weapon.contact(match, 1, 3) && !support.weapon.contact(match, 3, 3));
+    require(support.weapon.contact(match, 3, 1) && support.weapon.contact(match, 3, 1));
+    require(match.hasEffect(1, guardSource) && match.players().at(3).damageDealt == 0);
+    require(support.weapon.contact(match, 2, 1) && match.players().at(1).health == 88);
+    for (int i = 0; i < 180; ++i) match.advance([](SeatId) { return true; });
+    require(!match.hasEffect(1, guardSource) && support.weapon.contact(match, 2, 1));
+    require(match.players().at(1).health == 64 && match.players().at(2).damageDealt == 36);
     require(variant.sessionRevision != original.sessionRevision && scout.tuning.maxSpeed == 16);
     const auto painted = load(change(text, "#59C3AB", "#ff0000"));
     const auto& red = painted.vehicles.at(map.entityIds[0]);

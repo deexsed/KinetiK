@@ -46,6 +46,7 @@ int main(int argc, char** argv) try
         std::filesystem::path snapshot;
 #ifdef KINETIK_NETWORK_RUNTIME
         std::filesystem::path resultDatabase;
+        std::filesystem::path lineupFile;
         std::string endpoint;
         VehicleAssignments vehicles;
         std::optional<MatchRules> mode;
@@ -66,6 +67,8 @@ int main(int argc, char** argv) try
                 endpoint = kinetik::network::asciiArgument(argv[i + 1]);
             } else if (flag == "--result-db" && resultDatabase.empty()) {
                 resultDatabase = argv[i + 1];
+            } else if (flag == "--lineup" && lineupFile.empty()) {
+                lineupFile = argv[i + 1];
             } else if (flag == "--tdm" && !mode) {
                 mode = MatchRules{kinetik::game::MatchConfig::parse(kinetik::network::asciiArgument(argv[i + 1])), {}};
             } else if (flag == "--respawn-shield" && !shield) {
@@ -96,7 +99,10 @@ int main(int argc, char** argv) try
         if (mode.has_value() == resultDatabase.empty()) {
             throw std::invalid_argument{"Specify --tdm and --result-db <local database path> together"};
         }
-        if (mode && vehicles.size() < 2) {
+        if (!lineupFile.empty() && (!mode || !vehicles.empty() || endpoint.empty())) {
+            throw std::invalid_argument{"--lineup requires --tdm and --listen-test and replaces vehicle flags"};
+        }
+        if (mode && lineupFile.empty() && vehicles.size() < 2) {
             throw std::invalid_argument{"--tdm requires at least two vehicle assignments"};
         }
         if (!vehicles.empty() && endpoint.empty()) {
@@ -107,6 +113,12 @@ int main(int argc, char** argv) try
             const std::filesystem::path path{argv[2]};
             const MapSource package{path, MapTarget::server};
             const auto& map = package.manifest();
+#ifdef KINETIK_NETWORK_RUNTIME
+            if (!lineupFile.empty()) {
+                mode->lineup = kinetik::game::loadLineup(lineupFile, map);
+                for (const auto& [id, profile] : mode->lineup->vehicles) vehicles.emplace(id, profile.tuning);
+            }
+#endif
             const auto collision = package.collision();
             const auto source = makeMapWorld(map, collision);
             const kinetik::physics::JoltRuntime runtime;
@@ -136,7 +148,7 @@ int main(int argc, char** argv) try
             }
 #ifdef KINETIK_NETWORK_RUNTIME
             if (!endpoint.empty()) {
-                serve(endpoint.c_str(), map, collision, simulation, vehicles, mode, resultDatabase);
+                serve(endpoint.c_str(), map, collision, simulation, vehicles, std::move(mode), resultDatabase);
             }
 #endif
         } else if (option == "--collision") {
