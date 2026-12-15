@@ -401,11 +401,14 @@ private:
         }
         if (!world_.segmentChanges().empty()) {
             const auto payload = encode(Destruction{++generation_, destructionState()});
-            for (const auto& [id, peer] : peers_) {
-                if (!transport_.send(id, payload, true)) {
-                    transport_.close(id, "reliable queue full");
-                }
-            }
+            // Catch-up steps can run before the next transport pump. Drop the
+            // driver's pending commands before another step can consume them.
+            std::erase_if(peers_, [&](const auto& entry) {
+                const auto id = entry.first;
+                if (transport_.send(id, payload, true)) return false;
+                transport_.close(id, "reliable queue full");
+                return true;
+            });
             std::cout << "destruction_tick=" << world_.elapsed().count() << " generation=" << generation_ << std::endl;
         }
         if (commit_.valid()) {

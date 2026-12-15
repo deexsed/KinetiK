@@ -11,6 +11,23 @@ void require(bool condition, const char* message)
     if (!condition) throw std::runtime_error{message};
 }
 
+void vacantSeat()
+{
+    const std::array<game::SeatId, 2> ids{1, 2};
+    game::TeamDeathmatch match{game::MatchConfig::parse("60,2,1"), ids};
+    match.start();
+    server::DriverInput driver;
+    driver.queue.receive({{{1, {.throttle = 1}, 1}, {2, {.interact = true}, 1}}}, 1);
+    std::array<server::SeatCommand, 1> commands{{{1, &driver}}};
+    const auto unexpected = [](auto...) { throw std::runtime_error{"Unexpected interaction"}; };
+    server::resolveControls(commands, &match, unexpected);
+    require(commands.front().control.throttle == 1, "Driver did not move before departure");
+    commands.front().driver = nullptr;
+    server::resolveControls(commands, &match, unexpected);
+    require(commands.front().control == physics::VehicleControl{.brake = 1} && driver.queue.processed() == 1,
+            "Vacant seat consumed a queued command or failed to brake");
+}
+
 void laterContact(bool endsMatch)
 {
     const std::array<game::SeatId, 3> ids{1, 2, 3};
@@ -55,6 +72,7 @@ void laterContact(bool endsMatch)
 
 int main()
 {
+    vacantSeat();
     laterContact(false);
     laterContact(true);
 }
