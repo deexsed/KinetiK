@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vehicle_parts.hpp"
+#include "lineup_visuals.hpp"
 #include "team_colors.hpp"
 #include "vehicle_visual.hpp"
 
@@ -141,7 +142,8 @@ struct NetworkScene {
         return binding == bindings_.end() ? std::nullopt : std::optional{binding->box};
     }
 
-    void apply(std::span<const network::Actor> actors, std::optional<std::size_t> partsMesh = std::nullopt)
+    void apply(std::span<const network::Actor> actors, std::optional<std::size_t> partsMesh = std::nullopt,
+               const game::Lineup* lineup = nullptr)
     {
         if (!std::ranges::equal(bindings_, actors, {}, &Binding::id, &network::Actor::id)) {
             throw std::runtime_error{"Snapshot body IDs do not match the loaded map"};
@@ -159,11 +161,18 @@ struct NetworkScene {
             }
         }
         instances.resize(baseCount_);
+        trails_.resize(lineup ? actors.size() : 0);
         for (std::size_t i = 0; i < actors.size(); ++i) {
             const auto& actor = actors[i];
             const auto& binding = bindings_[i];
             auto& box = boxes[binding.box];
-            const auto paint = vehiclePaint(actor.participant);
+            const game::Skin* skin = nullptr;
+            if (lineup) {
+                const auto profile = lineup->vehicles.find(box.id);
+                if (profile != lineup->vehicles.end()) skin = &profile->second.skin;
+                trails_[i].bind(actor, skin);
+            }
+            const auto paint = hullPaint(actor, skin);
             const bool disabled = actor.participant && !actor.participant->health;
             const auto life = actor.participant ? std::optional{actor.participant->life} : std::nullopt;
             if (binding.mesh) {
@@ -180,13 +189,33 @@ struct NetworkScene {
                     history = {{}, life};
                 }
                 const auto motion = partMotion(part.binding, *actor.vehicle, history.rotation);
-                const bool painted = part.binding.role == PartRole::fixed || part.binding.role == PartRole::top;
-                instances[part.mesh].albedoTint = disabled || painted ? paint : TeamColor{};
+                // Keep the top in team colours even when the hull wears a custom skin.
+                instances[part.mesh].albedoTint = part.binding.role == PartRole::top ? vehiclePaint(actor.participant)
+                    : disabled || part.binding.role == PartRole::fixed ? paint : TeamColor{};
                 instances[part.mesh].worldFromModel = posedMesh(part.initial, binding.originalBox, actor, motion);
             }
             box.center = actor.position;
             box.rotation = actor.rotation;
         }
+    }
+
+    // Borrow the original batch when there are no trails. Destruction always
+    // has priority, and cosmetic geometry uses only spare particle vertices.
+    [[nodiscard]] std::span<const rendering::DebugVertex> withTrails(
+        std::span<const rendering::DebugVertex> burst, std::span<const network::Actor> actors,
+        core::MonotonicClock::time_point now, rendering::QualitySettings quality, const std::array<float, 16>& view)
+    {
+        if (trails_.empty()) return burst;
+        if (actors.size() != trails_.size()) throw std::invalid_argument{"Unexpected trail roster"};
+        const auto budget = std::min<std::size_t>(rendering::maxEffectVertices, quality.particleLimit * 6u);
+        if (burst.size() >= budget) return burst;
+        combined_.clear();
+        for (std::size_t i = 0; i < actors.size(); ++i) {
+            trails_[i].append(combined_, actors[i], now, budget - burst.size(), view);
+        }
+        if (combined_.empty()) return burst;
+        combined_.insert(combined_.end(), burst.begin(), burst.end());
+        return combined_;
     }
 
 private:
@@ -211,6 +240,8 @@ private:
     };
     std::vector<Binding> bindings_;
     std::vector<PartHistory> partHistory_;
+    std::vector<MovementTrail> trails_;
+    std::vector<rendering::DebugVertex> combined_;
     std::size_t baseCount_{};
 };
 

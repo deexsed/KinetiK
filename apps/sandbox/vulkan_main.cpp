@@ -16,6 +16,7 @@
 #ifdef KINETIK_NETWORK_RUNTIME
 #include "match_hud.hpp"
 #include "duel.hpp"
+#include <kinetik/game/lineup.hpp>
 #include "network_scene.hpp"
 #include "vehicle_camera.hpp"
 #include <kinetik/network/client.hpp>
@@ -78,6 +79,7 @@ struct SandboxOptions {
     kinetik::rendering::Quality quality = kinetik::rendering::Quality::high;
 #ifdef KINETIK_NETWORK_RUNTIME
     std::string endpoint;
+    std::filesystem::path lineupPath;
     bool driver = false;
     bool duel = false;
     kinetik::network::NetworkId vehicle{};
@@ -92,7 +94,7 @@ SandboxOptions parseOptions(int argc, char** argv)
                            "[--quality low|medium|high|ultra] [--size WIDTHxHEIGHT] [--render-scale 50..100] [--no-validation] "
                            "[--resources <directory>] [--map <windows-client directory or .kpak> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
-                           " [--connect <ip:port> [--driver | --vehicle <network-id> [--duel]]"
+                           " [--connect <ip:port> [--lineup <file>] [--driver | --vehicle <network-id> [--duel]]"
                            " [--vehicle-parts <asset-uuid> | --part <instance-uuid>:<chassis-uuid>:<role> ...]]"
 #endif
                            "]";
@@ -155,6 +157,8 @@ SandboxOptions parseOptions(int argc, char** argv)
         } else if (argument == "--destruction") {
             readPath(options.destructionFile);
 #ifdef KINETIK_NETWORK_RUNTIME
+        } else if (argument == "--lineup") {
+            readPath(options.lineupPath);
         } else if (argument == "--duel" && !options.duel) {
             options.duel = true;
         } else if (argument == "--connect") {
@@ -196,6 +200,9 @@ SandboxOptions parseOptions(int argc, char** argv)
 #ifdef KINETIK_NETWORK_RUNTIME
     if ((options.driver || options.vehicle || options.vehicleParts || !options.parts.empty()) && options.endpoint.empty()) {
         throw std::runtime_error{"--driver, --vehicle, --vehicle-parts and --part require --connect"};
+    }
+    if (!options.lineupPath.empty() && (options.endpoint.empty() || options.driver)) {
+        throw std::runtime_error{"--lineup requires a connected vehicle or observer"};
     }
     if (options.duel && ((options.vehicle != 1 && options.vehicle != 2) || !options.endpoint.starts_with("127.0.0.1:"))) {
         throw std::runtime_error{"--duel requires localhost and --vehicle 1 or 2"};
@@ -598,6 +605,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     auto previousSample = Clock::now();
     auto nextReport = Clock::now();
     kinetik::network::NetworkId seat{};
+    std::optional<kinetik::game::Lineup> lineup;
+    std::string profileTitle;
     std::uint64_t viewSnapshot{};
     kinetik::sandbox::MatchDisplay matchDisplay;
     kinetik::sandbox::DuelDriver duel;
@@ -623,7 +632,17 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                 throw std::runtime_error{"--vehicle requires a dynamic chassis"};
             }
         }
-        client.emplace(map->manifest, options.endpoint.c_str(), seat);
+        kinetik::network::SessionContent content;
+        if (!options.lineupPath.empty()) {
+            lineup = kinetik::game::loadLineup(options.lineupPath, map->manifest);
+            content.revision = lineup->sessionRevision;
+            if (seat) {
+                const auto& profile = lineup->driver(map->manifest, seat);
+                content.maxSpeed = profile.tuning.maxSpeed;
+                profileTitle = std::format(" | {} ({})", profile.name, profile.role());
+            }
+        }
+        client.emplace(map->manifest, options.endpoint.c_str(), seat, content);
         if (!SDL_SetWindowTitle(window, controlsTitle)) {
             throw std::runtime_error{SDL_GetError()};
         }
@@ -727,7 +746,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                     match = next;
                     withOverlay = match.has_value();
                     hudDirty = withOverlay;
-                    const auto title = match ? kinetik::sandbox::matchTitle(*match) : std::string{controlsTitle};
+                    const auto title = (match ? kinetik::sandbox::matchTitle(*match) : std::string{controlsTitle}) + profileTitle;
                     if (!SDL_SetWindowTitle(window, title.c_str())) throw std::runtime_error{SDL_GetError()};
                 }
             }
@@ -785,7 +804,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             scene.synchronize(map->manifest, map->boxes, map->instances, client->generation(),
                               [&](const auto& id) { return client->destroyed(id); }, map->parts);
             const auto actors = client->sample();
-            scene.apply(actors, map->partsMesh);
+            scene.apply(actors, map->partsMesh, lineup ? &*lineup : nullptr);
             instances = scene.instances;
             const auto aspect = static_cast<float>(swapchain->extent.width) / static_cast<float>(swapchain->extent.height);
             const auto now = Clock::now();
@@ -796,7 +815,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             }
             previousSample = now;
             scene.emitEffects(effects, now, map->manifest);
-            effectVertices = effects.vertices(now, mapViewProjection);
+            effectVertices = scene.withTrails(effects.vertices(now, mapViewProjection), actors, now, quality,
+                                              mapViewProjection);
             peakDebrisTriangles = std::max(peakDebrisTriangles, effects.debrisTriangles());
             if (debugDraw) {
                 scene.colliders.clear();

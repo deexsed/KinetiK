@@ -368,6 +368,58 @@ void boundParts()
                 scene.instances[5].albedoTint == live && scene.instances[2].albedoTint == TeamColor{} &&
                 scene.instances[0].albedoTint == TeamColor{} && scene.instances[4].albedoTint == TeamColor{},
             "Team paint escaped the authored hull, top or frame");
+    {
+        using namespace std::chrono_literals;
+        game::Lineup lineup;
+        auto& skin = lineup.vehicles[chassis].skin;
+        skin = {{1.f, 0.f, 0.f}, game::Trail::spark};
+        const auto quality = rendering::qualitySettings(rendering::Quality::low);
+        const auto view = rendering::EditorCamera{}.viewProjection(1.f);
+        const core::MonotonicClock::time_point start{};
+        const auto sample = [&](auto time) {
+            scene.apply(actors, std::nullopt, &lineup);
+            return scene.withTrails({}, actors, time, quality, view);
+        };
+        require(sample(start).empty(), "Parked chassis emitted sparks");
+        const auto paint = scene.instances[1].albedoTint;
+        require(paint != live && paint[2] > paint[0] && paint[3] == live[3] &&
+                    scene.instances[3].albedoTint == live && scene.instances[5].albedoTint == paint &&
+                    scene.instances[2].albedoTint == TeamColor{} && scene.instances[4].albedoTint == TeamColor{},
+                "Lineup skin obscured the team, altered a wheel or leaked to another seat");
+        actors[0].velocity[2] = -5.f;
+        const auto sparks = sample(start);
+        require(sparks.size() == 24 && sparks[0].colorLinear[0] > 1.f && sparks[1].colorLinear[3] == 0 &&
+                    sparks[0].position != sparks[12].position, "Missing paired spark particles");
+        require(sample(start + 10ms).size() == 24, "Trail density depended on render frequency");
+        for (unsigned i = 1; i <= 12; ++i) {
+            require(sample(start + i * 70ms).size() == std::min(6u, 1 + i) * 24, "Trail history is not bounded");
+        }
+        const std::vector<rendering::DebugVertex> full(6 * quality.particleLimit);
+        require(scene.withTrails(full, actors, start + 850ms, quality, view).data() == full.data(),
+                "Cosmetic particles stole the destruction budget");
+        actors[0].velocity = {};
+        ++actors[0].participant->life;
+        require(sample(start + 860ms).empty(), "Missed death snapshot left a trail on the next life");
+        skin.trail = game::Trail::dust;
+        actors[0].velocity[2] = 4.f;
+        const auto dust = sample(start + 900ms);
+        require(dust.size() == 48 && dust[0].colorLinear[0] < 1.f && dust[0].position[2] < actors[0].position[2],
+                "Dust did not follow a reversing vehicle");
+        actors[0].velocity = {};
+        require(!sample(start + 1s).empty() && sample(start + 2s).empty(), "Dust lifetime was not respected");
+        actors[0].velocity[2] = -4.f;
+        require(!sample(start + 2100ms).empty(), "Moving vehicle did not restart its trail");
+        actors[0].participant->health = 0;
+        require(sample(start + 2110ms).empty() && scene.instances[1].albedoTint == disabledPaint,
+                "Disabled vehicle retained cosmetic paint or trail");
+        actors[0].participant->health = 100;
+        skin.trail = game::Trail::none;
+        require(sample(start + 2200ms).empty(), "Trail appeared with cosmetics disabled");
+        actors[0].velocity = {};
+        actors[0].participant->life = 0;
+        scene.apply(actors);
+        require(scene.instances[1].albedoTint == live, "Unconfigured session retained the lineup paint");
+    }
     actors[0].participant = network::Participant{0, 0, 60};
     actors[1].participant = network::Participant{1, 100, 0};
     rejects([&] { scene.apply(actors); });
