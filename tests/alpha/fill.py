@@ -1,0 +1,62 @@
+"""Fill all but one lobby seat on an isolated local test service."""
+import argparse
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess as sp
+import tempfile
+import time
+from threading import Barrier
+
+
+def player(index):
+    with tempfile.TemporaryDirectory(dir=".") as folder:
+        root = Path(folder)
+        token = root / "token"
+        def post(action, body):
+            command = [args.client, args.origin, args.ca, action]
+            if token.exists():
+                command.append(token)
+            return json.loads(sp.check_output(command, input=json.dumps(body).encode(), timeout=12))
+
+        # Respect the per-origin password budget even when all bots share one IP.
+        if index > 10:
+            time.sleep(65)
+        login = post("signup", dict(nickname="Гонщик"+secrets.token_hex(4), password=secrets.token_hex(25)))
+        token.write_text(login["token"], encoding="ascii")
+        registered.wait(timeout=100)
+        ticket = post("join", dict(map=arena["id"], revision=arena["revision"], protocol=7))
+        for _ in range(80):
+            reply = post("poll", dict(ticketId=ticket["ticketId"]))
+            if reply["state"] == "ready":
+                break
+            time.sleep(1)
+        else:
+            raise TimeoutError("Missing assignment")
+        lineup, secret = root / "lineup", root / "secret"
+        lineup.write_bytes(json.dumps(reply["lineup"]).encode())
+        secret.write_text(ticket["secret"], encoding="ascii")
+        log = sp.check_output([args.bot, args.map / "windows-client.kpak", reply["endpoint"],
+                               str(reply["seat"]), "--lineup", lineup, "--ticket", secret], timeout=90)
+        if b"result=passed" not in log:
+            raise RuntimeError("Incomplete bot session")
+        post("signout", {})
+        return reply["matchId"], reply["seat"]
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("client", "bot", "ca", "map"):
+        parser.add_argument(key, type=Path)
+    parser.add_argument("--origin", default="https://localhost:29453")
+    args = parser.parse_args()
+    arena = json.loads((args.map / "map.json").read_bytes())
+    registered = Barrier(arena["players"]-1)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=15) as workers:
+        results = list(workers.map(player, range(1, arena["players"])))
+    if len(set(results)) != arena["players"]-1 or len({result[0] for result in results}) != 1:
+        raise RuntimeError("Inconsistent assignments")
+    print("Confirmed",len(results),"bot seats",results[0][0])
