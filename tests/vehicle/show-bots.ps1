@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)] [string] $BuildDirectory,
     [string] $PackageDirectory,
     [string] $Lineup,
+    [switch] $Teams,
     [switch] $CloseAfterMatch,
     [ValidateRange(1, 65535)] [int] $Port = 28944
 )
@@ -16,11 +17,16 @@ $run = Join-Path $PSScriptRoot "../../temp/phase12/bots-$([guid]::NewGuid().ToSt
 $package = if ($PackageDirectory) {
     (Resolve-Path -LiteralPath $PackageDirectory).Path
 } else {
-    & (Join-Path $PSScriptRoot 'build-bot-arena.ps1') -BuildDirectory $build -OutputDirectory $run
+    & (Join-Path $PSScriptRoot 'build-bot-arena.ps1') -BuildDirectory $build -OutputDirectory $run -Teams:$Teams
 }
 $parts = @(Get-FleetParts $package)
 $content = @()
-$assignments = $fleet
+$assignments = if ($Teams) { $teamFleet } else { $fleet }
+$seats = $assignments.Count / 2
+$owners = @(for ($i = 1; $i -lt $parts.Count; $i += 2) { ($parts[$i] -split ':')[1] })
+if (($owners | Sort-Object -Unique).Count -ne $seats) {
+    throw 'The number of vehicles in this package does not match the requested team size'
+}
 if ($Lineup) {
     $content = @('--lineup', (Resolve-Path -LiteralPath $Lineup).Path)
     $assignments = $content
@@ -31,7 +37,7 @@ Invoke-NetworkSession $build $package $run $Port '' $false `
     -ServerOptions ($assignments + @('--tdm', '90,5,3')) -Scenario {
         $observer = Start-SessionChild 'observer' $client (@('--map', $clientPackage, '--connect', $endpoint) + $parts + $content)
         Wait-SessionStage $observer 90 'network_frame_ready=1'
-        $bots = @(Start-TdmBots -Content $content)
+        $bots = @(Start-TdmBots -Content $content -ExpectedSeats $seats)
         Write-Host 'Watching the match. Close the Sandbox window to stop the local session.'
         $elapsed = [Diagnostics.Stopwatch]::StartNew()
         $finished = $false
@@ -44,7 +50,7 @@ Invoke-NetworkSession $build $package $run $Port '' $false `
                 }
             }
             if ($elapsed.Elapsed.TotalSeconds -gt 110) { throw 'Bots did not finish within the session deadline' }
-            if ($bots[0].Process.HasExited -and $bots[1].Process.HasExited) {
+            if (!($bots | Where-Object { !$_.Process.HasExited })) {
                 Wait-SessionStage $bots 5
                 Wait-SessionStage $localServer 10 'match_finished_tick='
                 $finished = $true

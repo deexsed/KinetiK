@@ -1,7 +1,8 @@
 #Requires -Version 7.3
 param(
     [Parameter(Mandatory)] [string] $BuildDirectory,
-    [Parameter(Mandatory)] [string] $OutputDirectory
+    [Parameter(Mandatory)] [string] $OutputDirectory,
+    [switch] $Teams
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,10 +22,18 @@ $vehicleSource = & (Join-Path $PSScriptRoot 'build-btr-fleet.ps1') -BuildDirecto
 $parts = @(Get-FleetParts $fleetPackage)
 # Place the two hulls 28 metres apart in the east lane, between walls at Z = +/-18.
 $offsets = @{ $fleet[1] = 7; $fleet[3] = -7 }
+$bindings = [Collections.Generic.List[string]]::new()
+$copies = @{ $fleet[1] = $teamFleet[5]; $fleet[3] = $teamFleet[7] }
 for ($i = 1; $i -lt $parts.Count; $i += 2) {
     $part, $owner, $role = $parts[$i] -split ':'
     if ($owner -notin @($fleet[1], $fleet[3])) { throw "Unknown vehicle for part $part" }
     $offsets.Add($part, $offsets[$owner])
+    $bindings.Add($parts[$i])
+    if ($Teams) {
+        $id = 'c0917cab-4022-44e3-a1a1-{0:d12}' -f $i
+        $copies.Add($part, $id)
+        $bindings.Add("${id}:$($copies[$owner]):$role")
+    }
 }
 $vehicleScene = Get-Content -Raw -LiteralPath (Join-Path $vehicleSource.FleetSource 'fleet.scene.json') | ConvertFrom-Json
 $vehicles = @($vehicleScene.entities | Where-Object { $offsets.ContainsKey($_.id) })
@@ -36,6 +45,20 @@ foreach ($vehicle in $vehicles) {
     $pose = $vehicle.components | Where-Object type -eq 'kinetik.transform'
     $pose.position[0] += 18.5
     $pose.position[2] += $offsets[$vehicle.id]
+}
+if ($Teams) {
+    # Reuse mesh assets. Each instance has its own UUID and chassis binding.
+    $secondLane = $vehicles | ConvertTo-Json -Depth 12 | ConvertFrom-Json
+    foreach ($vehicle in $secondLane) {
+        $vehicle.id = $copies[$vehicle.id]
+        $pose = $vehicle.components | Where-Object type -eq 'kinetik.transform'
+        $pose.position[0] += 3
+    }
+    foreach ($vehicle in $vehicles) {
+        $pose = $vehicle.components | Where-Object type -eq 'kinetik.transform'
+        $pose.position[0] -= 3
+    }
+    $vehicles += $secondLane
 }
 $scene = Get-Content -Raw -LiteralPath (Join-Path $map 'maps/terrasses.scene.json') | ConvertFrom-Json
 $scene.entities += $vehicles
@@ -51,5 +74,5 @@ foreach ($file in Get-ChildItem -LiteralPath (Join-Path $vehicleSource.FleetSour
 & $forge $source $assets $package | Out-Host
 if ($LASTEXITCODE) { throw "Bot map compilation failed ($LASTEXITCODE)" }
 
-Copy-Item -LiteralPath $vehicleSource.FleetBindings -Destination (Join-Path $package 'vehicle-parts.txt')
+$bindings | Set-Content -LiteralPath (Join-Path $package 'vehicle-parts.txt') -Encoding utf8NoBOM
 Write-Output $package
