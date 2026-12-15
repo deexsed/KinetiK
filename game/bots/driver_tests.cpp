@@ -61,6 +61,42 @@ void checkTraffic()
     require(driver.drive(frame).interact, "New life retained the previous cooldown");
 }
 
+void checkLevels()
+{
+    serialization::MapPackage map{};
+    serialization::CollisionAsset collision{};
+    const core::Uuid chassis{std::byte{1}}, ramp{std::byte{2}}, deck{std::byte{3}}, wall{std::byte{4}};
+    map.entityIds = {chassis, ramp, deck, wall};
+    map.bodies.push_back({chassis, world::MotionType::dynamic, 1, false, 0});
+    for (auto id : {ramp, deck, wall}) map.bodies.push_back({id, world::MotionType::staticBody, 0, false, 0});
+    collision.boxes.push_back({chassis, {0, 1, 15}, {1, 0.5f, 1}, {0, 0, 0, 1}});
+    // A broad incline rises four metres over twenty metres towards -Z.
+    collision.boxes.push_back({ramp, {0, 1.51f, 0}, {5, 0.5f, 10.2f}, {0.09853762f, 0, 0, 0.99513334f}});
+    collision.boxes.push_back({deck, {0, 3.5f, -20}, {6, 0.5f, 10}, {0, 0, 0, 1}});
+    collision.boxes.push_back({wall, {0, 5, -20}, {2, 1, 0.5f}, {0, 0, 0, 1}});
+    bots::Driver driver{map, collision, 1};
+    network::Snapshot frame{};
+    frame.match.emplace();
+    frame.match->phase = network::MatchPhase::playing;
+    frame.actors = {actor(1, 0, 15, 0), actor(5, 0, -15, 1)};
+    frame.actors[1].position[1] = 5;
+    const auto climb = driver.drive(frame);
+    require(climb.throttle > 0 && climb.steering == 0, "Bot treated the incline as a wall");
+    frame.actors[0].position = {0, 3, 0};
+    frame.tick += 120;
+    const auto midway = driver.drive(frame);
+    require(midway.throttle > 0 && midway.steering == 0, "Bot got stuck inside the ramp envelope");
+    frame.actors[0].position = {0, 5, -13};
+    frame.actors[1].position = {0, 5, -27};
+    frame.tick += 120;
+    const auto above = driver.drive(frame);
+    require(!above.interact && above.steering != 0, "Bot ignored an obstacle on the upper deck");
+    frame.actors[0].position[1] = frame.actors[1].position[1] = 1;
+    frame.tick += 120;
+    const auto below = driver.drive(frame);
+    require(below.throttle > 0 && below.steering == 0 && below.interact, "Bot retained the upper wall below the bridge");
+}
+
 void checkWallClearance()
 {
     serialization::MapPackage map{};
@@ -201,6 +237,7 @@ int main() try
     checkWallClearance();
     checkShortReachGate();
     checkTraffic();
+    checkLevels();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

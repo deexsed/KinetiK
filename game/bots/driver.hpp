@@ -11,7 +11,7 @@
 
 namespace kinetik::bots {
 
-// One driver per connection. All positions are world metres in the XZ plane.
+// One driver per connection. Plan in world XZ metres at the current chassis elevation.
 // Rebuild navigation after a confirmed change to the map's destruction state.
 class Driver {
 public:
@@ -19,7 +19,7 @@ public:
            network::NetworkId seat, game::Weapon weapon = {});
     void updateNavigation(const auto& destroyed)
     {
-        std::erase_if(obstacles_, [&](const auto& box) { return box.segment && destroyed(box.id); });
+        std::erase_if(geometry_, [&](const auto& body) { return body.bounds.segment && destroyed(body.bounds.id); });
         graphOrigin_.reset();
     }
     // Consume one validated server snapshot at a time. Returns a single interact edge.
@@ -33,11 +33,18 @@ private:
         bool segment;
         network::NetworkId actor{};
     };
+    struct StaticBody {
+        Obstacle bounds;
+        float bottom, top;
+        // Lower edge of the upward-facing surface for a driveable incline.
+        std::optional<float> rampStart;
+    };
     struct Node {
         Point position;
         std::vector<std::size_t> neighbours;
     };
 
+    void selectLevel(const network::Actor& self);
     void readTraffic(const network::Snapshot& frame, const network::Actor& self);
     void rebuild(Point from, Point to);
     [[nodiscard]] static std::optional<float> entry(const Obstacle& rect, Point a, Point b, float margin);
@@ -49,6 +56,7 @@ private:
     game::Weapon weapon_;
     float clearance_{};
     std::map<network::NetworkId, serialization::StaticBox> movingShapes_;
+    std::vector<StaticBody> geometry_;
     std::vector<Obstacle> obstacles_;
     std::vector<Obstacle> traffic_;
     std::vector<Obstacle> graphTraffic_;

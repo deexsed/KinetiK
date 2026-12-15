@@ -50,9 +50,58 @@ Driver::Driver(const serialization::MapPackage& map, const serialization::Collis
         }
         const auto [x, y, z] = box.center;
         const auto [dx, dy, dz] = envelope(box);
-        if (y + dy < spawn->center[1] - spawn->halfExtents[1] ||
-            y - dy > spawn->center[1] + spawn->halfExtents[1]) continue;
-        obstacles_.push_back({{x - dx, z - dz}, {x + dx, z + dz}, box.id, map.bodies[i].segment.has_value()});
+        StaticBody body{{{x - dx, z - dz}, {x + dx, z + dz}, box.id, map.bodies[i].segment.has_value()},
+                        y - dy, y + dy, std::nullopt};
+        // A broad inclined slab can span several storeys in its world AABB.
+        // Its lower lip, not the summit, determines whether we can enter it.
+        const auto& q = box.rotation;
+        const float up = std::abs(1.f - 2.f * (q[0]*q[0] + q[2]*q[2]));
+        constexpr float minUp = 0.9659258f; // At most 15 degrees for autonomous climbing.
+        if (up >= minUp && up < 1.f && std::min(box.halfExtents[0], box.halfExtents[2]) >= clearance_) {
+            body.rampStart = body.bottom + 2.f * box.halfExtents[1] * up;
+        }
+        geometry_.push_back(body);
+    }
+}
+
+void Driver::selectLevel(const network::Actor& self)
+{
+    const auto [x, y, z] = self.position;
+    const float halfHeight = movingShapes_.at(seat_).halfExtents[1];
+    const float bottom = y - halfHeight;
+    const float top = y + halfHeight;
+    // A landing can intersect the horizontal slice before we reach its
+    // elevation. Only exempt a touching surface at the ramp's upper edge.
+    const StaticBody* incline = nullptr;
+    for (const auto& body : geometry_) {
+        if (!body.rampStart || *body.rampStart > bottom || body.top < bottom) continue;
+        const auto& r = body.bounds;
+        if (x >= r.low.x && x <= r.high.x && z >= r.low.z && z <= r.high.z &&
+            (!incline || body.top < incline->top)) incline = &body;
+    }
+    const auto landing = [&](const StaticBody& deck) {
+        constexpr float seam = 0.01f; // metres
+        if (!incline || std::abs(incline->top - deck.top) > seam) return false;
+        const auto& d = deck.bounds;
+        const auto& r = incline->bounds;
+        return d.low.x <= r.high.x + seam && d.high.x >= r.low.x - seam &&
+               d.low.z <= r.high.z + seam && d.high.z >= r.low.z - seam;
+    };
+    std::size_t count = 0;
+    for (const auto& body : geometry_) {
+        if (body.bottom > top || body.rampStart.value_or(body.top) <= bottom || landing(body)) continue;
+        if (count == obstacles_.size()) {
+            obstacles_.push_back(body.bounds);
+            graphOrigin_.reset();
+        } else if (obstacles_[count].id != body.bounds.id) {
+            obstacles_[count] = body.bounds;
+            graphOrigin_.reset();
+        }
+        ++count;
+    }
+    if (count != obstacles_.size()) {
+        obstacles_.resize(count);
+        graphOrigin_.reset();
     }
 }
 
@@ -229,6 +278,7 @@ physics::VehicleControl Driver::drive(const network::Snapshot& frame)
         nextAction_ = 0;
         graphOrigin_.reset();
     }
+    selectLevel(*self);
     readTraffic(frame, *self);
     const Point origin{self->position[0], self->position[2]};
     Point target{};
