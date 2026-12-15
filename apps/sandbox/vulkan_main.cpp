@@ -15,7 +15,14 @@
 
 #ifdef KINETIK_NETWORK_RUNTIME
 #include "match_hud.hpp"
+#ifdef KINETIK_ALPHA_CLIENT
+#include "feedback.hpp"
+#include "session.hpp"
+#include <kinetik/core/file.hpp>
+#define SDL_MAIN_HANDLED
+#else
 #include "duel.hpp"
+#endif
 #include <kinetik/game/admission.hpp>
 #include "network_scene.hpp"
 #include "vehicle_camera.hpp"
@@ -65,6 +72,10 @@ using kinetik::rendering::VulkanValidation;
 using Clock = std::chrono::steady_clock;
 
 struct SandboxOptions {
+#ifdef KINETIK_ALPHA_CLIENT
+    const kinetik::client::Match* assignment{};
+    kinetik::client::Report* report{};
+#endif
     unsigned frames = 0;
     int width = 960;
     int height = 540;
@@ -89,6 +100,7 @@ struct SandboxOptions {
 #endif
 };
 
+#ifndef KINETIK_ALPHA_CLIENT
 SandboxOptions parseOptions(int argc, char** argv)
 {
     constexpr auto usage = "Usage: kinetik-sandbox-vulkan [positive-frame-count] [--exercise] [--debug-draw] [--music <wav>] "
@@ -232,6 +244,8 @@ SandboxOptions parseOptions(int argc, char** argv)
     options.resourceDirectory = std::filesystem::absolute(options.resourceDirectory);
     return options;
 }
+
+#endif
 
 struct ClientMap {
     serialization::MapPackage manifest;
@@ -615,7 +629,13 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     std::string profileTitle;
     std::uint64_t viewSnapshot{};
     kinetik::sandbox::MatchDisplay matchDisplay;
+#ifdef KINETIK_ALPHA_CLIENT
+    std::optional<kinetik::client::Feedback> feedback;
+    try { feedback.emplace(); }
+    catch (const std::runtime_error&) { std::cerr << "Audio device unavailable\n"; }
+#else
     kinetik::sandbox::DuelDriver duel;
+#endif
     std::optional<Clock::time_point> duelEnd;
     std::optional<kinetik::sandbox::MatchView> match;
     bool hudDirty = false;
@@ -639,10 +659,16 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             }
         }
         kinetik::network::SessionContent content;
+#ifdef KINETIK_ALPHA_CLIENT
+        {
+            lineup = kinetik::game::parseLineup(options.assignment->lineup, map->manifest);
+            content.revision = kinetik::game::proofFor(*lineup, options.assignment->ticket);
+#else
         if (!options.lineupPath.empty()) {
             lineup = kinetik::game::loadLineup(options.lineupPath, map->manifest);
             content.revision = options.ticketPath.empty() ? lineup->sessionRevision
                 : kinetik::game::ticketProof(options.ticketPath, *lineup);
+#endif
             if (seat) {
                 const auto& profile = lineup->driver(map->manifest, seat);
                 content.maxSpeed = profile.tuning.maxSpeed;
@@ -694,10 +720,12 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                 quit = true;
                 break;
             }
+#ifndef KINETIK_ALPHA_CLIENT
             if (focused && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F3 && !event.key.repeat) {
                 debugDraw = !debugDraw;
                 ++debugToggles;
             }
+#endif
             rebuild |= event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
                        event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED ||
                        event.type == SDL_EVENT_WINDOW_RESTORED;
@@ -708,10 +736,13 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
 #ifdef KINETIK_NETWORK_RUNTIME
         if (client) {
             kinetik::physics::VehicleControl control;
+            if (duelEnd && Clock::now() >= *duelEnd) break;
+#ifndef KINETIK_ALPHA_CLIENT
             if (options.duel) {
-                if (duelEnd && Clock::now() >= *duelEnd) break;
                 if (client->ready()) control = duel.drive(client->latest(), seat);
-            } else if (focused && (options.driver || options.vehicle)) {
+            } else
+#endif
+            if (focused && (options.driver || options.vehicle)) {
                 const auto* keys = SDL_GetKeyboardState(nullptr);
                 const auto axis = [](bool positive, bool negative) {
                     return static_cast<float>(positive) - static_cast<float>(negative);
@@ -744,7 +775,13 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             if (snapshot.sequence != viewSnapshot) {
                 viewSnapshot = snapshot.sequence;
                 const auto next = matchDisplay.update(snapshot, seat);
-                if (options.duel && !duelEnd && next && next->phase == kinetik::network::MatchPhase::finished) {
+#ifdef KINETIK_ALPHA_CLIENT
+                if (feedback && next) feedback->update(next->feedback);
+                constexpr bool closeOnResult = true;
+#else
+                const bool closeOnResult = options.duel;
+#endif
+                if (closeOnResult && !duelEnd && next && next->phase == kinetik::network::MatchPhase::finished) {
                     std::println("duel_final={}:{} result={}", next->scores[0], next->scores[1], matchResult(*next));
                     duelEnd = Clock::now() + std::chrono::seconds{5};
                 }
@@ -1001,6 +1038,9 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     }
     std::println("pipelines_created={} pipeline_feedback={} pipeline_cache_hits={}",
                  pipelineCache.created(), pipelineCache.reported(), pipelineCache.hits());
+#ifdef KINETIK_ALPHA_CLIENT
+    *options.report = {rendered, static_cast<unsigned>(std::clamp(frameMs.p95()*1000.,0.,60000000.)), duelEnd.has_value()};
+#endif
     frameMs.report("frame");
     prepareMs.report("prepare");
     acquireMs.report("acquire");
@@ -1089,6 +1129,36 @@ std::optional<unsigned> runSandbox(const SandboxOptions& options, const ClientMa
 
 } // namespace
 
+#ifdef KINETIK_ALPHA_CLIENT
+kinetik::client::Report kinetik::client::play(const Match& match)
+{
+    SDL_SetMainReady();
+    Report report;
+    SandboxOptions options;
+    options.assignment = &match;
+    options.report = &report;
+    options.validation = false;
+    options.width = 1920;
+    options.height = 1080;
+    options.quality = rendering::Quality::low;
+    options.resourceDirectory = match.root / "phase1-client";
+    const auto arena = match.root / "maps" / match.map;
+    options.mapDirectory = arena / "windows-client.kpak";
+    options.endpoint = match.endpoint;
+    options.vehicle = match.seat;
+    const auto parts = core::readBoundedFile(arena / "vehicle-parts.txt",1,128*1024);
+    if (!parts) throw std::runtime_error{"Vehicle parts unavailable"};
+    std::ispanstream lines{std::span{reinterpret_cast<const char*>(parts->data()),parts->size()}};
+    for (std::string line; std::getline(lines,line);) {
+        if (line.ends_with('\r')) line.pop_back();
+        if (!line.empty()) options.parts.push_back(sandbox::parsePart(line));
+    }
+    const auto map = loadClientMap(options);
+    if (serialization::revisionHex(map.manifest.revision) != match.revision ||
+        !runSandbox(options,&map)) throw std::runtime_error{"Cannot start assigned match"};
+    return report;
+}
+#else
 int main(int argc, char** argv)
 {
     try {
@@ -1129,3 +1199,4 @@ int main(int argc, char** argv)
         return EXIT_FAILURE;
     }
 }
+#endif

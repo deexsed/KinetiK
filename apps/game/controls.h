@@ -1,0 +1,16 @@
+#define ID_LOGIN 100
+#define ID_NAME 101
+#define ID_PASSWORD 102
+#define ID_SIGNUP 103
+#define ID_SIGNIN 104
+#define ID_PROFILE 105
+#define ID_MAP 106
+#define ID_JOIN 107
+#define ID_STATUS 108
+#define ID_REPORT 109
+#define ID_TITLE 110
+#define ID_ACCESS 111
+#define ID_ARENA 112
+#define ID_CONTROLS 113
+#define ID_CANCEL_QUEUE 114
+#define ID_RELOAD 115
