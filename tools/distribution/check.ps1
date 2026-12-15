@@ -113,6 +113,12 @@ $null = Invoke-Installer $active -Reject
 $null = Invoke-Installer $update
 $clean = Invoke-Installer $active
 Assert-Check (!(Test-Path "$clean/debug.pdb")) 'Unlisted files were copied'
+Publish-TestRelease 3
+$lock = [IO.File]::Open("$install/beta/install.lock", 'Open', 'ReadWrite', 'None')
+try { $null = Invoke-Installer $update -Reject } finally { $lock.Dispose() }
+Assert-Check ((Invoke-Installer $active) -eq $clean) 'Busy installation changed'
+Assert-Check ((Invoke-Installer $update) -match 'active=0.15.3') 'Damaged slot blocked subsequent updates'
+$latest = [IO.File]::ReadAllText($head)
 
 $linked = Join-Path $root 'Переадресация'
 $other = Join-Path $root 'Вне установки'
@@ -123,6 +129,6 @@ Assert-Check (!(Get-ChildItem -LiteralPath $other -Force)) 'Installer followed j
 [IO.Directory]::Delete($linked)
 [IO.File]::WriteAllText("$client/studio.exe",'private')
 $blocked = $false
-try { Publish-TestRelease 3 } catch { $blocked = $true }
-Assert-Check ($blocked -and [IO.File]::ReadAllText($head) -ceq $second) 'Private files published'
+try { Publish-TestRelease 4 } catch { $blocked = $true }
+Assert-Check ($blocked -and [IO.File]::ReadAllText($head) -ceq $latest) 'Private files published'
 Write-Host "Validated public Windows installation in $root"

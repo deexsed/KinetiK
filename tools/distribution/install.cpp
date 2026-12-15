@@ -102,6 +102,15 @@ public:
     {
         const auto path = slot(state_.active);
         require(verify(path).channel == channel_, "Invalid installed channel");
+        const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD mode{};
+        if (GetConsoleMode(output, &mode)) {
+            const auto line = path.native() + L"\r\n";
+            DWORD written{};
+            require(WriteConsoleW(output, line.data(), static_cast<DWORD>(line.size()), &written, nullptr) &&
+                        written == line.size(), "Cannot print installation path");
+            return;
+        }
         const auto text = path.u8string();
         std::cout.write(reinterpret_cast<const char*>(text.data()), static_cast<std::streamsize>(text.size()));
         std::cout << '\n';
@@ -151,7 +160,18 @@ public:
         });
         const auto stage = slot(next);
         ensureDirectory(stage);
-        checkTree(stage);
+        try {
+            checkTree(stage);
+        } catch (const std::runtime_error&) {
+            // The inactive slot may contain foreign files after a repair.
+            // Never delete those files or traverse a link. Preserve at most
+            // one quarantine per slot and require manual inspection thereafter.
+            const auto isolated = root_ / ("quarantine-" + std::string(1, next));
+            require(MoveFileW(stage.c_str(), isolated.c_str()), "Cannot isolate damaged inactive slot");
+            fs::create_directory(stage);
+            checkDirectory(stage);
+            std::cerr << "Preserved damaged slot in quarantine-" << next << '\n';
+        }
         const auto receipt = stage / manifestName;
         const bool resume = present(receipt) && fs::file_size(receipt) == incoming.size() &&
                             readSmall(receipt, maxEnvelope) == incoming;
