@@ -10,7 +10,7 @@ ASSETS = ROOT / "assets/btr"
 OUTPUT = ROOT / "temp/btr-paints/studio"
 ROLES = {"Primary", "Secondary", "Accent"}
 GRADED = {
-    "hulls": ("medium",),
+    "hulls": ("basalt",),
     "weapons": ("shocker", "pulse"),
     "chassis": ("4x4", "8x8", "sprint", "crawler"),
 }
@@ -27,9 +27,16 @@ def bake(source: Path, palettes: dict, output: Path) -> None:
     model = json.loads(source.read_text(encoding="utf-8"))
     buffer, = model["buffers"]
     binary = source.with_suffix(".bin")
-    if (buffer["uri"] != binary.name or binary.stat().st_size != buffer["byteLength"]
-            or model.get("images")):
-        raise ValueError(f"Expected a single local buffer and no images: {source}")
+    if buffer["uri"] != binary.name or binary.stat().st_size != buffer["byteLength"]:
+        raise ValueError(f"Expected a single local buffer: {source}")
+    for image in model.get("images", []):
+        name = image["uri"]
+        if name not in {f"{source.stem}-{role}.png" for role in ("base", "normal", "orm", "emissive")}:
+            raise ValueError(f"Unexpected panel texture: {name}")
+        path = source.with_name(name)
+        if path.resolve().parent != source.parent.resolve() or path.stat().st_size > 16 * 1024**2:
+            raise ValueError(f"Invalid panel texture: {path}")
+        (output / name).write_bytes(path.read_bytes())
 
     panels = {}
     for material in model["materials"]:

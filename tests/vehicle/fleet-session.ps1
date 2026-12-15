@@ -31,6 +31,42 @@ function Get-FleetParts([string] $PackageDirectory) {
     return $bindings.ToArray()
 }
 
+function Get-FleetWheeledFlag([string[]] $Bindings) {
+    if ($Bindings -cmatch ':left-tandem$') { return '--wheeled-8x8' }
+    return '--wheeled'
+}
+
+# Validate every seat instead of assuming a constant count across drive layouts and grades.
+function Assert-BenchmarkParts([string[]] $Bindings) {
+    $lines = @($Bindings | Where-Object { $_ -cne '--part' })
+    $groups = @($lines | Group-Object { ($_ -split ':')[1] })
+    if ($groups.Count -ne 16) { throw 'Expected eight pairs of BTR models' }
+    $seen = [Collections.Generic.HashSet[string]]::new()
+    foreach ($group in $groups) {
+        $roles = @(foreach ($line in $group.Group) {
+            $id, $owner, $role = $line -split ':'
+            if (!$seen.Add($id)) { throw "Duplicate BTR part $id" }
+            $role
+        })
+        $expected = @('top','fixed','fixed','hull-near','hull-mid','hull-far')
+        if ($roles -contains 'fan-c') { $expected += 'fan-c' }
+        elseif ($roles -match '^fan-') { $expected += 'fan-l','fan-r' }
+        foreach ($side in 'left','right') {
+            if ([int]$group.Name.Substring(24) % 2) {
+                $drive = if ($roles -contains 'left-crawler') { 'crawler' } else { 'sprint' }
+                $expected += "$side-$drive"
+                $expected += @("$side-roller") * (@{sprint=5; crawler=7}[$drive])
+            } else {
+                $expected += "$side-front","$side-rear"
+                if ($roles -contains 'left-tandem') { $expected += "$side-tandem","$side-rear" }
+            }
+        }
+        if (Compare-Object ($expected | Sort-Object) ($roles | Sort-Object) -CaseSensitive) {
+            throw "Incomplete BTR model for $($group.Name)"
+        }
+    }
+}
+
 function Start-FleetDrivers {
     Start-SessionClient 'tracked'
     Start-SessionClient 'wheeled'
@@ -45,8 +81,8 @@ function New-TeamMatchPackage([string] $Forge, [string] $Stage, [switch] $HudFix
     if ($BotTeams -and ($FullRoster -or $HudFixture -or $BlockedSpawn -or $Moving)) {
         throw 'Bot teams require their own arena'
     }
-    $source = Join-Path $stage 'Арена.scene.json'
-    $packages = Join-Path $stage 'Пакеты карты'
+    $source = Join-Path $stage 'РђСЂРµРЅР°.scene.json'
+    $packages = Join-Path $stage 'РџР°РєРµС‚С‹ РєР°СЂС‚С‹'
     $scene = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fleet.scene.json') | ConvertFrom-Json
     $scene.entities[0].components[0].position = @(0, 0.88, 7)
     $scene.entities[1].components[0].position = @(0, 0.88, 3.9)

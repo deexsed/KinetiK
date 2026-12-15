@@ -173,13 +173,15 @@ void stationaryWheels(const JoltRuntime& runtime)
     }
 }
 
-void steeringAndBraking(const JoltRuntime& runtime)
+void steeringAndBraking(const JoltRuntime& runtime, unsigned axles)
 {
+    auto tuning = wheeled;
+    tuning.axles = axles;
     World source;
     ground(source);
     chassis(source, wheeledId, wheeled.kind);
     SimulationWorld simulation{runtime, source};
-    require(simulation.attachVehicle(wheeledId, wheeled), "Could not attach wheeled chassis");
+    require(simulation.attachVehicle(wheeledId, tuning), "Could not attach wheeled chassis");
     drive(simulation, wheeledId, {}, 90);
     drive(simulation, wheeledId, {0.48f}, 75);
     const auto before = pose(simulation, wheeledId);
@@ -620,7 +622,8 @@ int main() try
     trackedLaunches(runtime);
     sharedPassage(runtime);
     stationaryWheels(runtime);
-    steeringAndBraking(runtime);
+    steeringAndBraking(runtime, 2);
+    steeringAndBraking(runtime, 4);
     turningLaunch(runtime);
     for (const float steering : {-1.0f, -0.5f, -0.25f, 0.25f, 0.5f, 1.0f}) {
         pivot(runtime, steering);

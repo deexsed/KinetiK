@@ -97,6 +97,7 @@ struct SandboxOptions {
     kinetik::network::NetworkId vehicle{};
     std::optional<kinetik::core::Uuid> vehicleParts;
     std::vector<kinetik::sandbox::PartRequest> parts;
+    std::optional<kinetik::sandbox::HullSurface> hullSurface;
 #endif
 };
 
@@ -108,7 +109,7 @@ SandboxOptions parseOptions(int argc, char** argv)
                            "[--resources <directory>] [--map <windows-client directory or .kpak> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
                            " [--connect <ip:port> [--lineup <file> [--ticket <file>]] [--driver | --vehicle <network-id> [--duel]]"
-                           " [--vehicle-parts <asset-uuid> | --part <instance-uuid>:<chassis-uuid>:<role> ...]]"
+                           " [--vehicle-parts <asset-uuid> | --part <instance-uuid>:<chassis-uuid>:<role> ... [--hull-surface clean|dusty|wet]]]"
 #endif
                            "]";
     SandboxOptions options;
@@ -178,6 +179,13 @@ SandboxOptions parseOptions(int argc, char** argv)
             options.duel = true;
         } else if (argument == "--connect") {
             options.endpoint = readValue(!options.endpoint.empty());
+        } else if (argument == "--hull-surface") {
+            using enum kinetik::sandbox::HullSurface;
+            const auto preset = readValue(options.hullSurface.has_value());
+            if (preset == "clean") options.hullSurface = clean;
+            else if (preset == "dusty") options.hullSurface = dusty;
+            else if (preset == "wet") options.hullSurface = wet;
+            else throw std::invalid_argument{"Expected --hull-surface clean, dusty or wet"};
         } else if (argument == "--vehicle-parts") {
             options.vehicleParts = kinetik::core::parseUuid(readValue(options.vehicleParts.has_value()));
         } else if (argument == "--part") {
@@ -224,6 +232,9 @@ SandboxOptions parseOptions(int argc, char** argv)
     }
     if (options.duel && ((options.vehicle != 1 && options.vehicle != 2) || !options.endpoint.starts_with("127.0.0.1:"))) {
         throw std::runtime_error{"--duel requires localhost and --vehicle 1 or 2"};
+    }
+    if (options.hullSurface && !std::ranges::any_of(options.parts, [](const auto& p) { return hullLevel(p.role); })) {
+        throw std::invalid_argument{"--hull-surface requires hull part bindings"};
     }
     if (options.vehicleParts && !options.parts.empty()) {
         throw std::runtime_error{"--vehicle-parts and --part cannot be combined"};
@@ -859,7 +870,6 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                               [&](const auto& id) { return client->destroyed(id); }, map->parts);
             const auto actors = client->sample();
             scene.apply(actors, map->partsMesh, lineup ? &*lineup : nullptr);
-            instances = scene.instances;
             const auto aspect = static_cast<float>(swapchain->extent.width) / static_cast<float>(swapchain->extent.height);
             const auto now = Clock::now();
             if (!options.driver && vehicleCamera.update(actors, options.vehicle, scene, aspect,
@@ -868,6 +878,9 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                 swapchain->renderer->setShadowPivot(vehicleCamera.pivot());
             }
             previousSample = now;
+            instances = scene.present(actors, now, quality, mapViewProjection,
+                static_cast<float>(swapchain->extent.width), static_cast<float>(swapchain->extent.height),
+                options.hullSurface.value_or(kinetik::sandbox::HullSurface::clean));
             scene.emitEffects(effects, now, map->manifest);
             effectVertices = scene.withTrails(effects.vertices(now, mapViewProjection), actors, now, quality,
                                               mapViewProjection);

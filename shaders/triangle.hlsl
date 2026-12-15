@@ -87,6 +87,8 @@ struct SolidVertexOutput
     [[vk::location(5)]] nointerpolation float3 NormalZ : TEXCOORD3;
     [[vk::location(6)]] float3 LightPosition : TEXCOORD4;
     [[vk::location(7)]] nointerpolation float4 AlbedoTint : TEXCOORD5;
+    [[vk::location(8)]] nointerpolation float3 SurfaceState : TEXCOORD6;
+    [[vk::location(9)]] float3 Local : TEXCOORD7;
 };
 
 SolidVertexOutput VSSolid([[vk::location(0)]] float3 position : POSITION,
@@ -116,6 +118,8 @@ SolidVertexOutput VSSolid([[vk::location(0)]] float3 position : POSITION,
     output.Normal = normal;
     output.Tangent = tangent;
     output.AlbedoTint = albedoTint;
+    output.SurfaceState = float3(normalX.w, normalY.w, normalZ.w);
+    output.Local = position;
     return output;
 }
 
@@ -164,8 +168,10 @@ float4 PSSolid(SolidVertexOutput input, out uint coverage : SV_Coverage) : SV_Ta
 {
     const float4 surface = sampleBase(input.UV, coverage);
     const float luminance = dot(surface.rgb, float3(0.2126, 0.7152, 0.0722));
-    const float3 base = input.AlbedoTint.a > 0.0
-        ? lerp(surface.rgb, input.AlbedoTint.rgb * (0.5 + 0.5 * luminance), input.AlbedoTint.a)
+    const bool masked = input.SurfaceState.x > 0.0;
+    const float tint = input.AlbedoTint.a * (masked ? surface.a : 1.0);
+    float3 base = tint > 0.0
+        ? lerp(surface.rgb, input.AlbedoTint.rgb * (0.5 + 0.5 * luminance), tint)
         : surface.rgb;
     const float3 orm = MetallicRoughnessTexture.Sample(MetallicRoughnessSampler, input.UV).rgb;
     float visibility = orm.r;
@@ -173,8 +179,43 @@ float4 PSSolid(SolidVertexOutput input, out uint coverage : SV_Coverage) : SV_Ta
         visibility = OcclusionTexture.Sample(OcclusionSampler, input.UV).r;
     const float ambient = Solid.TowardCamera.w * lerp(1.0, visibility, Material.Occlusion.x);
     const float metallic = orm.b * Material.EmissiveMetallic.w;
-    const float roughness = max(0.08, orm.g * Material.RoughnessNormal.x);
-    const float3 emissive = EmissiveTexture.Sample(EmissiveSampler, input.UV).rgb * Material.EmissiveMetallic.rgb;
+    float roughness = max(0.08, orm.g * Material.RoughnessNormal.x);
+    const float3 lamp = Material.EmissiveMetallic.rgb;
+    const float3 lens = EmissiveTexture.Sample(EmissiveSampler, input.UV).rgb;
+    float3 emissive = lens * lamp;
+    float shimmer = 0;
+    if (masked)
+    {
+        const float power = input.SurfaceState.x - 1.0;
+        const float signal = frac(input.SurfaceState.y) * 4.0 - 1.0;
+        if (lamp.g > lamp.r && lamp.g > lamp.b)
+            emissive *= saturate(-signal) * saturate(power);
+        else if (lamp.r > 2.0 * lamp.g)
+            emissive *= (0.48 + 1.8 * saturate(signal)) * saturate(power);
+        else
+            emissive *= lamp.b > lamp.r ? saturate(power - 1.0) : saturate(power);
+
+        // Scorch marks in object space stay attached through turns and reset on repair.
+        const float damage = frac(input.SurfaceState.z) * 2.0;
+        const float3 p = input.Local;
+        const float grain = sin(31*p.x + 22*p.z) * sin(18*p.y - 37*p.z);
+        const float coating = (floor(input.SurfaceState.z) - 127.0) / 127.0;
+        const float deposit = saturate(1.2 - p.y + grain * .16) * (1.0 - saturate(lamp.r + lamp.g + lamp.b));
+        const float dust = saturate(-coating) * deposit;
+        const float wet = saturate(coating) * saturate(deposit + surface.a * .25);
+        base = lerp(base, float3(.24, .16, .095), dust * .42) * (1.0 - .23 * wet);
+        roughness = lerp(lerp(roughness, .86, dust), .14, wet);
+        // Heat ripples affect the reflections on the cooling deck only.
+        const float phase = floor(input.SurfaceState.y);
+        if (phase > 0 && p.z > .96 && p.y > .6)
+            shimmer = .045 * sin(46*p.x + 17*p.z + phase * .02464) *
+                      smoothstep(.6, .75, p.y) * (1.0 - smoothstep(.48, .68, abs(p.x)));
+        const float spots = length(float2(abs(p.x) - 0.62, p.z - 0.89)) + 0.046 * grain;
+        const float soot = saturate(damage * 0.55 + smoothstep(0.24, 0.8, damage) *
+            (1 - smoothstep(0.12, 0.62, spots)) + step(0.999, damage) * 0.4);
+        base = lerp(base, float3(0.021, 0.019, 0.018), soot);
+        roughness = lerp(roughness, 0.91, soot);
+    }
 
     float3 localNormal = normalizedDirection(input.Normal);
     if (Material.RoughnessNormal.z > 0.0 && abs(input.Tangent.w) > 0.5)
@@ -185,6 +226,7 @@ float4 PSSolid(SolidVertexOutput input, out uint coverage : SV_Coverage) : SV_Ta
         const float3 perturbation = normalizedDirection(float3(sampleNormal.xy * Material.RoughnessNormal.y, sampleNormal.z));
         localNormal = tangent * perturbation.x + bitangent * perturbation.y + localNormal * perturbation.z;
     }
+    localNormal.x += shimmer;
     const float3 worldNormal = normalizedDirection(input.NormalX * localNormal.x +
         input.NormalY * localNormal.y + input.NormalZ * localNormal.z);
 
@@ -207,6 +249,6 @@ float4 PSSolid(SolidVertexOutput input, out uint coverage : SV_Coverage) : SV_Ta
     const float3 specular = distribution * geometry * fresnel / max(4.0 * nDotL * nDotV, 1e-5);
     const float3 diffuse = base * (1.0 - metallic) * (1.0 - fresnel) / 3.14159265;
     const float irradiance = nDotL * Solid.Sun.w * sunlight(input.LightPosition);
-    return float4(base * ambient + (diffuse + specular) * irradiance + emissive, surface.a);
+    return float4(base * ambient + (diffuse + specular) * irradiance + emissive, masked ? 1.0 : surface.a);
 }
 #endif

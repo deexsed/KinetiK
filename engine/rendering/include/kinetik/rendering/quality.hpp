@@ -49,9 +49,8 @@ inline constexpr std::size_t maxEffectVertices =
 
 // Project all corners of a model-space box. Near-plane intersections retain full detail.
 // The maximum extent is measured in framebuffer pixels, independent of view aspect ratio.
-[[nodiscard]] inline unsigned meshDetail(const std::array<float, 3>& minimum, const std::array<float, 3>& maximum,
-                                       const std::array<float, 16>& clip, float width, float height,
-                                       QualitySettings settings) noexcept
+[[nodiscard]] inline float projectedPixels(const std::array<float, 3>& minimum, const std::array<float, 3>& maximum,
+                                       const std::array<float, 16>& clip, float width, float height) noexcept
 {
     float left = 0, right = 0, bottom = 0, top = 0;
     for (unsigned corner = 0; corner < 8; ++corner) {
@@ -62,7 +61,7 @@ inline constexpr std::size_t maxEffectVertices =
             return x * clip[i] + y * clip[4 + i] + z * clip[8 + i] + clip[12 + i];
         };
         const float w = component(3);
-        if (!(w > 0 && component(2) > 0)) return 0;
+        if (!(w > 0 && component(2) > 0)) return std::numeric_limits<float>::max();
         const float u = component(0) / w;
         const float v = component(1) / w;
         left = corner ? std::min(left, u) : u;
@@ -70,7 +69,14 @@ inline constexpr std::size_t maxEffectVertices =
         bottom = corner ? std::min(bottom, v) : v;
         top = corner ? std::max(top, v) : v;
     }
-    const float pixels = 0.5f * std::max((right - left) * width, (top - bottom) * height);
+    return 0.5f * std::max((right - left) * width, (top - bottom) * height);
+}
+
+[[nodiscard]] inline unsigned meshDetail(const std::array<float, 3>& minimum, const std::array<float, 3>& maximum,
+                                         const std::array<float, 16>& clip, float width, float height,
+                                         QualitySettings settings) noexcept
+{
+    const float pixels = projectedPixels(minimum, maximum, clip, width, height);
     if (pixels >= settings.fullDetailPixels) return 0;
     return pixels >= settings.fullDetailPixels * 0.4f ? 1 : 2;
 }

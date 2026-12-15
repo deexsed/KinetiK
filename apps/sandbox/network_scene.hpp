@@ -1,6 +1,7 @@
 #pragma once
 
-#include "vehicle_parts.hpp"
+#include "basalt_visual.hpp"
+#include "drive_motion.hpp"
 #include "lineup_visuals.hpp"
 #include "team_colors.hpp"
 #include "vehicle_visual.hpp"
@@ -40,6 +41,7 @@ namespace kinetik::sandbox {
         if (motion) {
             if (column == 3) {
                 local[1] += motion->lift;
+                local[2] += motion->longitudinal;
             } else {
                 local = rendering::rotateOffset(motion->rotation, local);
             }
@@ -92,6 +94,7 @@ struct NetworkScene {
         }
         boxes.assign(sourceBoxes.begin(), sourceBoxes.end());
         visibleBoxes.clear();
+        surfaces_.clear();
         instances.clear();
         bindings_.clear();
         std::vector<std::optional<std::size_t>> meshIndex(map.instances.size());
@@ -110,6 +113,7 @@ struct NetworkScene {
             }
             visibleBoxes.push_back(i);
             if (map.bodies[i].motion == world::MotionType::staticBody) {
+                surfaces_.push_back(i);
                 if (!generation && !map.bodies[i].segment &&
                     std::ranges::binary_search(map.instances, id, {}, &serialization::MapInstance::entityId)) {
                     decalReceivers.push_back(boxes[i]);
@@ -133,6 +137,9 @@ struct NetworkScene {
             }
             owner->parts.push_back({*mesh, instances[*mesh].worldFromModel, part, i});
         }
+        if (std::ranges::any_of(parts, [](const PartBinding& part) { return hullLevel(part.role) != 0; })) {
+            hulls_.resize(bindings_.size());
+        }
         generation = revision;
     }
 
@@ -155,7 +162,9 @@ struct NetworkScene {
                 throw std::runtime_error{"Invalid team vehicle in the live scene"};
             }
             for (const auto& part : bindings_[i].parts) {
-                if (partsMesh || !pose || !compatiblePart(part.binding.role, pose->kind)) {
+                const auto role = part.binding.role;
+                const bool tandem = role == PartRole::leftTandem || role == PartRole::rightTandem;
+                if (partsMesh || !pose || !compatiblePart(role, pose->kind) || (tandem && pose->axles != 4)) {
                     throw std::runtime_error{"Vehicle part does not match the authoritative drive layout"};
                 }
             }
@@ -183,20 +192,121 @@ struct NetworkScene {
                     VehicleVisual{instances, *partsMesh}.append(actor, *actor.vehicle, simpleHull);
                 }
             }
+            std::optional<SupportTravel> suspension;
+            if (actor.vehicle && !binding.parts.empty()) {
+                suspension.emplace(*actor.vehicle);
+                suspension->probe(actor, boxes, surfaces_);
+            }
             for (const auto& part : binding.parts) {
                 auto& history = partHistory_[part.index];
                 if (history.life != life) {
                     history = {{}, life};
                 }
-                const auto motion = partMotion(part.binding, *actor.vehicle, history.rotation);
+                auto motion = partMotion(part.binding, *actor.vehicle, history.rotation);
                 // Keep the top in team colours even when the hull wears a custom skin.
                 instances[part.mesh].albedoTint = part.binding.role == PartRole::top ? vehiclePaint(actor.participant)
                     : disabled || part.binding.role == PartRole::fixed ? paint : TeamColor{};
+                const auto role = part.binding.role;
+                if (linkRole(role)) {
+                    const auto& m = part.initial;
+                    const ShoeLoop loop{role, std::hypot(m[8], m[9], m[10])};
+                    const bool right = rightDrive(role);
+                    const auto& pose = *actor.vehicle;
+                    const float source = right ? pose.rightWheelAngle : pose.wheelAngle;
+                    // One full phase turn moves one pitch. Wrapping just permutes identical shoes.
+                    const auto ratio = 2 * std::numbers::pi * suspension->tuning.wheelRadius / loop.pitch;
+                    const auto angle = history.rotation.sample(source, static_cast<float>(ratio));
+                    const double turns = angle / (2 * std::numbers::pi);
+                    const double phase = turns - std::floor(turns);
+                    auto shoe = instances[part.mesh];
+                    for (unsigned j = 0; j < loop.count; ++j) {
+                        const auto offset = loop.shoe(j, phase, *suspension, right, motion.lift);
+                        shoe.worldFromModel = posedMesh(m, binding.originalBox, actor, offset);
+                        if (j == 0) instances[part.mesh] = shoe;
+                        else instances.push_back(shoe);
+                    }
+                    continue;
+                }
+                if (part.binding.radius > 0) {
+                    const auto& [x, y, z, w] = binding.originalBox.rotation;
+                    const auto& p = binding.originalBox.center;
+                    const auto local = rendering::rotateOffset(std::array{-x,-y,-z,w}, std::array{
+                        part.initial[12]-p[0], part.initial[13]-p[1], part.initial[14]-p[2]});
+                    motion.lift = suspension->lift(rightDrive(role), local[2], motion.lift);
+                }
                 instances[part.mesh].worldFromModel = posedMesh(part.initial, binding.originalBox, actor, motion);
             }
             box.center = actor.position;
             box.rotation = actor.rotation;
         }
+    }
+
+    // Select one silhouette after the vehicle camera has acquired the current pose.
+    // Keep KMAP instance order intact for pose interpolation and the next frame.
+    std::span<const rendering::SolidMeshInstance> present(std::span<const network::Actor> actors,
+        core::MonotonicClock::time_point now, rendering::QualitySettings quality,
+        const std::array<float, 16>& view, float width, float height,
+        HullSurface finish = HullSurface::clean)
+    {
+        if (hulls_.empty()) return instances;
+        if (actors.size() != hulls_.size()) throw std::invalid_argument{"Unexpected hull roster"};
+        hidden_.assign(instances.size(), false);
+        for (std::size_t i = 0; i < bindings_.size(); ++i) {
+            const auto& binding = bindings_[i];
+            if (!std::ranges::any_of(binding.parts, [](const Part& p) { return hullLevel(p.binding.role); })) continue;
+            const auto& actor = actors[i];
+            const auto main = binding.mesh.value();
+            const auto& basis = instances[main].worldFromModel;
+            const float fit = static_cast<float>(std::hypot(basis[8], basis[9], basis[10]) / 3.35);
+            const auto position = rendering::rotateOffset(actor.rotation,
+                std::array{0.f, .34f * fit - binding.originalBox.center[1], 0.f});
+            world::AffineMatrix pose{};
+            pose[15] = 1;
+            for (unsigned column = 0; column < 3; ++column) {
+                std::array<float, 3> axis{};
+                axis[column] = fit;
+                const auto rotated = rendering::rotateOffset(actor.rotation, axis);
+                for (unsigned j = 0; j < 3; ++j) pose[4*column + j] = rotated[j];
+                pose[12 + column] = actor.position[column] + position[column];
+            }
+            std::array<float, 16> clip{};
+            for (unsigned j = 0; j < clip.size(); ++j) {
+                for (unsigned k = 0; k < 4; ++k) {
+                    clip[j] += view[j%4 + 4*k] * static_cast<float>(pose[j/4*4 + k]);
+                }
+            }
+            const float pixels = rendering::projectedPixels({-1.1f,-.182f,-1.675f}, {1.1f,.91f,1.675f},
+                                                            clip, width, height);
+            auto& hull = hulls_[i];
+            if (!hull) hull.emplace();
+            hull->update(actor, now, fit, pixels, quality.fullDetailPixels, finish,
+                {static_cast<float>(pose[12]), static_cast<float>(pose[13]), static_cast<float>(pose[14])});
+            hidden_[main] = hull->level() != 0;
+            auto& body = instances[main];
+            body.surfaceState = hull->surface();
+            body.worldFromModel = posedMesh(binding.initial, binding.originalBox, actor,
+                                            PartMotion{.lift = hull->lift()});
+            for (const auto& part : binding.parts) {
+                const auto role = part.binding.role;
+                auto& instance = instances[part.mesh];
+                if (const auto level = hullLevel(role)) {
+                    hidden_[part.mesh] = hull->level() != level;
+                    instance.albedoTint = body.albedoTint;
+                    instance.surfaceState = body.surfaceState;
+                    instance.worldFromModel = pose;
+                } else if (fanRole(role)) {
+                    hidden_[part.mesh] = hidden_[main];
+                    const auto half = hull->angle() * (role == PartRole::fanLeft ? -.5f : .5f);
+                    const PartMotion motion{{0, std::sin(half), 0, std::cos(half)}, hull->lift()};
+                    instance.worldFromModel = posedMesh(part.initial, binding.originalBox, actor, motion);
+                }
+            }
+        }
+        visible_.clear();
+        for (std::size_t i = 0; i < instances.size(); ++i) {
+            if (!hidden_[i]) visible_.push_back(instances[i]);
+        }
+        return visible_;
     }
 
     // Borrow the original batch when there are no trails. Destruction always
@@ -205,12 +315,15 @@ struct NetworkScene {
         std::span<const rendering::DebugVertex> burst, std::span<const network::Actor> actors,
         core::MonotonicClock::time_point now, rendering::QualitySettings quality, const std::array<float, 16>& view)
     {
-        if (trails_.empty()) return burst;
-        if (actors.size() != trails_.size()) throw std::invalid_argument{"Unexpected trail roster"};
+        if (trails_.empty() && hulls_.empty()) return burst;
+        if (!trails_.empty() && actors.size() != trails_.size()) throw std::invalid_argument{"Unexpected trail roster"};
         const auto budget = std::min<std::size_t>(rendering::maxEffectVertices, quality.particleLimit * 6u);
         if (burst.size() >= budget) return burst;
         combined_.clear();
-        for (std::size_t i = 0; i < actors.size(); ++i) {
+        for (const auto& hull : hulls_) {
+            if (hull) hull->append(combined_, budget - burst.size(), view);
+        }
+        for (std::size_t i = 0; i < trails_.size(); ++i) {
             trails_[i].append(combined_, actors[i], now, budget - burst.size(), view);
         }
         if (combined_.empty()) return burst;
@@ -240,7 +353,11 @@ private:
     };
     std::vector<Binding> bindings_;
     std::vector<PartHistory> partHistory_;
+    std::vector<std::size_t> surfaces_;
     std::vector<MovementTrail> trails_;
+    std::vector<std::optional<BasaltVisual>> hulls_;
+    std::vector<bool> hidden_;
+    std::vector<rendering::SolidMeshInstance> visible_;
     std::vector<rendering::DebugVertex> combined_;
     std::size_t baseCount_{};
 };

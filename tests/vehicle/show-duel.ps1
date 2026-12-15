@@ -17,6 +17,7 @@ $units = [Math]::Floor([Math]::Min(75.0, [Math]::Min(($area.Width - 64) / 32, ($
 if ($units -lt 7) { throw 'Primary display is too small for two Sandbox windows' }
 $size = "$($units * 16)x$($units * 10)"
 $bindings = @(Get-FleetParts $PackageDirectory)
+$fleet[2] = Get-FleetWheeledFlag $bindings
 $case = @{ Mode = 'duel'; Rule = '30,3,3'; Seats = 2; Kills = @(2,1); Cause = 'timeLimit' }
 $output = Join-Path $PSScriptRoot '../../temp/phase11/duel-runs'
 Invoke-NetworkSession $BuildDirectory $PackageDirectory $output $Port '' $false `

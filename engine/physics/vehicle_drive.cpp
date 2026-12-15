@@ -69,7 +69,7 @@ JPH::VehicleConstraintSettings configureVehicle(const VehicleTuning& tuning)
             for (bool left : {true, false}) {
                 JPH::Ref<JPH::WheelSettingsWV> wheel = new JPH::WheelSettingsWV;
                 configureWheel(*wheel, tuning, axle, left);
-                wheel->mMaxSteerAngle = axle == 0 ? tuning.maxSteerAngle : 0.0f;
+                wheel->mMaxSteerAngle = axleSteerLimit(tuning, axle);
                 wheel->mMaxBrakeTorque = tuning.brakeTorque;
                 settings.mWheels.push_back(wheel.GetPtr());
             }

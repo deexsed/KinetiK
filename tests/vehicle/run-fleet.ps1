@@ -15,6 +15,9 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'fleet-session.ps1')
 
+if (Test-Path -LiteralPath (Join-Path $PackageDirectory 'vehicle-parts.txt')) {
+    $fleet[2] = Get-FleetWheeledFlag (Get-FleetParts $PackageDirectory)
+}
 Invoke-NetworkSession $BuildDirectory $PackageDirectory $OutputDirectory $Port $RemoteServer $Impaired -ClientFile 'kinetik-fleet-client.exe' -ServerOptions $fleet -Scenario {
     $observer = Start-SessionClient 'observer'
     Wait-SessionStage $observer 12 'role=observer ready=1'

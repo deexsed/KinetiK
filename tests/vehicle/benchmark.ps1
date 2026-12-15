@@ -11,7 +11,7 @@ param(
     [switch] $Headless
 )
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../network/child-process.ps1')
+. (Join-Path $PSScriptRoot 'fleet-session.ps1')
 
 $root = Join-Path $PSScriptRoot "../../temp/phase10/benchmark/$Name"
 $package = Join-Path $root 'package'
@@ -46,8 +46,14 @@ if (!$Headless) {
     if (!$cpu -or !$memory.Sum) { throw 'Cannot determine benchmark CPU or installed RAM' }
     $hardware = @{ Processor = $cpu -join ', '; InstalledRamBytes = [long]$memory.Sum }
 }
+$bindings = @()
+if (!$Headless -or (Test-Path -LiteralPath (Join-Path $package 'vehicle-parts.txt'))) {
+    $bindings = @(Get-FleetParts $package)
+    Assert-BenchmarkParts $bindings
+}
+$wheelFlag = Get-FleetWheeledFlag $bindings
 $serverOptions = foreach ($seat in 1..16) {
-    if ($seat % 2) { '--tracked' } else { '--wheeled' }
+    if ($seat % 2) { '--tracked' } else { $wheelFlag }
     '9d7417d0-9ce3-4793-83be-{0:d12}' -f $seat
 }
 
@@ -74,10 +80,6 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
         $summary.Quality = 'low'
         $summary.Resolution = '1920x1080'
         $summary.Hardware = $hardware
-        $partsFile = Get-Item -LiteralPath (Join-Path $package 'vehicle-parts.txt')
-        if ($partsFile.LinkType -or $partsFile.PSIsContainer -or $partsFile.Length -gt 32KB) {
-            throw 'Expected a regular vehicle part manifest'
-        }
         $archive = (Resolve-Path -LiteralPath "$package/windows-client.kpak").Path
         $summary.ClientArchiveSha256 = (Get-FileHash -LiteralPath $archive).Hash
         $hardware.OS = [Runtime.InteropServices.RuntimeInformation]::OSDescription
@@ -87,12 +89,7 @@ Invoke-NetworkSession $BuildDirectory $package $root $Port '' $false -ClientFile
         $resources = (Resolve-Path -LiteralPath "$BuildDirectory/phase1-client").Path
         $arguments += @('--resources', $resources)
         if ($Performance) { $arguments += '--no-validation' }
-        $parts = Get-Content -LiteralPath $partsFile.FullName
-        if ($parts.Count -ne 160) { throw 'Expected 160 vehicle part bindings' }
-        foreach ($line in $parts) {
-            if ($line -cnotmatch '^[0-9a-f-]{36}:[0-9a-f-]{36}:[a-z-]+$') { throw 'Invalid part binding' }
-            $arguments += @('--part', $line)
-        }
+        $arguments += $bindings
         $view = Start-SessionChild 'sandbox' $sandbox $arguments
         Wait-SessionStage $view 40 'warmup_complete=1'
         if (!(Read-NetworkLog "$logs/sandbox.out").Contains('network_frame_ready=1')) {

@@ -60,7 +60,8 @@ foreach ($seat in 1..16) {
         $parts.Add("${partId}:${id}:$($Matches[3])")
     }
 }
-if ($parts.Count -ne 160) { throw 'Expected eight pairs of complete BTR models' }
+. (Join-Path $PSScriptRoot 'fleet-session.ps1')
+Assert-BenchmarkParts $parts
 foreach ($lane in 0..7) {
     $gate = Copy-BenchmarkEntity $templates[(Get-BenchmarkId 3)] (Get-BenchmarkId (17 + $lane)) (($lane - 3.5) * 4) 0
     $gate.scale[0] = 3.92

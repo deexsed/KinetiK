@@ -1,6 +1,7 @@
 #pragma once
 
 #include "team_colors.hpp"
+#include "track_path.hpp"
 
 #include <kinetik/network/protocol.hpp>
 #include <kinetik/rendering/debug_draw.hpp>
@@ -166,7 +167,7 @@ public:
             }
             for (unsigned axle = 0; axle < tuning.axles; ++axle) {
                 const double z = physics::axlePositionZ(tuning, axle);
-                const double steer = !tracked && axle == 0 ? -pose.steering * tuning.maxSteerAngle : 0;
+                const double steer = -pose.steering * physics::axleSteerLimit(tuning, axle);
                 const auto wheel = mount.offset(0, 0, z).yaw(steer).pitch(-angle);
                 box(body.offset(side * tuning.trackHalfWidth * 0.82, wheelY * 0.5, z),
                     {0.18, std::abs(wheelY), 0.16}, graphite);
@@ -216,12 +217,8 @@ private:
         const double phase = angle * pitchesPerTurn / (2 * pi);
         for (int i = 0; i < count; ++i) {
             const double distance = (i + (phase - std::floor(phase))) * pitch;
-            const bool top = distance >= path / 2;
-            const double run = top ? distance - path / 2 : distance;
-            const auto origin = top ? mount.pitch(pi) : mount;
-            const double bend = std::max(0.0, run - base) / radius;
-            const auto link = origin.offset(0, -radius * std::cos(bend),
-                                            std::min(run, base) - base / 2 + radius * std::sin(bend)).pitch(-bend);
+            const auto point = trackPoint(base, radius, distance);
+            const auto link = mount.offset(0, point.y, point.z).pitch(point.pitch);
             box(link, {width * 1.35, linkThickness, pitch * 0.91}, Finish::graphite);
         }
     }

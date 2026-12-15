@@ -62,7 +62,7 @@ struct VehicleTuning {
     float suspensionDamping = 0.65f; // fraction of critical damping
     float engineTorque = 560.0f; // N m
     float brakeTorque = 6000.0f; // N m per track or per wheel
-    float maxSteerAngle = 0.0f; // radians, wheeled front axle only
+    float maxSteerAngle = 0.0f; // radians at the leading axle
     float grip = 1.0f; // traction multiplier
     float maxSpeed = 10.0f; // m/s
     float turretSpeed = std::numbers::pi_v<float> * 0.5f; // rad/s, visual node only
@@ -126,6 +126,17 @@ inline constexpr float pivotSpeed = 0.65f;
     const auto rate = previous * target < 0 || std::abs(target) < std::abs(previous) ? 20.0f : 10.0f;
     const auto step = rate * core::simulationStepSeconds;
     return previous + std::clamp(target - previous, -step, step);
+}
+
+// On an 8x8 the steering axles are five and three half-spacings ahead
+// of the centre of the non-steering bogie. Jolt scales these limits by input.
+[[nodiscard]] inline float axleSteerLimit(const VehicleTuning& tuning, unsigned axle) noexcept
+{
+    if (axle == 0) return tuning.maxSteerAngle;
+    if (tuning.axles == 4 && axle == 1 && tuning.kind == VehicleKind::wheeled) {
+        return std::atan(0.6f * std::tan(tuning.maxSteerAngle));
+    }
+    return 0.0f;
 }
 
 [[nodiscard]] inline float wheeledYawRate(const VehicleTuning& tuning, float steering, float speed)

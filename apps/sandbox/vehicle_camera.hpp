@@ -1,5 +1,6 @@
 #pragma once
 
+#include "box_probe.hpp"
 #include "network_scene.hpp"
 
 #include <kinetik/rendering/editor_camera.hpp>
@@ -136,27 +137,7 @@ private:
             if (index == ownBox) {
                 continue;
             }
-            const auto& box = scene.boxes[index];
-            const auto& [x, y, z, w] = box.rotation;
-            const std::array inverse{-x, -y, -z, w};
-            const Position offset{pivot[0] - box.center[0], pivot[1] - box.center[1], pivot[2] - box.center[2]};
-            const auto origin = rendering::rotateOffset(inverse, offset);
-            const auto direction = rendering::rotateOffset(inverse, ray);
-            double enter = 0, exit = 1;
-            for (std::size_t axis = 0; axis < 3 && enter <= exit; ++axis) {
-                const double half = box.halfExtents[axis] + 0.12;
-                if (std::abs(direction[axis]) < 1e-9) {
-                    if (std::abs(origin[axis]) > half) {
-                        exit = -1;
-                    }
-                    continue;
-                }
-                const double a = (-half - origin[axis]) / direction[axis];
-                const double b = (half - origin[axis]) / direction[axis];
-                enter = std::max(enter, std::min(a, b));
-                exit = std::min(exit, std::max(a, b));
-            }
-            if (enter <= exit) {
+            if (boxEntry(scene.boxes[index], pivot, ray, 0.12)) {
                 return true;
             }
         }

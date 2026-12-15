@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -17,7 +18,34 @@
 
 namespace kinetik::sandbox {
 
-enum class PartRole { fixed, top, left, right, leftFront, rightFront, leftRear, rightRear, leftRoller, rightRoller };
+enum class PartRole { fixed, top, left, right, leftFront, rightFront, leftRear, rightRear, leftRoller, rightRoller,
+                      leftTandem, rightTandem, leftSprint, rightSprint, leftCrawler, rightCrawler,
+                      fanCenter, fanLeft, fanRight, hullNear, hullMid, hullFar };
+
+inline bool linkRole(PartRole role)
+{
+    using enum PartRole;
+    return role == leftSprint || role == rightSprint || role == leftCrawler || role == rightCrawler;
+}
+
+inline bool rightDrive(PartRole role)
+{
+    using enum PartRole;
+    return role == rightFront || role == rightTandem || role == rightRear || role == rightRoller ||
+           role == rightSprint || role == rightCrawler;
+}
+
+inline bool fanRole(PartRole role)
+{
+    using enum PartRole;
+    return role == fanLeft || role == fanRight || role == fanCenter;
+}
+
+inline unsigned hullLevel(PartRole role)
+{
+    using enum PartRole;
+    return role == hullNear ? 1u : role == hullMid ? 2u : role == hullFar ? 3u : 0u;
+}
 
 struct PartRequest {
     core::Uuid part;
@@ -31,7 +59,12 @@ struct PartRequest {
     constexpr std::pair<std::string_view, PartRole> names[]{
         {"fixed", fixed}, {"top", top}, {"left", left}, {"right", right},
         {"left-front", leftFront}, {"right-front", rightFront}, {"left-rear", leftRear}, {"right-rear", rightRear},
-        {"left-roller", leftRoller}, {"right-roller", rightRoller}
+        {"left-sprint", leftSprint}, {"right-sprint", rightSprint},
+        {"left-crawler", leftCrawler}, {"right-crawler", rightCrawler},
+        {"left-tandem", leftTandem}, {"right-tandem", rightTandem},
+        {"left-roller", leftRoller}, {"right-roller", rightRoller},
+        {"fan-c", fanCenter}, {"fan-l", fanLeft}, {"fan-r", fanRight},
+        {"hull-near", hullNear}, {"hull-mid", hullMid}, {"hull-far", hullFar}
     };
     if (text.size() <= 74 || text[36] != ':' || text[73] != ':') {
         throw std::invalid_argument{"--part expects <instance-uuid>:<chassis-uuid>:<role>"};
@@ -115,15 +148,35 @@ struct PartBinding {
         }
         const auto owner = static_cast<std::size_t>(body - map.bodies.begin());
         float radius = 0;
-        if (role != fixed && role != top && role != left && role != right) {
+        if (role != fixed && role != top && role != left && role != right && !fanRole(role) && !hullLevel(role)) {
             const auto asset = std::ranges::lower_bound(map.meshes, mesh->assetId, {}, &serialization::MapMesh::assetId);
             if (asset == map.meshes.end() || asset->assetId != mesh->assetId) {
                 throw std::invalid_argument{"Missing rolling part mesh"};
             }
             const auto index = static_cast<std::size_t>(asset - map.meshes.begin());
-            radius = rollingRadius(meshes[index], mesh->worldFromModel, boxes[owner]);
+            if (linkRole(role)) {
+                // One small template is repeated up to 66 times, never a full vehicle.
+                if (meshes[index].indices.size() > 1536 || meshes[index].primitives.size() > 4) {
+                    throw std::invalid_argument{"Track shoe exceeds the instancing budget"};
+                }
+            } else {
+                radius = rollingRadius(meshes[index], mesh->worldFromModel, boxes[owner]);
+            }
         }
         bindings.push_back({static_cast<std::size_t>(mesh - map.instances.begin()), owner, role, radius});
+    }
+    for (const auto& [owner, role] : slots) {
+        if (linkRole(role) && (slots.contains({owner, leftSprint}) != slots.contains({owner, rightSprint}) ||
+                              slots.contains({owner, leftCrawler}) != slots.contains({owner, rightCrawler}) ||
+                              (slots.contains({owner, leftSprint}) && slots.contains({owner, leftCrawler})))) {
+            throw std::invalid_argument{"Expected one matching pair of tracks"};
+        }
+        if ((hullLevel(role) || fanRole(role)) &&
+            (!slots.contains({owner, hullNear}) || !slots.contains({owner, hullMid}) || !slots.contains({owner, hullFar}) ||
+             slots.contains({owner, fanLeft}) != slots.contains({owner, fanRight}) ||
+             (slots.contains({owner, fanCenter}) && slots.contains({owner, fanLeft})))) {
+            throw std::invalid_argument{"Expected all hull levels with zero, one central or two side fans"};
+        }
     }
     return bindings;
 }
@@ -133,11 +186,23 @@ struct PartBinding {
     using enum PartRole;
     switch (role) {
     case fixed:
+    case fanCenter:
+    case fanLeft:
+    case fanRight:
+    case hullNear:
+    case hullMid:
+    case hullFar:
     case top: return true;
     case left:
     case right:
+    case leftSprint:
+    case rightSprint:
+    case leftCrawler:
+    case rightCrawler:
     case leftRoller:
     case rightRoller: return kind == physics::VehicleKind::tracked;
+    case leftTandem:
+    case rightTandem:
     case leftFront:
     case rightFront:
     case leftRear:
@@ -149,6 +214,7 @@ struct PartBinding {
 struct PartMotion {
     std::array<float, 4> rotation{0, 0, 0, 1};
     float lift{};
+    float longitudinal{};
 };
 
 // Scale the shortest signed travel, not the absolute wrapped network angle.
@@ -173,13 +239,16 @@ struct WheelRotation {
 {
     using enum PartRole;
     const auto role = part.role;
-    if (role == fixed) {
+    if (role == fixed || fanRole(role) || hullLevel(role)) {
         return {};
     }
-    const auto tuning = physics::vehicleTuning(pose.kind);
+    auto tuning = physics::vehicleTuning(pose.kind);
+    if (pose.kind == physics::VehicleKind::wheeled) tuning.axles = pose.axles;
     const bool front = role == leftFront || role == rightFront;
-    const bool rightSide = role == rightFront || role == rightRear || role == rightRoller;
-    const float yaw = role == top ? pose.turretYaw : front ? pose.steering * tuning.maxSteerAngle : 0;
+    const bool tandem = role == leftTandem || role == rightTandem;
+    const bool rightSide = rightDrive(role);
+    const float yaw = role == top ? pose.turretYaw :
+        (front || tandem) ? pose.steering * physics::axleSteerLimit(tuning, tandem ? 1u : 0u) : 0;
     const float spin = part.radius > 0
         ? rotation.sample(rightSide ? pose.rightWheelAngle : pose.wheelAngle, tuning.wheelRadius / part.radius) : 0;
     // Rotation about -Y after wheel roll about -X. The authoring pose has

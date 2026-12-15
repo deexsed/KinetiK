@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)] [string] $PackageDirectory,
     [ValidateRange(1, 65535)] [int] $Port = 28942,
     [ValidateRange(0, 2147483647)] [int] $Frames = 0,
-    [ValidateRange(0, 2)] [int] $Vehicle = 0
+    [ValidateRange(0, 2)] [int] $Vehicle = 0,
+    [ValidateSet('clean','dusty','wet')] [string] $HullSurface
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,6 +15,7 @@ $ErrorActionPreference = 'Stop'
 
 $sandbox = (Resolve-Path -LiteralPath (Join-Path $BuildDirectory 'apps/sandbox/kinetik-sandbox-vulkan.exe')).Path
 $bindings = Get-FleetParts $PackageDirectory
+$fleet[2] = Get-FleetWheeledFlag $bindings
 
 $output = Join-Path $PSScriptRoot '../../temp/phase9/visual'
 Invoke-NetworkSession $BuildDirectory $PackageDirectory $output $Port '' $false -ClientFile 'kinetik-fleet-client.exe' -ServerOptions $fleet -Scenario {
@@ -21,6 +23,7 @@ Invoke-NetworkSession $BuildDirectory $PackageDirectory $output $Port '' $false 
     $summary.Frames = $Frames
     $summary.SandboxSha256 = (Get-FileHash -LiteralPath $sandbox -Algorithm SHA256).Hash
     $arguments = @('--map', $clientPackage, '--connect', $endpoint) + $bindings
+    if ($HullSurface) { $arguments += @('--hull-surface', $HullSurface.ToLowerInvariant()) }
     if ($Vehicle) { $arguments += @('--vehicle', [string] $Vehicle) }
     if ($Frames) { $arguments += [string] $Frames }
     $view = Start-SessionChild 'sandbox' $sandbox $arguments

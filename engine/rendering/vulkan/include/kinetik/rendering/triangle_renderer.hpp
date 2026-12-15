@@ -97,6 +97,11 @@ struct SolidMeshInstance {
     std::optional<world::SurfaceFinish> finish = std::nullopt;
     // Linear RGBA in [0, 1]. Alpha is the tint weight, independent of material opacity.
     std::array<float, 4> albedoTint{};
+    // Optional opaque finish. Base alpha masks tint. Warm, cool and red emissive
+    // factors select running, auxiliary and rear lamps. Green-dominant white
+    // is the reverse cell. Channels are power [0,2], reverse/brake [-1,1],
+    // damage [0,1], dust/moisture [-1,1] and thermal phase [0,1] (zero disables).
+    std::optional<std::array<float, 5>> surfaceState = std::nullopt;
 };
 
 // Counts for solid geometry recorded in one frame, after culling and batching.

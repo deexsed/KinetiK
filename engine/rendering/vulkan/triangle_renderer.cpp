@@ -839,8 +839,21 @@ SolidDrawStats TriangleRenderer::record(vk::CommandBuffer commands, const Triang
                 }
                 finish = sharedMaterials_->sets[static_cast<std::size_t>(*instance.finish)];
             }
-            const auto transform = solidTransform(clipFromWorld, sun.clipFromWorld, instance.worldFromModel,
-                                                  instance.albedoTint);
+            auto transform = solidTransform(clipFromWorld, sun.clipFromWorld, instance.worldFromModel,
+                                            instance.albedoTint);
+            if (instance.surfaceState) {
+                const auto [power, signal, damage, coating, heat] = *instance.surfaceState;
+                if (!(power >= 0 && power <= 2 && signal >= -1 && signal <= 1 && damage >= 0 && damage <= 1 &&
+                      coating >= -1 && coating <= 1 && heat >= 0 && heat <= 1)) {
+                    throw std::invalid_argument{"Invalid solid surface state"};
+                }
+                // The normal matrix uses only xyz. Keep zero padding as the ordinary material path.
+                transform.normalFromModel[0][3] = 1 + power;
+                // Keep the signal and damage as fractions, each secondary channel
+                // as a byte in the integer part. No extra vertex attributes.
+                transform.normalFromModel[1][3] = (signal + 1) * .25f + std::round(heat * 255);
+                transform.normalFromModel[2][3] = damage * .5f + std::round(coating * 127) + 127;
+            }
             if (append(*solidScene_[instance.meshIndex], transform, finish) && previous != instance.meshIndex) {
                 previous = instance.meshIndex;
                 ++stats.meshes;

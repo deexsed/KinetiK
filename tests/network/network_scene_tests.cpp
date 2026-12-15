@@ -302,6 +302,74 @@ void rejects(F operation)
     throw std::runtime_error{"Accepted an invalid modular vehicle binding"};
 }
 
+void driveMotion()
+{
+    using namespace sandbox;
+    using enum PartRole;
+    constexpr std::array<float, 4> identity{0, 0, 0, 1};
+    constexpr core::Uuid body{std::byte{1}}, leftId{std::byte{2}}, rightId{std::byte{3}};
+    constexpr auto near = [](double a, double b) { return std::abs(a-b) < 1e-5; };
+    const auto layout = network::VehiclePose{physics::VehicleKind::tracked, 0, 0, 0, 0, 0, .2142857f};
+    std::array actors{network::Actor{1, {0,.88f,0}, identity, {}, layout}};
+    constexpr std::array road{
+        serialization::StaticBox{{}, {0,-.1f,0}, {3,.1f,3}, identity},
+        serialization::StaticBox{{}, {-.78f,.04f,-1.13f}, {.3f,.04f,.25f}, identity}};
+    SupportTravel supports{layout};
+    supports.probe(actors.front(), road, std::array<std::size_t,2>{0,1});
+    require(near(supports.lift(false,-1.13,0), .07) && near(supports.lift(true,-1.13,0), -.01) &&
+            near(supports.lift(false,1.13,0), -.01), "One raised support moved the entire suspension");
+    supports.probe(actors.front(), road, std::array<std::size_t,1>{0});
+    require(near(supports.lift(false,-1.13,0), 0), "Removed step retained its contact");
+
+    serialization::MapPackage map{};
+    map.entityIds = {body, leftId, rightId};
+    constexpr world::AffineMatrix unit{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    for (const auto& id : map.entityIds) map.instances.push_back({id, id, unit});
+    map.bodies = {{body, world::MotionType::dynamic, 1, false, 0}};
+    const std::array boxes{serialization::StaticBox{body, {0,.88f,0}, {1,1,1}, identity}};
+    std::vector meshes(3, rendering::SolidMeshInstance{0,unit});
+    for (const auto role : {leftSprint, leftCrawler}) {
+        const bool heavy = role == leftCrawler;
+        const ShoeLoop loop{role,1};
+        require(loop.count == (heavy ? 66 : 60), "Drive count disagrees with the asset");
+        const std::array parts{PartBinding{1,0,role,0}, PartBinding{2,0,heavy ? rightCrawler : rightSprint,0}};
+        for (unsigned i : {1u,2u}) {
+            auto& m = meshes[i].worldFromModel;
+            m[12] = i==1 ? -.85 : .85;
+            m[13] = .036;
+            m[14] = -loop.base/2;
+        }
+        NetworkScene scene;
+        scene.synchronize(map, boxes, meshes, 0, [](const auto&) { return false; }, parts);
+        auto& pose = *actors.front().vehicle;
+        pose = layout;
+        scene.apply(actors);
+        const auto count = 1 + 2*loop.count;
+        require(scene.instances.size() == count && near(scene.instances[1].worldFromModel[13],.036) &&
+                near(scene.instances[2+loop.count/2].worldFromModel[13],.036+2*loop.radius),
+                "Track contact surface or upper return misplaced");
+        const float step = static_cast<float>(loop.pitch / (.30*4));
+        pose.wheelAngle = step;
+        pose.rightWheelAngle = -step;
+        scene.apply(actors);
+        const auto a = scene.instances[1].worldFromModel[14];
+        const auto b = scene.instances[2].worldFromModel[14];
+        require(near(a,-loop.base/2 + loop.pitch*.25) && near(b,-loop.base/2 + loop.pitch*.75),
+                "Differential pivot did not advance the tracks in opposite directions");
+        pose = layout;
+        scene.apply(actors);
+        require(scene.instances.size() == count && near(scene.instances[1].worldFromModel[14],-loop.base/2),
+                "Reversing left duplicate links or failed to restore the initial phase");
+    }
+    WheelRotation spin;
+    const network::VehiclePose eight{physics::VehicleKind::wheeled,4,1};
+    const auto front = partMotion({0,0,leftFront,.3f},eight,spin);
+    const auto second = partMotion({0,0,leftTandem,.3f},eight,spin);
+    require(front.rotation[1] < second.rotation[1] && second.rotation[1] < 0 &&
+            partMotion({0,0,leftRear,.3f},eight,spin).rotation == identity,
+            "8x8 steering did not diminish towards the fixed rear bogie");
+}
+
 void boundParts()
 {
     using namespace sandbox;
@@ -349,6 +417,10 @@ void boundParts()
     invalid({mount, {hub, second, leftRoller}});
     invalid({mount, {cap, chassis, rightFront}});
     invalid({{hub, chassis, top}, {cap, chassis, top}});
+    invalid({{hub, chassis, fanLeft}});
+    invalid({{hub, chassis, rightSprint}});
+    invalid({{hub, chassis, leftCrawler}, {cap, chassis, rightSprint}});
+    invalid({{hub, chassis, hullNear}, {cap, chassis, hullFar}});
 
     const std::array requests{mount, PartRequest{cap, chassis, top}, PartRequest{frame, chassis, fixed}};
     const auto parts = resolveParts(map, requests, boxes, resources);
@@ -642,6 +714,73 @@ void vehicleScene()
             "Spectator ignored an obstruction away from the group centre");
 }
 
+void basaltPresentation()
+{
+    using namespace std::chrono_literals;
+    using namespace sandbox;
+    using enum PartRole;
+    constexpr world::AffineMatrix identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    constexpr core::Uuid chassis{std::byte{1}};
+    serialization::MapPackage map{};
+    map.bodies = {{chassis, world::MotionType::dynamic, 1, false, 0}};
+    std::vector<rendering::SolidMeshInstance> meshes;
+    std::vector<PartRequest> requests;
+    for (unsigned char i = 1; i <= 6; ++i) {
+        const core::Uuid id{std::byte{i}};
+        map.entityIds.push_back(id);
+        map.instances.push_back({id, id, identity});
+        meshes.push_back({i, identity});
+        if (i > 1) requests.push_back({id, chassis, std::array{fanLeft, fanRight, hullNear, hullMid, hullFar}[i-2]});
+    }
+    const std::array boxes{serialization::StaticBox{chassis, {0,.88f,0}, {1,1,1}, {0,0,0,1}}};
+    const auto parts = resolveParts(map, requests, boxes, {});
+    NetworkScene scene;
+    scene.synchronize(map, boxes, meshes, 0, [](const auto&) { return false; }, parts);
+    std::array actors{network::Actor{1, {0,.88f,0}, {0,0,0,1}, {}, network::VehiclePose{}, network::Participant{0,100}}};
+    auto& actor = actors[0];
+    const auto start = core::MonotonicClock::time_point{1s};
+    constexpr auto quality = rendering::qualitySettings(rendering::Quality::medium);
+    constexpr std::array<float,16> view{1,0,0,0, 0,1,0,0, 0,0,.1f,0, 0,0,.5f,1};
+    const auto frame = [&](auto time, float width) {
+        scene.apply(actors);
+        return scene.present(actors, start + time, quality, view, width, width);
+    };
+    const auto first = frame(0ms, 1600);
+    require(first.size() == 3 && first.front().surfaceState.value()[0] == 0, "Unexpected startup pose");
+    actor.velocity[2] = -10;
+    for (int i = 1; i <= 12; ++i) frame(i * 50ms, 1600);
+    const auto running = frame(610ms, 1600);
+    require(running[0].surfaceState.value()[0] > 1 && std::abs(running[1].worldFromModel[2]) > .01 &&
+            std::abs(running[1].worldFromModel[2] + running[2].worldFromModel[2]) < .0001,
+            "Missing auxiliary lights or counter-rotation");
+    require(running[0].surfaceState.value()[4] > 0, "Missing heat shimmer under load");
+    for (auto preset : {HullSurface::dusty, HullSurface::wet}) {
+        scene.apply(actors);
+        const auto material = scene.present(actors, start + 620ms, quality, view, 1600, 1600, preset);
+        require(material[0].surfaceState.value()[3] == (preset == HullSurface::wet ? 1.f : -1.f),
+                "Surface preview lost its material state");
+    }
+    actor.velocity[2] = 0;
+    require(frame(660ms, 1600)[0].surfaceState.value()[1] == 1, "Missing brake signal");
+    actor.velocity[2] = 3;
+    require(frame(710ms, 1600)[0].surfaceState.value()[1] == -1, "Missing reverse signal");
+    const auto exhaust = scene.withTrails({}, actors, start + 710ms, quality, view);
+    require(!exhaust.empty() && std::ranges::all_of(exhaust, [](const auto& v) { return v.position[2] > 0; }),
+            "Expected only rear exhaust and no projected headlights");
+    for (const auto [width, mesh] : {std::pair{550.f, 4u}, {260.f, 5u}, {80.f, 6u}}) {
+        const auto visible = frame(800ms, width);
+        require(visible.size() == 1 && visible[0].meshIndex == mesh, "LOD overlap or stray rotor");
+    }
+    actor.participant->health = 0;
+    const auto wreck = frame(900ms, 1600)[0].surfaceState.value();
+    require(wreck[0] == 0 && wreck[2] == 1, "Disabled hull kept its lamps or lost damage");
+    require(!scene.withTrails({}, actors, start + 900ms, quality, view).empty(), "Missing wreck effects");
+    actor.participant = network::Participant{0,100,0,1};
+    const auto fresh = frame(1s, 1600);
+    require(fresh.size() == 3 && fresh[0].surfaceState.value()[2] == 0 && fresh[1].worldFromModel[2] == 0,
+            "New life retained damage or rotor phase");
+}
+
 void vehicleCameraRespawn()
 {
     constexpr float aspect = 1.7F;
@@ -702,8 +841,10 @@ int main() try
     posedScene();
     destructionBurst();
     partAsset();
+    driveMotion();
     boundParts();
     vehicleScene();
+    basaltPresentation();
     vehicleCameraRespawn();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
