@@ -42,11 +42,16 @@ void hudLayout()
         MatchView{finished, {2, 2}, 5, 0, 1}};
     for (const auto& view : views) {
         for (const auto [w, h] : {std::pair{64u, 64u}, {183u, 103u}, {184u, 104u}, {320u, 180u},
-                                  {961u, 541u}, {1920u, 1080u}, {3840u, 2160u}}) {
-            for (const float scale : {1.0f, 1.5f, 2.0f}) {
+                                  {368u, 208u}, {960u, 540u}, {961u, 541u}, {1920u, 1080u}, {3840u, 2160u}}) {
+            for (const float scale : {1.0f, 1.5f, 2.0f, 2.5f, 4.0f}) {
                 const auto hud = sandbox::matchHud(view, w, h, scale);
                 require(!hud.empty() && hud.size() % 6 == 0 && hud.size() <= rendering::maxOverlayVertices,
                         "HUD stream exceeds the Vulkan budget or has incomplete quads");
+                for (std::size_t i = 0; i < hud.size(); i += 6) {
+                    const auto middle = static_cast<float>(h / 2);
+                    require(hud[i + 2].position[1] <= middle - 2 || hud[i].position[1] >= middle + 2,
+                            "HUD covered the middle of the playfield");
+                }
                 for (const auto& vertex : hud) {
                     const auto [x, y, z] = vertex.position;
                     require(x >= 0 && x <= w && y >= 0 && y <= h && z == 0 &&
@@ -83,7 +88,8 @@ void hudLayout()
         }
     };
     checkLine({playing, {1, 0}, 2, 60, 1, 0, 0, network::ContactFeedback::none, true}, 64, 64, 38, "SPAWN WAIT");
-    checkLine(spectatorWin, 64, 64, 24, "LIMIT 1000");
+    checkLine(spectatorWin, 64, 64, 21, "LIMIT 1000");
+    checkLine({playing, {0, 0}, 2, 30, 0, 100, 0, network::ContactFeedback::miss}, 184, 104, 39, "MISS");
     checkLine(spectatorWin, 64, 64, 38, "T2 WINS");
     checkLine(spectatorWin, 64, 64, 52, "SCORE");
     checkLine({finished, {0, 0}, 2, 0, 0}, 183, 103, 91, "TIME UP");

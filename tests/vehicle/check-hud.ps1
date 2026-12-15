@@ -117,7 +117,7 @@ function Test-HudFrame($Bitmap, [string] $Phase, [string] $Role) {
         $orange = $strip.R -gt 210 -and $strip.B -lt 130
         if ($Phase -in 'hit', 'miss', 'blocked') {
             # Verify the left glyph of the status at native overlay resolution.
-            $scale = 2 * $unit
+            $scale = [Math]::Min(2 * $unit, [Math]::Floor(($Bitmap.Height / 2 - 44 * $unit) / 7))
             if ($Phase -eq 'blocked') {
                 $rows = 17,17,17,21,21,27,17 # W
                 $scale = $unit

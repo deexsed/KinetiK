@@ -72,11 +72,11 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
     if (u == 0) {
         // Preserve readable one-pixel strokes even in the smallest supported window.
         if (w >= 64 && h >= 64) {
-            canvas.rect(center - 31, 2, 62, 31, panel);
-            canvas.text(center - 15, 4, 1, std::to_string(view.scores[0]), teamColors[0]);
-            canvas.text(center + 15, 4, 1, std::to_string(view.scores[1]), teamColors[1]);
-            canvas.text(center, 14, 1, clockText(view.seconds), white);
-            canvas.text(center, 24, 1, std::format("LIMIT {}", view.scoreLimit), muted);
+            canvas.rect(center - 31, 1, 62, 29, panel);
+            canvas.text(center - 15, 3, 1, std::to_string(view.scores[0]), teamColors[0]);
+            canvas.text(center + 15, 3, 1, std::to_string(view.scores[1]), teamColors[1]);
+            canvas.text(center, 12, 1, clockText(view.seconds), white);
+            canvas.text(center, 21, 1, std::format("LIMIT {}", view.scoreLimit), muted);
             auto status = matchResult(view, true);
             if (view.phase == MatchPhase::waiting) status = "WAIT";
             if (view.phase == MatchPhase::playing) {
@@ -117,11 +117,15 @@ std::vector<rendering::DebugVertex> matchHud(const MatchView& view, unsigned wid
     if (view.respawnSeconds) status = "RESPAWN IN " + clockText(view.respawnSeconds);
     if (view.feedback != network::ContactFeedback::none) status = contactLabel(view.feedback);
     if (!status.empty()) {
-        const int scale = status.size() <= 12 ? 2 * u : u;
-        const int half = (static_cast<int>(status.size()) * 3 + 4) * scale;
         const int y = top + 31 * u;
-        canvas.rect(center - half, y, 2 * half, 7 * scale + 6 * u, panel);
-        canvas.text(center, y + 3 * u, scale, status, white);
+        // Keep feedback above the centre of the action even at high DPI.
+        // The panel has 3u padding on each side of the seven glyph rows.
+        const int padding = 3 * u;
+        const int available = h / 2 - 2 * u - y - 2 * padding;
+        const int scale = std::min(status.size() <= 12 ? 2 * u : u, available / 7);
+        const int half = (static_cast<int>(status.size()) * 3 + 4) * scale;
+        canvas.rect(center - half, y, 2 * half, 7 * scale + 2 * padding, panel);
+        canvas.text(center, y + padding, scale, status, white);
     }
 
     if (view.phase == MatchPhase::finished || !view.team) {
