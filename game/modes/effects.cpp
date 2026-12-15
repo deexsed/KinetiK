@@ -49,14 +49,13 @@ bool DamageEffects::apply(const Effect& effect) noexcept
     if (size_ >= entries_.size() || (effect.source != respawnShieldSource && equipment >= equipmentLimit)) {
         return false;
     }
-    auto index = size_++;
-    while (index > 0) {
-        const auto& prior = entries_[index - 1].effect;
-        if (std::tie(prior.priority, prior.source) <= std::tie(effect.priority, effect.source)) break;
-        entries_[index] = entries_[index - 1];
-        --index;
-    }
-    entries_[index] = {effect, effect.duration};
+    const auto end = entries_.begin() + size_;
+    const auto position = std::upper_bound(entries_.begin(), end, effect, [](const Effect& value, const Entry& entry) {
+        return std::tie(value.priority, value.source) < std::tie(entry.effect.priority, entry.effect.source);
+    });
+    std::move_backward(position, end, end + 1);
+    *position = {effect, effect.duration};
+    ++size_;
     return true;
 }
 
