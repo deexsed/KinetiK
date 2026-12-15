@@ -15,6 +15,7 @@
 #include <iostream>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 
@@ -48,21 +49,29 @@ void report(Client& client, NetworkId seat, const Snapshot& frame, bool draw, bo
               << " post_match_inputs=" << postMatchInputs << " result=passed\n";
 }
 
+template<std::size_t seats>
 void runBots(const serialization::MapPackage& map, Client& client, bool late)
 {
+    static_assert(seats == 2 || seats == 4);
+    constexpr bool teams = seats == 4;
+    constexpr auto limit = teams ? 5 : 3;
     constexpr auto duration = 30 * second;
     require(map.entityIds.size() >= 5, "Missing vehicles, gates or floor in bot arena");
-    const auto central = std::ranges::find(map.bodies, map.entityIds[2], &serialization::MapBody::entityId);
-    require(central != map.bodies.end() && central->motion == world::MotionType::staticBody,
-            "Missing static obstacle in bot arena");
-    const bool solid = !central->segment;
+    bool solid = false;
+    if constexpr (!teams) {
+        const auto central = std::ranges::find(map.bodies, map.entityIds[2], &serialization::MapBody::entityId);
+        require(central != map.bodies.end() && central->motion == world::MotionType::staticBody,
+                "Missing static obstacle in bot arena");
+        solid = !central->segment;
+    }
+    const auto label = teams ? "teams" : "bots";
     float lateralTravel{};
     const auto deadline = Clock::now() + (late ? 10s : 40s);
     std::uint64_t sequence{};
     std::optional<std::uint64_t> finishedTick;
     std::optional<Match> finalMatch;
-    std::array<Participant, 2> finalPlayers{};
-    std::bitset<2> moved;
+    std::array<Participant, seats> finalPlayers{};
+    std::bitset<seats> moved;
     bool waiting{}, playing{}, damaged{}, killed{}, respawned{};
     auto remaining = duration;
     std::array<std::uint16_t, 2> scores{};
@@ -72,7 +81,7 @@ void runBots(const serialization::MapPackage& map, Client& client, bool late)
         const auto& frame = client.latest();
         if (!client.ready() || frame.sequence == sequence || frame.generation != client.generation()) continue;
         sequence = frame.sequence;
-        require(frame.match && frame.match->scoreLimit == 3 && frame.actors.size() == 2 &&
+        require(frame.match && frame.match->scoreLimit == limit && frame.actors.size() == seats &&
                     frame.processed == 0 && frame.match->feedback == ContactFeedback::none,
                 "Bot observer lost its roster, configuration or read-only role");
         const auto& match = *frame.match;
@@ -82,27 +91,31 @@ void runBots(const serialization::MapPackage& map, Client& client, bool late)
         remaining = match.remainingTicks;
         scores = match.scores;
 
-        const bool gate = client.destroyed(map.entityIds[2]);
+        const bool gate = !teams && client.destroyed(map.entityIds[2]);
         require((!solid || !gate) && frame.generation == (gate ? 1u : 0u) && !client.destroyed(map.entityIds[3]) &&
                     !client.destroyed(map.entityIds[4]),
                 "Bot arena destruction state does not match the central gate");
-        for (std::size_t i = 0; i < frame.actors.size(); ++i) {
+        std::array<Participant, seats> players{};
+        std::array<unsigned, 2> teamDeaths{};
+        for (std::size_t i = 0; i < seats; ++i) {
             const auto& actor = frame.actors[i];
-            const auto kind = i == 0 ? physics::VehicleKind::tracked : physics::VehicleKind::wheeled;
+            const auto team = i % 2;
+            const auto kind = team == 0 ? physics::VehicleKind::tracked : physics::VehicleKind::wheeled;
             require(actor.id == i + 1 && actor.vehicle && actor.vehicle->kind == kind && actor.participant &&
-                        actor.participant->team == i,
+                        actor.participant->team == team,
                     "Bot snapshot lost a participant, vehicle kind or team");
             const auto& bot = *actor.participant;
-            const auto deaths = scores[1 - i];
+            players[i] = bot;
             const auto down = bot.health == 0;
-            require((bot.health == 100 || ((solid || gate) && (bot.health == 50 || down))) &&
-                        deaths == bot.life + down &&
+            teamDeaths[team] += bot.life + down;
+            require((bot.health == 100 || ((teams || solid || gate) && (bot.health == 50 || down))) &&
                         (down ? bot.respawnTicks > 0 && bot.respawnTicks <= second : bot.respawnTicks == 0),
                     "Bot health, score and respawn state disagree");
             if (match.phase == MatchPhase::playing) {
                 lateralTravel = std::max(lateralTravel, std::abs(actor.position[0]));
-                const float spawnZ = i == 0 ? 7.f : -7.f;
-                if (std::hypot(actor.position[0], actor.position[2] - spawnZ) > 0.25f &&
+                const float spawnZ = (team == 0 ? 1.f : -1.f) * (teams ? 14.f : 7.f);
+                const float spawnX = teams ? (i < 2 ? -4.f : 4.f) : 0.f;
+                if (std::hypot(actor.position[0] - spawnX, actor.position[2] - spawnZ) > 0.25f &&
                     std::hypot(actor.velocity[0], actor.velocity[2]) > 0.5f) {
                     moved.set(i);
                 }
@@ -111,37 +124,39 @@ void runBots(const serialization::MapPackage& map, Client& client, bool late)
                 respawned |= bot.life > 0;
             }
         }
+        require(teamDeaths[0] == scores[1] && teamDeaths[1] == scores[0],
+                "Bot team deaths do not match the opposing score");
         if (match.phase == MatchPhase::waiting) {
             require(!playing && !finishedTick && remaining == duration && !gate && scores[0] == 0 && scores[1] == 0,
-                    "Bot match advanced before both drivers were ready or returned to waiting");
+                    "Bot match advanced before all drivers were ready or returned to waiting");
             if (!waiting) {
                 waiting = true;
-                std::cout << "bots=waiting" << std::endl;
+                std::cout << label << "=waiting" << std::endl;
             }
             continue;
         }
         if (match.phase == MatchPhase::playing) {
-            require(!finishedTick && remaining > 0 && scores[0] < 3 && scores[1] < 3,
+            require(!finishedTick && remaining > 0 && scores[0] < limit && scores[1] < limit,
                     "Bot match kept playing after reaching its end condition");
             if (!playing) {
                 playing = true;
-                std::cout << "bots=playing" << std::endl;
+                std::cout << label << "=playing" << std::endl;
             }
             continue;
         }
-        require(match.phase == MatchPhase::finished && remaining > 0 && std::max(scores[0], scores[1]) == 3 &&
-                    std::min(scores[0], scores[1]) < 3 && (solid || gate),
-                "Bot match did not reach its score limit after navigating the barrier");
+        require(match.phase == MatchPhase::finished && remaining > 0 && std::max(scores[0], scores[1]) == limit &&
+                    std::min(scores[0], scores[1]) < limit && (teams || solid || gate),
+                "Bot match did not reach its score limit before timeout");
         if (!late) {
             require(waiting && playing, "Bot observer missed a match phase");
             require(!solid || lateralTravel > 2.f, "Neither bot travelled past the edge of the four-metre wall");
-            require(moved[0], "Tracked bot did not leave its spawn");
-            require(moved[1], "Wheeled bot did not leave its spawn");
+            for (std::size_t i = 0; i < seats; ++i) {
+                if (!moved[i]) throw std::runtime_error{"Bot did not leave spawn " + std::to_string(i + 1)};
+            }
             require(damaged, "Bot observer missed the first health loss");
             require(killed, "Bot observer missed an elimination");
             require(respawned, "Bot observer missed a respawn");
         }
-        const std::array players{*frame.actors[0].participant, *frame.actors[1].participant};
         if (!finishedTick) {
             finishedTick = frame.tick;
             finalMatch = match;
@@ -298,7 +313,11 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
         return;
     }
     if (scenario == "bots") {
-        runBots(map, client, late);
+        runBots<2>(map, client, late);
+        return;
+    }
+    if (scenario == "teams") {
+        runBots<4>(map, client, late);
         return;
     }
     const bool shield = scenario == "shield";
@@ -515,7 +534,7 @@ int main(int argc, char** argv) try
 {
     const bool impaired = argc == 6 && asciiArgument(argv[5]) == "impaired";
     require(argc == 5 || impaired,
-            "Usage: kinetik-tdm-client <package> <endpoint> <seat|watch> <combat|shield|draw|hud|full|moving|bots> [impaired]");
+            "Usage: kinetik-tdm-client <package> <endpoint> <seat|watch> <combat|shield|draw|hud|full|moving|bots|teams> [impaired]");
     const auto endpoint = asciiArgument(argv[2]);
     const auto role = asciiArgument(argv[3]);
     const auto scenario = asciiArgument(argv[4]);
@@ -529,7 +548,7 @@ int main(int argc, char** argv) try
     }
     require((seat <= fullSeats && scenario == "full") ||
                 (seat <= 2 && (scenario == "combat" || scenario == "shield" || scenario == "draw" || scenario == "moving")) ||
-                (seat == 1 && scenario == "hud") || (!seat && scenario == "bots"),
+                (seat == 1 && scenario == "hud") || (!seat && (scenario == "bots" || scenario == "teams")),
             "Unknown TDM seat or scenario");
     run(std::filesystem::path{argv[1]}, endpoint.c_str(), seat, scenario, liveObserver, impaired);
     return EXIT_SUCCESS;
