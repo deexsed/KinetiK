@@ -19,7 +19,7 @@ public:
 
     void update(physics::VehicleControl control);
     // Terminal operation after the frame loop. Wait up to 2 s for the server
-    // to release the seat. Returns false if the peer did not close in time.
+    // to confirm release explicitly. Before ready(), cancels locally and returns true.
     [[nodiscard]] bool leave();
     [[nodiscard]] bool ready() const noexcept;
     [[nodiscard]] std::vector<Actor> sample() const;

@@ -191,11 +191,11 @@ void Transport::authorize(Connection connection) noexcept
     }
 }
 
-void Transport::close(Connection connection, const char* reason, bool linger) noexcept
+void Transport::close(Connection connection, const char* reason, bool linger, CloseCode code) noexcept
 {
     const auto peer = std::ranges::find(peers_, connection, &Peer::id);
     if (connection != invalidConnection && peer != peers_.end()) {
-        sockets_->CloseConnection(connection, 0, reason, linger);
+        sockets_->CloseConnection(connection, static_cast<int>(code), reason, linger);
         *peer = {};
     }
 }
@@ -223,6 +223,7 @@ void Transport::statusChanged(SteamNetConnectionStatusChangedCallback_t* event) 
                state == k_ESteamNetworkingConnectionState_ProblemDetectedLocally) {
         if (state == k_ESteamNetworkingConnectionState_ClosedByPeer && self.owns(connection)) {
             ++self.diagnostics_.closedByPeer;
+            self.diagnostics_.lastPeerClose = PeerClose{connection, event->m_info.m_eEndReason};
         }
         self.close(connection, "connection ended");
     }

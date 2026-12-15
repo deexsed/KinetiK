@@ -182,7 +182,8 @@ bool Client::leave()
         std::this_thread::sleep_for(2ms);
     }
     impl_->transport.close(impl_->connection, "left");
-    return impl_->transport.diagnostics().closedByPeer != 0;
+    const auto& close = impl_->transport.diagnostics().lastPeerClose;
+    return close && close->connection == impl_->connection && close->code == static_cast<int>(CloseCode::sessionLeft);
 }
 bool Client::ready() const noexcept { return impl_->latest.sequence != 0; }
 bool Client::destroyed(const core::Uuid& id) const noexcept { return impl_->state && impl_->state->destroyed(id); }

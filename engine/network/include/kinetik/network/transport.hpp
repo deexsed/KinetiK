@@ -26,6 +26,13 @@ inline constexpr auto authorizationTimeout = std::chrono::seconds{5};
     return seats < maxTransportPeers ? maxTransportPeers - seats : 0;
 }
 
+enum class CloseCode : int { generic = k_ESteamNetConnectionEnd_App_Generic, sessionLeft = 1001 };
+
+struct PeerClose {
+    Connection connection;
+    int code;
+};
+
 struct Received {
     Connection connection;
     std::span<const std::byte> bytes; // Borrowed only until the pump handler returns.
@@ -44,6 +51,7 @@ struct TransportDiagnostics {
     std::uint64_t closedByPeer{};
     std::uint64_t expiredConnections{};
     std::uint64_t invalidMessages{};
+    std::optional<PeerClose> lastPeerClose;
 };
 
 struct ConnectionStats {
@@ -71,7 +79,8 @@ public:
     // Call only after the session layer accepts the peer. Incoming connections
     // expire on pump after authorizationTimeout regardless of received traffic.
     void authorize(Connection connection) noexcept;
-    void close(Connection connection, const char* reason, bool linger = false) noexcept;
+    void close(Connection connection, const char* reason, bool linger = false,
+               CloseCode code = CloseCode::generic) noexcept;
 
     // Not reentrant. Handles at most 64 messages and 384 KiB of payload per call.
     // Handler exceptions propagate after releasing the current GNS message.

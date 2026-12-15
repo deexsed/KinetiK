@@ -39,7 +39,7 @@ void report(Client& client, NetworkId seat, const Snapshot& frame, bool draw, bo
     const auto match = *frame.match;
     const auto generation = frame.generation;
     std::cout << "network " << client.diagnostics() << std::endl;
-    require(client.leave(), "Timed out waiting for the server to confirm departure");
+    require(client.leave(), "Server did not confirm departure");
     std::cout << "seat=" << seat << " score=" << match.scores[0] << ':' << match.scores[1] << " draw=" << draw
               << " remaining_ticks=" << match.remainingTicks << " generation=" << generation
               << " damaged=" << damaged << " killed=" << killed << " respawned=" << respawned

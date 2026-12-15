@@ -237,7 +237,7 @@ private:
         auto& peer = it->second;
         if (peer.ready && std::holds_alternative<Leave>(*message)) {
             peers_.erase(it);
-            transport_.close(id, "session left");
+            transport_.close(id, "session left", false, CloseCode::sessionLeft);
             return;
         }
         if (!peer.ready && std::holds_alternative<Ready>(*message)) {
