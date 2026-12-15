@@ -43,6 +43,7 @@ void check(const std::filesystem::path& root)
     invalid("pulse", "unknown");
     invalid("#59C3AB", "#12gg34");
     invalid("dust", "bad");
+    invalid("\"operation\"", "\"stacking\": \"stack\", \"operation\"");
     invalid("\"cooldown\": 24", "\"cooldown\": 0");
     invalid("\"value\": 80", "\"value\": 201");
     invalid("\"value\": 80", "\"value\": -1");

@@ -271,11 +271,6 @@ StudioWindow {
                         field: "equipment.duration"; label: qsTr("Duration in ticks")
                         from: 0; to: 3600; value: editor.vehicle.equipment.duration
                     }
-                    Caption { text: qsTr("Stacking") }
-                    Choice {
-                        field: "equipment.stacking"; label: qsTr("Stacking")
-                        model: ["refresh", "stack"]; selected: editor.vehicle.equipment.stacking
-                    }
                     Caption { text: qsTr("Removal") }
                     Choice {
                         field: "equipment.removal"; label: qsTr("Removal")

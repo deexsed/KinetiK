@@ -62,14 +62,14 @@ Skin skin(const Json& json)
 
 Effect equipment(const Json& json)
 {
-    requireFields(json, {"operation", "value", "priority", "duration", "stacking", "removal"}, "equipment");
+    requireFields(json, {"operation", "value", "priority", "duration", "removal"}, "equipment");
     const auto op = choice<EffectOp>(json, "operation", {{"add", EffectOp::add}, {"multiply", EffectOp::multiply},
                                                        {"override", EffectOp::overrideValue}});
     Effect effect{equipmentSource, op,
                   number(json, "value", op == EffectOp::add ? -99 : 1, op == EffectOp::multiply ? 200 : 100),
                   static_cast<std::uint8_t>(number(json, "priority", 0, 255)),
                   core::SimulationTicks{number(json, "duration", 0, 3600)},
-                  choice<Stacking>(json, "stacking", {{"refresh", Stacking::refresh}, {"stack", Stacking::stack}}),
+                  Stacking::refresh,
                   choice<Removal>(json, "removal", {{"manual", Removal::manual}, {"onDeath", Removal::onDeath}})};
     effect.validate();
     return effect;
@@ -140,11 +140,11 @@ std::string defaultLineup()
         "version":1, "vehicles":[
           {"entity":"9d7417d0-9ce3-4793-83be-000000000001","name":"Бастион","drive":"tracked","speed":11,
            "weapon":{"kind":"pulse","power":40,"cooldown":24,"reach":26},
-           "equipment":{"operation":"multiply","value":80,"priority":10,"duration":0,"stacking":"refresh","removal":"manual"},
+           "equipment":{"operation":"multiply","value":80,"priority":10,"duration":0,"removal":"manual"},
            "skin":{"paint":"#59C3AB","trail":"dust"}},
           {"entity":"9d7417d0-9ce3-4793-83be-000000000002","name":"Аврора","drive":"wheeled","speed":19,
            "weapon":{"kind":"guard","power":30,"cooldown":15,"reach":22},
-           "equipment":{"operation":"add","value":-5,"priority":5,"duration":600,"stacking":"refresh","removal":"onDeath"},
+           "equipment":{"operation":"add","value":-5,"priority":5,"duration":600,"removal":"onDeath"},
            "skin":{"paint":"#F28C38","trail":"spark"}}
         ]})");
 }
