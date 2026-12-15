@@ -127,6 +127,34 @@ void timeout()
               match.scores()[0] == 0 && match.scores()[1] == (draw ? 0 : 1), "Wrong timed result");
     }
 }
+
+void finalTick()
+{
+    // Seats are sparse and all odd. Teams must follow roster order, not ID parity.
+    constexpr std::array<SeatId, 4> seats{3, 7, 11, 15};
+    for (const bool decidingPoint : {false, true}) {
+        TeamDeathmatch match{MatchConfig::parse("2,2,1"), seats};
+        match.start();
+        check(match.damage(3, 7, 100) && match.damage(15, 11, 100), "Both teams must be able to score");
+        for (int tick = 1; tick < 120; ++tick) {
+            match.advance([](SeatId id) { return id == 11; });
+        }
+        check(match.remaining().count() == 1 && !match.active(7) && match.active(11) &&
+              match.players().at(7).respawnIn.count() == 1 && match.players().at(11).life == 1,
+              "Blocked respawn affected the other team or the match clock");
+        if (decidingPoint) {
+            check(match.damage(15, 3, 100) && match.phase() == Phase::finished,
+                  "Deciding point on the last playable tick did not end the match immediately");
+        }
+        match.advance([](SeatId) -> bool { throw std::runtime_error{"Blocked spawn retried at match end"}; });
+        check(match.phase() == Phase::finished && match.scores()[0] == 1 &&
+              match.scores()[1] == (decidingPoint ? 2 : 1) && match.remaining().count() == (decidingPoint ? 1u : 0u),
+              "Incorrect final score or termination reason");
+        check(!match.damage(11, 15, 100) && match.players().at(15).health == 100 &&
+              match.players().at(15).kills == match.scores()[1] && match.players().at(7).life == 0,
+              "Final player statistics changed after the match");
+    }
+}
 } // namespace
 
 int main() try {
@@ -135,6 +163,7 @@ int main() try {
     consecutiveRespawns();
     statisticsSurviveRespawn();
     timeout();
+    finalTick();
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
