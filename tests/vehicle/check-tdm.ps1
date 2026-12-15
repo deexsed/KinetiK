@@ -40,6 +40,9 @@ for ($index = 0; $index -lt $tdmCases.Count; ++$index) {
         -ServerOptions ($assignments + @('--tdm', $case.Rule)) -Scenario {
             $profileArgs = @()
             if ($Impaired) { $profileArgs += 'impaired' }
+            # Start before the drivers to observe the whole match without occupying a seat.
+            $watcher = Start-SessionChild 'live-observer' $client (@($clientPackage, $endpoint, 'watch', $mode) + $profileArgs)
+            Wait-SessionStage $watcher 10 'seat=0 waiting=1'
             # Bound concurrent loopback handshakes, but avoid paying the simulated
             # RTT serially for every driver. Admit the last driver only after all
             # other seats have observed the waiting phase.
@@ -53,7 +56,7 @@ for ($index = 0; $index -lt $tdmCases.Count; ++$index) {
                 $drivers += $batch
             }
             $drivers += Start-SessionChild "seat-$seats" $client (@($clientPackage, $endpoint, [string] $seats, $mode) + $profileArgs)
-            Wait-SessionStage $drivers 25
+            Wait-SessionStage ($drivers + $watcher) 25
             $observer = Start-SessionChild 'late-observer' $client (@($clientPackage, $endpoint, '0', $mode) + $profileArgs)
             Wait-SessionStage $observer 10
             $report = Read-NetworkLog (Join-Path $logs 'server.out')
@@ -73,7 +76,7 @@ for ($index = 0; $index -lt $tdmCases.Count; ++$index) {
             $summary.EndReason = $record.endReason
             $summary.RemainingTicks = $record.remainingTicks
             $summary.Network = [ordered]@{}
-            foreach ($peer in ($drivers + $observer)) {
+            foreach ($peer in ($drivers + $watcher + $observer)) {
                 $result = Read-SessionOutput $peer
                 if ($result -cnotmatch '(?m)^network .*ping_ms=(-?\d+) pending=\d+ discarded=(\d+) corrections=(\d+) correction_p95_m=([0-9.]+) ') {
                     throw "Missing network diagnostics for $($peer.Role)"

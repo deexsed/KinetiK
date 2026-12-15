@@ -48,14 +48,13 @@ void report(Client& client, NetworkId seat, const Snapshot& frame, bool draw, bo
               << " post_match_inputs=" << postMatchInputs << " result=passed\n";
 }
 
-void runFull(const serialization::MapPackage& map, Client& client, NetworkId seat)
+void runFull(const serialization::MapPackage& map, Client& client, NetworkId seat, bool late)
 {
     constexpr auto initialTicks = 15 * second;
     constexpr auto respawnTicks = 10 * second;
     constexpr std::array<std::uint16_t, 2> expected{fullPairs, 0};
     constexpr auto floorIndex = fullSeats + fullPairs;
     require(map.entityIds.size() == floorIndex + 1, "Missing vehicles, gates or floor in full TDM arena");
-    const bool late = seat == 0;
     const bool attacks = seat % 2 != 0;
     // Five admission batches can each take up to ten seconds. Match time
     // starts only after every seat has entered the session.
@@ -84,8 +83,8 @@ void runFull(const serialization::MapPackage& map, Client& client, NetworkId sea
         const auto& match = *frame.match;
         const bool playing = match.phase == MatchPhase::playing;
         const bool finished = match.phase == MatchPhase::finished;
-        require(frame.processed >= ack && (!late || (finished && frame.processed == 0)),
-                "Full TDM acknowledgement regressed or leaked to the late observer");
+        require(frame.processed >= ack && (seat || frame.processed == 0) && (!late || finished),
+                "Full TDM acknowledgement regressed, leaked to an observer or preceded the expected final state");
         ack = frame.processed;
         require(match.remainingTicks > 0 && match.remainingTicks <= remaining &&
                     (!finishedTick || (finished && match.remainingTicks == remaining)),
@@ -158,7 +157,8 @@ void runFull(const serialization::MapPackage& map, Client& client, NetworkId sea
             continue;
         }
         require(finished && match.scores == expected && open.all() && frame.generation >= 1 &&
-                    (late || (damaged.all() && firstPlayingAck && ack > *firstPlayingAck && remaining < initialTicks)),
+                    (late || (damaged.all() && firstPlayingAck && (!seat || ack > *firstPlayingAck) &&
+                              remaining < initialTicks)),
                 "Full TDM final state is missing combat, destruction, time or command acknowledgements");
         require(!attacks || (segmentConfirmed && hitConfirmed), "Full TDM attacker missed segment or damage feedback");
         if (!finishedTick) finishedTick = frame.tick;
@@ -170,13 +170,15 @@ void runFull(const serialization::MapPackage& map, Client& client, NetworkId sea
     throw std::runtime_error{"Timed out waiting for the full TDM result: " + client.diagnostics()};
 }
 
-void run(const std::filesystem::path& package, const char* endpoint, NetworkId seat, std::string_view scenario, bool impaired)
+void run(const std::filesystem::path& package, const char* endpoint, NetworkId seat, std::string_view scenario,
+         bool liveObserver, bool impaired)
 {
     const auto map = serialization::readMapPackage(package / "manifest.kmap");
     Client client{map, endpoint, seat};
     if (impaired) test::enableImpairment();
+    const bool late = seat == 0 && !liveObserver;
     if (scenario == "full") {
-        runFull(map, client, seat);
+        runFull(map, client, seat, late);
         return;
     }
     const bool draw = scenario == "draw";
@@ -185,9 +187,8 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
     const std::size_t targetIndex = 1 - attackerIndex;
     const bool attacks = !draw && seat == attackerIndex + 1;
     const bool arena = scenario != "hud";
-    const bool late = seat == 0;
     require(!arena || map.entityIds.size() >= 4, "Missing arena gates");
-    const auto deadline = Clock::now() + 20s;
+    const auto deadline = Clock::now() + (liveObserver ? 35s : 20s);
     unsigned postMatchInputs{};
     std::uint64_t sequence{};
     std::optional<std::uint64_t> finishedTick;
@@ -210,7 +211,7 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
             nextInteract = now + 350ms;
             postMatchInputs += finishedTick.has_value();
         }
-        client.update({.throttle = driving ? 0.45f : 0.f, .brake = moving && !late && !driving ? 1.f : 0.f,
+        client.update({.throttle = driving ? 0.45f : 0.f, .brake = moving && seat && !driving ? 1.f : 0.f,
                        .turret = turret, .interact = interact});
         std::this_thread::sleep_for(2ms);
         const auto& frame = client.latest();
@@ -256,9 +257,9 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
                 gateOpened = true;
             }
         }
+        if (!seat) require(frame.processed == 0, "Observer inherited driver inputs");
         if (late) {
-            require(match.phase == MatchPhase::finished && frame.processed == 0,
-                    "Late observer missed the final state or inherited driver commands");
+            require(match.phase == MatchPhase::finished, "Late observer missed the final state");
         }
         if (draw) {
             require(target.health == 100 && target.respawnTicks == 0 && target.life == 0 && match.scores == expected,
@@ -289,7 +290,7 @@ void run(const std::filesystem::path& package, const char* endpoint, NetworkId s
                     if (!moved.test(i) && distance > 0.25f && direction * actor.velocity[2] > 0.5f) {
                         moved.set(i);
                         std::cout << "moving_seat=" << actor.id << " approach_m=" << distance
-                                  << " speed_mps=" << direction * actor.velocity[2] << " tick=" << frame.tick << '\n';
+                                  << " speed_mps=" << direction * actor.velocity[2] << " tick=" << frame.tick << std::endl;
                     }
                     if (i + 1 == seat) driving = !killed && distance < 1.25f;
                 }
@@ -380,19 +381,24 @@ int main(int argc, char** argv) try
 #endif
 {
     const bool impaired = argc == 6 && asciiArgument(argv[5]) == "impaired";
-    require(argc == 5 || impaired, "Usage: kinetik-tdm-client <package> <endpoint> <seat> <combat|draw|hud|full|moving> [impaired]");
+    require(argc == 5 || impaired,
+            "Usage: kinetik-tdm-client <package> <endpoint> <seat|watch> <combat|draw|hud|full|moving> [impaired]");
     const auto endpoint = asciiArgument(argv[2]);
     const auto role = asciiArgument(argv[3]);
     const auto scenario = asciiArgument(argv[4]);
+    const bool liveObserver = role == "watch";
     NetworkId seat{};
-    const auto end = role.data() + role.size();
-    const auto [pos, error] = std::from_chars(role.data(), end, seat);
-    require(error == std::errc{} && pos == end &&
-                ((seat <= fullSeats && scenario == "full") ||
-                 (role.size() == 1 && ((seat <= 2 && (scenario == "combat" || scenario == "draw" || scenario == "moving")) ||
-                                       (seat == 1 && scenario == "hud")))),
+    if (!liveObserver) {
+        require(role.size() == 1 || scenario == "full", "Invalid TDM seat length");
+        const auto end = role.data() + role.size();
+        const auto [pos, error] = std::from_chars(role.data(), end, seat);
+        require(error == std::errc{} && pos == end, "Invalid TDM seat");
+    }
+    require((seat <= fullSeats && scenario == "full") ||
+                (seat <= 2 && (scenario == "combat" || scenario == "draw" || scenario == "moving")) ||
+                (seat == 1 && scenario == "hud"),
             "Unknown TDM seat or scenario");
-    run(std::filesystem::path{argv[1]}, endpoint.c_str(), seat, scenario, impaired);
+    run(std::filesystem::path{argv[1]}, endpoint.c_str(), seat, scenario, liveObserver, impaired);
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
