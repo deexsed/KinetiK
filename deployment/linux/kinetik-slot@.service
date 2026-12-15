@@ -1,0 +1,26 @@
+[Unit]
+Description=KinetiK match slot %i
+After=network-online.target postgresql.service kinetik-service@results.service
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=6
+
+[Service]
+User=kinetik-slot
+StateDirectory=kinetik-%i
+StateDirectoryMode=0700
+EnvironmentFile=/etc/kinetik/slot.env
+ExecStart=/usr/bin/python3 -IB /opt/kinetik/current/host.py /etc/kinetik/%i.json
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=40min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+LimitCORE=0
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

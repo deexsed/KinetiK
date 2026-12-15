@@ -1,0 +1,46 @@
+# Эксплуатация закрытой альфы
+
+Подготовьте Linux x64 с systemd, PostgreSQL 17, Python 3.11+ и зависимостями из [сборки аккаунтов](../../docs/roadmap/phase-13.md). Установите миграции 001–007 и права отдельных ролей. Для существующей БД см. [переход с 006](database.md). Не давайте процессам права владельца схемы.
+
+## Конфигурация узла
+
+Создайте непривилегированных пользователей kinetik-accounts, kinetik-results и kinetik-slot. Используйте файлы /etc/kinetik/{accounts,results,slot}.env под управлением администратора. Для каждого задайте PGDATABASE, PGUSER, PGHOST и при необходимости PGPASSFILE с доступом только соответствующей роли. Для удалённого PostgreSQL включите PGSSLMODE=verify-full и PGSSLROOTCERT. Роли соответственно api, receiver и launcher. Для двух API дополнительно укажите BIND, PORT, CERT, KEY и MODE. Значение MODE для accounts равно --accounts, для results это абсолютный путь CA клиентов mTLS. Откройте извне только HTTPS аккаунтов и UDP игровых слотов. Закрытый ключ отправителя выдавайте только kinetik-slot. Храните секреты за пределами каталога релизов.
+
+Пример /etc/kinetik/depot1.json. Подставьте опубликованные адреса и хеши из доверенной сборки карты. Получить объект sha256 можно через `python3 -IB deployment/linux/host.py --pins /srv/kinetik/depot`. Каталог карты доступен службам только для чтения. Имя слота определяет его StateDirectory.
+
+```json
+{
+  "version": 1,
+  "state": "/var/lib/kinetik-depot1",
+  "mapRoot": "/srv/kinetik/depot",
+  "sha256": {"map.json":"…","lineup.json":"…","linux-server.kpak":"…"},
+  "server": "/opt/kinetik/current/kinetik-game-server",
+  "backend": "/opt/kinetik/current/kinetik-game-backend",
+  "sender": "/opt/kinetik/current/kinetik-result-sender",
+  "listen": "0.0.0.0:29455",
+  "endpoint": "192.0.2.10:29455",
+  "tdm": "300,30,3",
+  "resultOrigin": "https://localhost:29454",
+  "ca": "/etc/kinetik/ca.pem",
+  "certificate": "/etc/kinetik/slot.pem",
+  "key": "/etc/kinetik/slot.key"
+}
+```
+
+## Выкладка
+
+Запускайте от администратора из проверенного дерева исходников. Для второй карты заведите независимый слот terrasses1 с отдельным портом и состоянием. В activate перечислите **все** слоты хоста. Обновляйте по одному узлу. Если стоп завершился с ошибкой, проверьте очередь и доставку до повторной попытки.
+
+```sh
+sh deployment/linux/deploy.sh stage /opt/kinetik 0.15.0-alpha.6 \
+  builds/delivery/apps/server/kinetik-game-server \
+  builds/linux-backend-release/backend/kinetik-game-backend \
+  builds/delivery/apps/server/kinetik-result-sender
+sh deployment/linux/deploy.sh activate /opt/kinetik 0.15.0-alpha.6 depot1 terrasses1
+systemctl enable kinetik-service@accounts kinetik-service@results kinetik-slot@depot1 kinetik-slot@terrasses1
+systemctl is-active kinetik-service@accounts kinetik-service@results
+python3 -IB /opt/kinetik/current/host.py --health /etc/kinetik/depot1.json
+journalctl -u kinetik-slot@depot1 --since '15 minutes ago'
+```
+
+После обновления проверьте авторизацию и матч с тестовыми аккаунтами. Ошибки запуска, устаревший health.json, рост очереди и отсутствие подтверждения требуют проверки журнала. Запускайте `psql -X -f deployment/linux/monitor.sql` от роли launcher каждые сутки для удаления отчётов старше 14 дней и просроченных билетов. Для отката повторите activate с предыдущим номером, когда версия совместима с текущими контрактами и схемой. Не перезаписывайте SQLite или PostgreSQL при откате бинарников. Манифест в releases проверяет сохранность уже доверенной локальной копии. Он не удостоверяет поставщика.

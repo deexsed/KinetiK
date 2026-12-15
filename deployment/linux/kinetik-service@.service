@@ -1,0 +1,22 @@
+[Unit]
+Description=KinetiK backend %i
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=6
+
+[Service]
+User=kinetik-%i
+EnvironmentFile=/etc/kinetik/%i.env
+ExecStart=/opt/kinetik/current/kinetik-game-backend ${BIND} ${PORT} ${MODE} ${CERT} ${KEY}
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+LimitCORE=0
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

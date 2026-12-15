@@ -22,7 +22,7 @@ cmake --build builds/delivery --target kinetik-result-sender kinetik-game-server
 psql -X -v ON_ERROR_STOP=1 -f backend/results/001_match_results.sql \
   -f backend/economy/002_accounts.sql -f backend/economy/003_rewards.sql \
   -f backend/economy/004_store.sql -f backend/accounts/005_auth.sql \
-  -f backend/economy/006_matches.sql
+  -f backend/economy/006_matches.sql -f backend/economy/007_matchmaking.sql
 psql -X -v ON_ERROR_STOP=1 -v api=kinetik_api -v operator=kinetik_launcher \
   -v receiver=kinetik_receiver -f backend/economy/grants.sql
 ```
