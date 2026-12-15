@@ -89,6 +89,9 @@ void drive(const std::filesystem::path& package, const std::string& endpoint, ne
         const bool front = seat <= gates;
         const float z = vehicle.position[2];
         if (z < (front ? -20.f : 2.f)) {
+            if (maneuver != Maneuver::complete) {
+                throw std::runtime_error{"Slalom incomplete before first reversal"};
+            }
             reversing = true;
         } else if (z > (front ? -6.f : startZ)) {
             reversing = false;
@@ -110,10 +113,12 @@ void drive(const std::filesystem::path& package, const std::string& endpoint, ne
             } else if (maneuver == Maneuver::right && offset > 0.30f && forwardX > 0.08f && vehicle.velocity[0] > 0.25f) {
                 right = offset;
                 maneuver = Maneuver::center;
-            } else if (maneuver == Maneuver::center && std::abs(offset) < 0.20f && std::abs(forwardX) < 0.10f) {
+            } else if (maneuver == Maneuver::center && std::abs(offset) < 0.20f &&
+                       std::abs(forwardX) < 0.10f && std::abs(vehicle.velocity[0]) < 0.35f) {
                 maneuver = Maneuver::complete;
                 std::cout << "seat=" << seat << " left_m=" << left << " right_m=" << right
-                          << " centered_m=" << offset << " slalom=1 tick=" << frame.tick << std::endl;
+                          << " centered_m=" << offset << " lateral_mps=" << vehicle.velocity[0]
+                          << " slalom=1 tick=" << frame.tick << std::endl;
             }
         }
         // Both controllers reverse their steering response when backing up.
@@ -122,7 +127,11 @@ void drive(const std::filesystem::path& package, const std::string& endpoint, ne
             if (maneuver == Maneuver::left) target = -0.65f;
             if (maneuver == Maneuver::right) target = 0.65f;
         }
-        const float desired = std::clamp((target - offset) * 0.6f, -0.32f, 0.32f);
+        // Unwind steering before crossing the centerline. The chassis still
+        // moves sideways while it turns back toward the lane direction.
+        constexpr float lookAheadSeconds = 0.20f;
+        const float predicted = offset + (target == 0 ? lookAheadSeconds * vehicle.velocity[0] : 0.f);
+        const float desired = std::clamp((target - predicted) * 0.6f, -0.32f, 0.32f);
         const float travelX = reversing ? -forwardX : forwardX;
         control.steering = std::clamp(4.f * (desired - travelX), -1.f, 1.f);
         moved |= std::abs(z - startZ) > 0.25f && std::abs(vehicle.velocity[2]) > 0.5f;
