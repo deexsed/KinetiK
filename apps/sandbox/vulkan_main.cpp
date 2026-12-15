@@ -22,6 +22,7 @@
 #define SDL_MAIN_HANDLED
 #else
 #include "duel.hpp"
+#include "../../game/bots/depot_driver.hpp"
 #endif
 #include <kinetik/game/admission.hpp>
 #include "network_scene.hpp"
@@ -45,6 +46,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -81,6 +83,7 @@ struct SandboxOptions {
     int height = 540;
     unsigned renderPercent = 100;
     bool exercise = false;
+    bool benchmarkMatch = false;
     bool validation = true;
     bool debugDraw = false;
     std::filesystem::path resourceDirectory;
@@ -108,7 +111,8 @@ SandboxOptions parseOptions(int argc, char** argv)
                            "[--quality low|medium|high|ultra] [--size WIDTHxHEIGHT] [--render-scale 50..100] [--no-validation] "
                            "[--resources <directory>] [--map <windows-client directory or .kpak> [--destruction <snapshot.kdst>]"
 #ifdef KINETIK_NETWORK_RUNTIME
-                           " [--connect <ip:port> [--lineup <file> [--ticket <file>]] [--driver | --vehicle <network-id> [--duel]]"
+                           " [--connect <ip:port> [--lineup <file> [--ticket <file>]] [--benchmark-match]"
+                           " [--driver | --vehicle <network-id> [--duel]]"
                            " [--vehicle-parts <asset-uuid> | --part <instance-uuid>:<chassis-uuid>:<role> ... [--hull-surface clean|dusty|wet]]]"
 #endif
                            "]";
@@ -175,6 +179,8 @@ SandboxOptions parseOptions(int argc, char** argv)
             readPath(options.lineupPath);
         } else if (argument == "--ticket") {
             readPath(options.ticketPath);
+        } else if (argument == "--benchmark-match" && !options.benchmarkMatch) {
+            options.benchmarkMatch = true;
         } else if (argument == "--duel" && !options.duel) {
             options.duel = true;
         } else if (argument == "--connect") {
@@ -229,6 +235,10 @@ SandboxOptions parseOptions(int argc, char** argv)
     }
     if (!options.lineupPath.empty() && (options.endpoint.empty() || options.driver)) {
         throw std::runtime_error{"--lineup requires a connected vehicle or observer"};
+    }
+    if (options.benchmarkMatch && (options.lineupPath.empty() || options.frames || options.duel ||
+                                   options.vehicle != 16 || !options.endpoint.starts_with("127.0.0.1:"))) {
+        throw std::runtime_error{"--benchmark-match requires the local depot lineup and vehicle 16 without a frame limit or duel"};
     }
     if (options.duel && ((options.vehicle != 1 && options.vehicle != 2) || !options.endpoint.starts_with("127.0.0.1:"))) {
         throw std::runtime_error{"--duel requires localhost and --vehicle 1 or 2"};
@@ -608,8 +618,11 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     const auto windowId = SDL_GetWindowID(window);
     unsigned rendered = 0;
     kinetik::rendering::SolidDrawStats lastFrame;
-    Timings frameMs, cpuMs, gpuMs;
-    Timings prepareMs, acquireMs, presentMs, fenceMs, readbackMs;
+    constexpr auto measurement = std::chrono::seconds{300};
+    const std::size_t limit = options.benchmarkMatch ? 1024 * measurement.count() : Timings::capacity;
+    Timings frameMs{limit}, cpuMs{limit}, gpuMs{limit};
+    Timings prepareMs{limit}, acquireMs{limit}, presentMs{limit}, fenceMs{limit}, readbackMs{limit};
+    std::optional<Clock::time_point> matchStart, captureStart;
     constexpr unsigned warmupFrames = 30;
     struct SlowFrame {
         unsigned frame;
@@ -648,6 +661,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
     catch (const std::runtime_error&) { std::cerr << "Audio device unavailable\n"; }
 #else
     kinetik::sandbox::DuelDriver duel;
+    kinetik::game::DepotDriver depot;
 #endif
     std::optional<Clock::time_point> duelEnd;
     std::optional<kinetik::sandbox::MatchView> match;
@@ -693,7 +707,7 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             }
         }
         client.emplace(map->manifest, options.endpoint.c_str(), seat, content);
-        if (!SDL_SetWindowTitle(window, controlsTitle)) {
+        if (!SDL_SetWindowTitle(window, options.benchmarkMatch ? "KinetiK | Автозамер | Подключение" : controlsTitle)) {
             throw std::runtime_error{SDL_GetError()};
         }
     }
@@ -755,7 +769,12 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             kinetik::physics::VehicleControl control;
             if (duelEnd && Clock::now() >= *duelEnd) break;
 #ifndef KINETIK_ALPHA_CLIENT
-            if (options.duel) {
+            if (options.benchmarkMatch) {
+                control.brake = 1;
+                if (captureStart && client->ready() && scene.generation && scene.visibleBoxes.size() + 8 == map->boxes.size()) {
+                    control = depot.drive(client->latest(), seat);
+                }
+            } else if (options.duel) {
                 if (client->ready()) control = duel.drive(client->latest(), seat);
             } else
 #endif
@@ -794,6 +813,14 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             if (snapshot.sequence != viewSnapshot) {
                 viewSnapshot = snapshot.sequence;
                 const auto next = matchDisplay.update(snapshot, seat);
+                if (options.benchmarkMatch && next) {
+                    if (!matchStart && next->phase == kinetik::network::MatchPhase::playing) {
+                        matchStart = Clock::now();
+                    }
+                    if (next->phase == kinetik::network::MatchPhase::finished) {
+                        throw std::runtime_error{"Match ended before the benchmark completed"};
+                    }
+                }
 #ifdef KINETIK_ALPHA_CLIENT
                 if (feedback && next) feedback->update(next->feedback);
                 constexpr bool closeOnResult = true;
@@ -811,7 +838,14 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
                     match = next;
                     withOverlay = match.has_value();
                     hudDirty = withOverlay;
-                    const auto title = (match ? kinetik::sandbox::matchTitle(*match) : std::string{controlsTitle}) + profileTitle;
+                    auto title = (match ? kinetik::sandbox::matchTitle(*match) : std::string{controlsTitle}) + profileTitle;
+                    if (options.benchmarkMatch && match) {
+                        using Seconds = std::chrono::seconds;
+                        const auto deadline = captureStart.value_or(matchStart.value_or(Clock::now()) + Seconds{60}) + measurement;
+                        const auto left = std::max(Seconds{0}, std::chrono::ceil<Seconds>(deadline - Clock::now())).count();
+                        title = std::format("KinetiK | Автозамер 1080p Low | {} | До конца {}:{:02}",
+                                            captureStart ? "Запись" : "Прогрев", left / 60, left % 60);
+                    }
                     if (!SDL_SetWindowTitle(window, title.c_str())) throw std::runtime_error{SDL_GetError()};
                 }
             }
@@ -989,7 +1023,8 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
         if (rendered == warmupFrames && map) {
             std::cout << "warmup_complete=1" << std::endl;
         }
-        if (rendered > warmupFrames && !rebuild && frameMs.size() < Timings::capacity) {
+        const bool capture = options.benchmarkMatch ? captureStart.has_value() : rendered > warmupFrames && !rebuild;
+        if (capture && frameMs.size() < limit) {
             using Milliseconds = std::chrono::duration<double, std::milli>;
             const auto elapsed = (timestamps.value[1] - timestamps.value[0]) & tickMask;
             const double total = Milliseconds{end - previousFrame}.count();
@@ -1011,6 +1046,18 @@ unsigned runWindow(SDL_Window* window, vk::Instance instance, vk::SurfaceKHR sur
             if (total > 16.67) {
                 slowFrames.push_back({rendered, total, prepare, acquire, recordSubmit, presentTime, wait, readback, gpu});
             }
+        }
+        if (captureStart) {
+            if (end - *captureStart >= measurement) {
+                std::println("benchmark_elapsed_ms={}", std::chrono::duration<double, std::milli>{end - *captureStart}.count());
+                break;
+            }
+            if (frameMs.size() == limit) {
+                throw std::runtime_error{"Match benchmark exceeded the sample limit"};
+            }
+        } else if (matchStart && end - *matchStart >= std::chrono::seconds{60}) {
+            captureStart = end;
+            std::cout << "benchmark_started=1" << std::endl;
         }
         previousFrame = end;
         if (exercise && (rendered == 24 || rendered == 32)) {
@@ -1091,7 +1138,7 @@ std::optional<unsigned> runSandbox(const SandboxOptions& options, const ClientMa
     const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{
         SDL_CreateWindow(map ? "KinetiK - Map" : "KinetiK - Vulkan triangle", options.width, options.height,
                          SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
-                             SDL_WINDOW_HIDDEN),
+                             SDL_WINDOW_HIDDEN | (options.benchmarkMatch ? SDL_WINDOW_NOT_FOCUSABLE : 0)),
         SDL_DestroyWindow};
     if (!window) {
         throw std::runtime_error{SDL_GetError()};

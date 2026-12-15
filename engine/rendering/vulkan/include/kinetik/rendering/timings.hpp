@@ -11,11 +11,12 @@ namespace kinetik::rendering {
 class Timings final {
 public:
     static constexpr std::size_t capacity = 4096;
+    explicit Timings(std::size_t maxSamples = capacity) noexcept : maxSamples_{maxSamples} {}
     [[nodiscard]] std::size_t size() const noexcept { return samples_.size(); }
 
     void add(double milliseconds)
     {
-        if (samples_.size() < capacity) {
+        if (samples_.size() < maxSamples_) {
             samples_.push_back(milliseconds);
         }
     }
@@ -44,6 +45,7 @@ public:
     }
 
 private:
+    std::size_t maxSamples_;
     std::vector<double> samples_;
 };
 
