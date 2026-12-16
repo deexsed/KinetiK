@@ -168,6 +168,24 @@ public:
             if (!current) std::cerr << "Active client damaged. Restoring from signed feed.\n";
         }
 
+        // After rollback the newest release may still be intact in the other slot.
+        if (state_.previous != '-' && sameRelease(incoming, state_.floor)) {
+            bool ready = false;
+            try {
+                const auto previous = slot(state_.previous);
+                ready = verify(previous).channel == channel_ &&
+                        sameRelease(readSmall(previous / manifestName, maxEnvelope), incoming);
+            } catch (const std::runtime_error&) {
+                // Keep the existing slots untouched and rebuild from verified objects.
+            }
+            if (ready) {
+                activate(state_.previous, current ? state_.active : '-', incoming);
+                std::cout << "active=" << release.version << " downloaded=0 reused=" << release.files.size()
+                          << " resumed=0\n";
+                return;
+            }
+        }
+
         const char next = *std::ranges::find_if(slots, [&](char s) {
             return s != state_.active && s != state_.previous;
         });

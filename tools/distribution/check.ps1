@@ -248,7 +248,17 @@ $null = Invoke-Installer $rollback
 Assert-Check ((Invoke-Installer $active) -eq $one) 'Rollback did not select previous client'
 $null = Invoke-Installer $update -Reject
 [IO.File]::WriteAllText($head,$second)
-$null = Invoke-Installer $update
+[IO.File]::WriteAllBytes($object,$bytes[0..511])
+try {
+    $reactivated = Invoke-Installer $update
+    Assert-Check ($reactivated -eq 'active=0.15.2 downloaded=0 reused=24 resumed=0') 'Rollback lost verified release'
+    Assert-Check ((Invoke-Installer $active) -eq $two) 'Reactivation copied the existing slot'
+    $null = Invoke-Installer $rollback
+    [IO.File]::AppendAllText("$two/service.json", 'damaged')
+    $null = Invoke-Installer $update -Reject
+    Assert-Check ((Invoke-Installer $active) -eq $one) 'Damaged release reactivated'
+} finally { [IO.File]::WriteAllBytes($object,$bytes) }
+Assert-Check ((Invoke-Installer $update) -match 'downloaded=1 reused=23 resumed=1') 'Recovery after rollback failed'
 
 # No input writes via junctions, no unverified fallback to a damaged client.
 $third = Invoke-Installer $active
