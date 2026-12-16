@@ -1,5 +1,5 @@
 # Version for development builds and source distributions without Git metadata.
-set(KINETIK_VERSION "0.15.0-preview.2")
+set(KINETIK_VERSION "0.15.0-dev")
 
 set(kinetik_git_root "${CMAKE_CURRENT_LIST_DIR}/..")
 if(EXISTS "${kinetik_git_root}/.git")
