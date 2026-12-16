@@ -71,7 +71,7 @@ class Host:
                 "--admission", work / "admission"]
         deadline = time.monotonic() + 60
         renew = None
-        finished = False
+        phase = "starting"
         pending = b""
         environment = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
         with selectors.DefaultSelector() as events, sp.Popen(args, stdout=sp.PIPE, env=environment) as process:
@@ -79,13 +79,17 @@ class Host:
                 events.register(process.stdout, selectors.EVENT_READ)
                 while True:
                     now = time.monotonic()
-                    if now > deadline:
+                    if now >= deadline and phase != "assembling":
                         raise TimeoutError("Match deadline exceeded")
-                    if renew is not None and now >= renew:
+                    if renew is not None and renew <= now < deadline:
                         self.backend("--instance", dict(matchId=match_id, state="ready"))
                         renew = now + 15
-                    self.status("finished" if finished else "running" if renew else "starting")
-                    if not events.select(1):
+                    self.status(phase)
+                    # Drain any start or exit notification queued at the assembly deadline.
+                    if not events.select(max(0, min(1, deadline - now))):
+                        if now >= deadline and process.poll() is None:
+                            print("assembly_timeout=1", flush=True)
+                            return False
                         continue
                     data = os.read(process.stdout.fileno(), 16384)
                     if not data:
@@ -96,17 +100,20 @@ class Host:
                         raise ValueError("Server log line too long")
                     for line in lines:
                         if line.startswith(b"listening_udp="):
+                            phase = "assembling"
                             renew = 0
                         elif line.startswith(b"match_started_tick="):
+                            phase = "running"
                             deadline = now + int(c["tdm"].split(",")[0]) + 90
                         elif line.startswith(b"match_finished_tick="):
-                            finished = True
+                            phase = "finished"
                             try:
                                 self.deliver()
                             except (sp.CalledProcessError, sp.TimeoutExpired):
                                 print("result_pending=1", flush=True)
-                if process.wait(timeout=5) or not finished:
+                if process.wait(timeout=5) or phase != "finished":
                     raise RuntimeError("Match stopped without a committed result")
+                return True
             finally:
                 if process.poll() is None:
                     process.terminate()
@@ -119,30 +126,38 @@ class Host:
         self.state.mkdir(mode=0o700, exist_ok=True, parents=True)
         with (self.state / "slot.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            config = pool(self.config)
-            self.status("recovering")
-            self.deliver()
+            try:
+                self.run()
+            except Exception:
+                self.status("failed")
+                raise
+
+    def run(self):
+        config = pool(self.config)
+        self.status("recovering")
+        self.deliver()
+        while not self.stop.is_set():
+            self.status("idle")
             while not self.stop.is_set():
-                self.status("idle")
-                while not self.stop.is_set():
-                    assignment = self.backend("--allocate", config)
-                    if assignment.get("state") != "waiting":
-                        break
-                    self.status("idle")
-                    self.stop.wait(1)
-                else:
+                assignment = self.backend("--allocate", config)
+                if assignment.get("state") != "waiting":
                     break
-                try:
-                    # Content may have changed during a long wait in the queue.
-                    pool(self.config)
-                    with tempfile.TemporaryDirectory(dir=self.state) as folder:
-                        self.match(assignment, Path(folder))
-                finally:
-                    self.backend("--instance", dict(matchId=assignment["admission"]["matchId"], state="closed"))
-                self.status("delivering")
-                self.deliver()
-                self.count += 1
-            self.status("stopped")
+                self.status("idle")
+                self.stop.wait(1)
+            else:
+                break
+            try:
+                # Content may have changed during a long wait in the queue.
+                pool(self.config)
+                with tempfile.TemporaryDirectory(dir=self.state) as folder:
+                    if not self.match(assignment, Path(folder)):
+                        continue
+            finally:
+                self.backend("--instance", dict(matchId=assignment["admission"]["matchId"], state="closed"))
+            self.status("delivering")
+            self.deliver()
+            self.count += 1
+        self.status("stopped")
 
 
 if __name__ == "__main__":
@@ -160,6 +175,7 @@ if __name__ == "__main__":
         if args.health:
             health = json.loads((host.state / "health.json").read_bytes())
             print(json.dumps(health))
-            raise SystemExit(int(health["state"] == "stopped" or not 0 <= time.time()-health["timestamp"] < 55))
+            live = {"recovering", "idle", "starting", "assembling", "running", "finished", "delivering"}
+            raise SystemExit(int(health["state"] not in live or not 0 <= time.time()-health["timestamp"] < 55))
         signal.signal(signal.SIGTERM, lambda *_: host.stop.set())
         host.serve()
