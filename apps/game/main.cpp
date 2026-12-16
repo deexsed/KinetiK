@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <format>
 #include <optional>
@@ -22,6 +23,7 @@ using namespace std::chrono_literals;
 using serialization::detail::Json;
 namespace fs = std::filesystem;
 constexpr UINT responseMessage = WM_APP + 1;
+constexpr UINT assignedMessage = WM_APP + 2;
 constexpr COLORREF background = RGB(26,34,45), ink = RGB(232,240,245), accent = RGB(88,217,212);
 constexpr std::array arenas{"depot","terrasses"};
 
@@ -137,10 +139,13 @@ struct Lobby {
         }
         return {nullptr,{},name};
     }
-    bool busy{}, searching{}, closing{};
+    bool busy{}, searching{};
+    std::atomic_bool closing{};
     explicit Lobby(const fs::path& folder) : root{folder},api{folder} {}
     ~Lobby()
     {
+        closing=true;
+        worker.request_stop();
         if (worker.joinable()) worker.join();
         DeleteObject(brush);
         if (title) DeleteObject(title);
@@ -210,9 +215,23 @@ struct Lobby {
             }
         }
         const Json key{{"ticketId",ticket.at("ticketId")}};
-        const auto deadline=std::chrono::steady_clock::now()+240s;
+        auto deadline=std::chrono::steady_clock::now()+240s;
+        bool assigned=false;
         unsigned failures{};
-        while (!stop.stop_requested() && std::chrono::steady_clock::now()<deadline) {
+        for (;;) {
+            if (assigned && closing) return;
+            if (!assigned && (stop.stop_requested() || std::chrono::steady_clock::now()>=deadline)) {
+                if (api.post("/v1/cancel",key,token).at("ok").get<bool>()) {
+                    message=stop.stop_requested() ? L"Поиск отменён." : L"Матч не найден. Повторите поиск.";
+                    return;
+                }
+                // Allocation can commit between the last heartbeat and cancellation.
+                // Only the owner can poll the consumed ticket for its destination.
+                assigned=true;
+                deadline=std::chrono::steady_clock::now()+60s;
+                if (closing) return;
+            }
+            if (assigned && std::chrono::steady_clock::now()>=deadline) break;
             Json result;
             try {
                 result=api.post("/v1/poll",key,token);
@@ -223,7 +242,6 @@ struct Lobby {
                 std::this_thread::sleep_for(1s);
                 continue;
             }
-            if (stop.stop_requested()) break;
             const auto& state=result.at("state");
             if (state=="ready") {
                 if (result.at("revision")!=revision || result.at("protocol")!=kinetik::contracts::protocolVersion ||
@@ -237,11 +255,14 @@ struct Lobby {
                                     seat.get<std::uint32_t>()};
                 return;
             }
-            if (state!="queued" && state!="starting") break;
+            if (state=="starting") {
+                if (!assigned) deadline=std::chrono::steady_clock::now()+60s;
+                assigned=true;
+                PostMessageW(window,assignedMessage,0,0);
+            } else if (state!="queued" || assigned) break;
             std::this_thread::sleep_for(1s);
         }
-        (void)api.post("/v1/cancel",key,token);
-        message=stop.stop_requested() ? L"Поиск отменён." : L"Матч не найден. Повторите поиск.";
+        message=L"Время ожидания сервера истекло. Повторите поиск.";
     }
 
     void start(const wchar_t* status, bool queue, auto action)
@@ -403,6 +424,13 @@ INT_PTR CALLBACK dialog(HWND window,UINT event,WPARAM w,LPARAM l) try
         return reinterpret_cast<INT_PTR>(lobby->brush);
     }
     case WM_CLOSE: lobby->close(); return TRUE;
+    case assignedMessage:
+        if (lobby->searching) {
+            lobby->searching=false;
+            ShowWindow(GetDlgItem(window,ID_CANCEL_QUEUE),SW_HIDE);
+            SetDlgItemTextW(window,ID_STATUS,L"Матч найден. Ждём запуска сервера…");
+        }
+        return TRUE;
     case WM_COMMAND:
         if (LOWORD(w)==ID_CHASSIS && HIWORD(w)!=CBN_SELCHANGE) return FALSE;
         lobby->command(LOWORD(w)); return TRUE;
