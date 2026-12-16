@@ -229,6 +229,28 @@ void compactPoses()
     badByte(packet, 74, 0x47); // -31417
     badByte(packet, 70, 0x11); // 10001 exceeds full steering.
     badByte(packet, 78, 0x11); // 10001 exceeds full compression.
+
+    // Exercise every signed code in each domain, including reserved values.
+    // Keep the three other quaternion components zero when changing W.
+    source.rotation = {0,0,0,1};
+    auto wire = encode(frame);
+    const auto field = [&](std::size_t offset, int value, bool valid) {
+        const auto low = wire[offset], high = wire[offset+1];
+        const auto bits = static_cast<std::uint16_t>(value);
+        wire[offset] = static_cast<std::byte>(bits & 255);
+        wire[offset+1] = static_cast<std::byte>(bits >> 8);
+        const auto decoded = decode(wire);
+        require(decoded.has_value() == valid, "Invalid compact field domain");
+        if (decoded && offset != 55) require(encode(*decoded)==wire, "Noncanonical pose code");
+        wire[offset] = low;
+        wire[offset+1] = high;
+    };
+    for (int code=-32768; code<=32767; ++code) {
+        field(55, code, std::abs(code)>=32766 && std::abs(code)<=32767);
+        field(70, code, std::abs(code)<=10000);
+        field(72, code, std::abs(code)<=31416);
+        field(78, code, code>=0 && code<=10000);
+    }
 }
 
 void matchSnapshots()
