@@ -5,6 +5,7 @@
 ```powershell
 ./tests/alpha/maps/build.ps1 -BuildDirectory builds/phase10-client
 ./tests/alpha/maps/check.ps1 -BuildDirectory builds/phase13-verified
+./tests/alpha/maps/check.ps1 -BuildDirectory builds/phase13-verified -ReverseLaunch
 ```
 
 Для матчей 6×6, 7×7 или 8×8 задайте `-Players 12`, `14` или `16`. Для быстрой проверки с двумя клиентами можно собрать отдельные пакеты с теми же декорациями.
@@ -13,6 +14,8 @@
 ./tests/alpha/maps/build.ps1 -Players 2 -OutputDirectory temp/phase14/duel
 ./tests/alpha/maps/check.ps1 -MapDirectory temp/phase14/duel
 ```
+
+Ключ `-ReverseLaunch` запускает процессы ботов от последнего места к первому без изменения составов и позиций. Порядок получения пакетов сервером может отличаться от порядка запуска. Для сравнения прогонов сводка содержит флаг запуска и SHA-256 сервера, бота и состава.
 
 По умолчанию сборщик создаёт в `temp/phase14/maps/` два каталога.
 

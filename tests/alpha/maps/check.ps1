@@ -2,6 +2,7 @@
 param(
     [string] $BuildDirectory = 'builds/phase10-client',
     [string] $MapDirectory = 'temp/phase14/maps',
+    [switch] $ReverseLaunch,
     [ValidateRange(1, 65535)] [int] $Port = 29147
 )
 
@@ -22,8 +23,10 @@ foreach ($key in 'depot', 'terrasses') {
     Invoke-NetworkSession $BuildDirectory $package (Join-Path $results $key) $Port '' $false `
         -ClientFile '../../game/bots/kinetik-bot.exe' -ServerOptions $options -ServerArchive -Scenario {
             $archive = Join-Path $package 'windows-client.kpak'
-            $drivers = foreach ($seat in 1..$count) {
-                Start-SessionChild "bot-$seat" $client @($archive, $endpoint, $seat, '--lineup', $lineup)
+            $order = if ($ReverseLaunch) { $count..1 } else { 1..$count }
+            $drivers = [object[]]::new($count)
+            foreach ($seat in $order) {
+                $drivers[$seat - 1] = Start-SessionChild "bot-$seat" $client @($archive, $endpoint, $seat, '--lineup', $lineup)
             }
             Wait-SessionStage $drivers 55
             Wait-SessionStage $localServer 10 'match_finished_tick='
@@ -62,6 +65,9 @@ foreach ($key in 'depot', 'terrasses') {
             }
             if ($totals -contains 0) { throw "One team never reached an opponent on $key" }
             $summary.MapId = $info.mapId
+            $summary.ReverseLaunch = [bool]$ReverseLaunch
+            $summary.ServerSha256 = (Get-FileHash -LiteralPath $server).Hash
+            $summary.LineupSha256 = (Get-FileHash -LiteralPath $lineup).Hash
             $summary.Revision = $info.revision
             $summary.Score = $score
             $summary.TeamDamage = $totals
