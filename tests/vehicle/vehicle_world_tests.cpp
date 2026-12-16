@@ -5,6 +5,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <string_view>
 
 namespace {
 
@@ -537,6 +538,10 @@ void terrainResponse(const JoltRuntime& runtime)
     const auto trailStop = mudStoppingDistance(runtime, 3);
     const auto heavyStop = mudStoppingDistance(runtime, 4);
     require(roadStop > trailStop + 0.5f && trailStop > heavyStop + 0.3f, "Tyres lost mud braking differences");
+}
+
+void terrainTransitions(const JoltRuntime& runtime)
+{
     for (const float direction : {1.0f, -1.0f}) {
         const auto road = terrainTransition(runtime, 2, direction);
         const auto trail = terrainTransition(runtime, 3, direction);
@@ -729,19 +734,11 @@ void respawnVehicles(const JoltRuntime& runtime)
             "Touching the floor blocked vehicle respawn");
 }
 
-} // namespace
-
-int main() try
+void steeringChecks(const JoltRuntime& runtime)
 {
-    const JoltRuntime runtime;
-    rejectedCommands(runtime);
-    respawnVehicles(runtime);
     steeringResponse(runtime);
     brakingTurn(runtime);
     trackedHandling(runtime);
-    trackedLaunches(runtime);
-    sharedPassage(runtime);
-    stationaryWheels(runtime);
     steeringAndBraking(runtime, 2);
     steeringAndBraking(runtime, 3);
     steeringAndBraking(runtime, 4);
@@ -755,11 +752,41 @@ int main() try
     const auto left = movingTurn(runtime, 1.0f, -1.0f);
     require(std::abs(right + left) < 0.1f, "Full keyboard turns are asymmetric");
     require(medium > mild + 0.05f, "Increasing tracked steering did not increase the moving turn rate");
+}
+
+void worldChecks(const JoltRuntime& runtime)
+{
+    rejectedCommands(runtime);
+    respawnVehicles(runtime);
+    trackedLaunches(runtime);
+    sharedPassage(runtime);
+    stationaryWheels(runtime);
     fullThrottleImpact(runtime);
     surfaces(runtime);
-    terrainResponse(runtime);
     supportRemoval(runtime);
     wheeledCoasting(runtime);
+}
+
+} // namespace
+
+int main(int argc, char** argv) try
+{
+    const JoltRuntime runtime;
+    struct Scenario {
+        std::string_view name;
+        void (*run)(const JoltRuntime&);
+    };
+    constexpr Scenario scenarios[] = {
+        {"world", worldChecks}, {"steering", steeringChecks},
+        {"terrain", terrainResponse}, {"transitions", terrainTransitions}};
+    bool ran = false;
+    for (const auto& scenario : scenarios) {
+        if (argc == 1 || (argc == 2 && scenario.name == argv[1])) {
+            scenario.run(runtime);
+            ran = true;
+        }
+    }
+    require(ran, "Unknown vehicle world scenario");
     return EXIT_SUCCESS;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
