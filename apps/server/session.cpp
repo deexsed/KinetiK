@@ -128,6 +128,7 @@ public:
                               << " sleep_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(sleeping).count()
                               << " wake_late_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(wakeLate).count()
                               << " tx_bytes=" << transport_.diagnostics().sentBytes
+                              << " snapshot_sends=" << snapshotSends_
                               << " segments=" << world_.segmentChanges().size() << '\n';
                     // This sample is written after end. Charge it and the
                     // monitor flush to the next interval between completions.

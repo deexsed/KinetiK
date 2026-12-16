@@ -3,7 +3,35 @@ import json
 from pathlib import Path
 import unittest
 
-from report import gap_diagnostics, session_gates
+from report import gap_diagnostics, replication_window, session_gates
+
+
+class ReplicationChecks(unittest.TestCase):
+    def test_all_tick_phases_and_profiles(self):
+        for players in (16, 32):
+            for start in (60, 61, 62):
+                def sample(tick):
+                    return dict(snapshot_sends=tick//3*players, end_ns=tick*1_000_000_000//60)
+                measured = [sample(tick) for tick in range(start+1, start+61)]
+                # A pending commit may defer the terminal snapshot.
+                measured[-1]["snapshot_sends"] = measured[-2]["snapshot_sends"]
+                result = replication_window(start, sample(start), measured, players)
+                self.assertEqual(result["snapshot_mismatch_ticks"], 0)
+                self.assertEqual(result["window_snapshot_sends"], ((start+59)//3-start//3)*players)
+
+    def test_delayed_send_cannot_hide_in_average(self):
+        def measure(counts):
+            window = [dict(snapshot_sends=n, end_ns=i*1_000_000_000//60)
+                      for i,n in enumerate(counts)]
+            return replication_window(0, window[0], window[1:], 16)
+        good = measure([0,0,0,16,16,16,32,32])
+        late = measure([0,0,0,15,16,16,32,32])
+        self.assertEqual(good["snapshot_hz_per_player"], 20)
+        self.assertEqual(late["snapshot_hz_per_player"], 20)
+        self.assertEqual(late["snapshot_mismatch_ticks"], 2)
+        self.assertEqual(measure([0]*8)["snapshot_mismatch_ticks"], 2)
+        with self.assertRaises(RuntimeError):
+            measure([0,0,0,16,15,15,31,31])
 
 
 class CapacityChecks(unittest.TestCase):

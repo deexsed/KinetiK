@@ -65,6 +65,24 @@ def fragment_counts(lines, size):
     return counts
 
 
+def replication_window(start, baseline, measured, players):
+    # The last tick can defer its snapshot until the result commit finishes.
+    require(len(measured) >= 4, "Missing replication window")
+    previous = baseline["snapshot_sends"]
+    mismatches = 0
+    for tick, sample in enumerate(measured[:-1], start+1):
+        current = sample["snapshot_sends"]
+        require(current >= previous, "Snapshot counter moved backwards")
+        expected = players if tick % 3 == 0 else 0
+        mismatches += current - previous != expected
+        previous = current
+    elapsed = measured[-2]["end_ns"] - baseline["end_ns"]
+    require(elapsed > 0, "Empty snapshot interval")
+    sends = previous - baseline["snapshot_sends"]
+    return dict(window_snapshot_sends=sends, snapshot_mismatch_ticks=mismatches,
+                snapshot_hz_per_player=round(sends * 1e9 / (players * elapsed), 4))
+
+
 def reduce_match(folder, manifest, receipt):
     result = read(folder/"result.json")
     players = manifest["players"]
@@ -133,6 +151,8 @@ def reduce_match(folder, manifest, receipt):
         max_correction_p95_m=max(float(p["correction_p95_m"]) for p in peers),
         delivery_ms=round(delay/1e6,3), burst_ms=round((max(burst)-min(burst))/1e6,3))
     metrics.update(gap_diagnostics(measured,gaps,worst))
+    metrics.update(replication_window(start, baseline, measured, players))
+    metrics["simulation_drift_ns"] = abs(ends[-1] - ends[0] - duration * 1_000_000_000)
     if manifest.get("trace"):
         # Every client has installed all eight changes by this point. Use
         # the first server change for a conservative upper bound.
@@ -194,6 +214,8 @@ def scenario(folder):
                 payload_Bps=sum(match["payload_Bps"] for match in matches))
     gates = dict(
         full_duration=manifest["warmup"]==60 and manifest["duration"]==300,
+        simulation=all(m["simulation_drift_ns"] <= MAX_TICK_GAP_NS for m in matches),
+        snapshots=all(m["snapshot_mismatch_ticks"] == 0 for m in matches),
         synchronized=spread<=1_000_000_000,
         headroom=max(host["cpu_percent"]["peak"],host["server_set_percent"]["peak"],
                      host["memory_peak_percent"])<=MAX_USAGE_PERCENT,
