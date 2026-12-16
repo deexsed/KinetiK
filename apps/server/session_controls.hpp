@@ -3,7 +3,11 @@
 #include <kinetik/game/team_deathmatch.hpp>
 #include <kinetik/network/replication.hpp>
 
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <optional>
+#include <random>
 #include <span>
 
 namespace kinetik::server {
@@ -27,15 +31,31 @@ inline std::optional<std::uint16_t> inputEpoch(const game::TeamDeathmatch* match
     return network::activeInputEpoch(match->players().at(id).life);
 }
 
-// Commands are ordered by seat ID. Contacts can change the match, including
-// the eligibility of an earlier driver. Only the completed batch may drive physics.
-inline void resolveControls(std::span<SeatCommand> commands, const game::TeamDeathmatch* match, auto&& interact)
+inline std::minstd_rand contactOrder(const core::Uuid& matchId)
 {
+    const auto words = std::bit_cast<std::array<std::uint32_t, 4>>(matchId);
+    std::seed_seq seed(words.begin(), words.end());
+    return std::minstd_rand{seed};
+}
+
+// Contacts can change the match, including
+// the eligibility of an earlier driver. Only the completed batch may drive physics.
+inline void resolveControls(std::span<SeatCommand> commands, const game::TeamDeathmatch* match,
+                            std::minstd_rand& order, auto&& interact)
+{
+    std::array<SeatCommand*, network::maxActors> contacts;
+    std::size_t count{};
     for (auto& command : commands) {
         if (!command.driver) continue;
         const auto epoch = inputEpoch(match, command.id);
         command.control = command.driver->queue.consume(epoch).control;
-        if (command.control.interact) interact(command.id, *command.driver, command.control);
+        if (command.control.interact) contacts.at(count++) = &command;
+    }
+    // Preserve input and physics order. Only competing TDM actions need a tie-break.
+    auto pending = std::span{contacts}.first(count);
+    if (match && count > 1) std::ranges::shuffle(pending, order);
+    for (auto* command : pending) {
+        if (!match || match->active(command->id)) interact(command->id, *command->driver, command->control);
     }
     for (auto& command : commands) {
         if (!command.driver || (match && !match->active(command.id))) {

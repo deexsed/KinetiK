@@ -95,7 +95,8 @@ void serve(Transport& transport)
 
     // Resolve a catch-up tick before any pump can clean up a disconnected peer.
     std::array<server::SeatCommand, 2> commands{{{1, server::driverFor(peers, 1)}, {2, server::driverFor(peers, 2)}}};
-    server::resolveControls(commands, &match, [](const auto&...) { throw std::runtime_error{"Unexpected interaction"}; });
+    auto order = server::contactOrder({});
+    server::resolveControls(commands, &match, order, [](const auto&...) { throw std::runtime_error{"Unexpected interaction"}; });
     require(commands[0].control == physics::VehicleControl{.brake = 1} && commands[1].control.throttle == 1,
             "Lost healthy controls or consumed disconnected driver's input");
 

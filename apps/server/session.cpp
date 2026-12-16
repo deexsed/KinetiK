@@ -85,6 +85,7 @@ public:
             results_.emplace(resultDatabase);
             admission_ = mode->admission;
             matchId_ = admission_ ? admission_->matchId : server::newMatchId();
+            contactOrder_ = server::contactOrder(matchId_);
             std::cout << "match_id=" << core::uuidString(matchId_) << std::endl;
         }
     }
@@ -166,6 +167,7 @@ private:
     std::optional<game::TeamDeathmatch> match_;
     std::optional<server::ResultQueue> results_;
     core::Uuid matchId_{};
+    std::minstd_rand contactOrder_;
     std::future<std::uint64_t> commit_;
     Clock::time_point drainedAt_{Clock::time_point::max()};
     Clock::duration physicsCost_{};
@@ -422,7 +424,7 @@ private:
             pending.at(count++) = {id, server::driverFor(peers_, id)};
         }
         auto commands = std::span{pending}.first(count);
-        server::resolveControls(commands, match_ ? &*match_ : nullptr, [&](NetworkId id, auto& driver, const auto& control) {
+        server::resolveControls(commands, match_ ? &*match_ : nullptr, contactOrder_, [&](NetworkId id, auto& driver, const auto& control) {
             auto& seat = seats_.at(id);
             if (world_.elapsed() < seat.nextInteraction) return;
             const auto outcome = interact(id, seat, control);
