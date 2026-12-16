@@ -38,11 +38,13 @@ $installer = "$b/kinetik-install.exe"
 
 В основной Windows-сборке с Vulkan и сетевым runtime включить `-DKINETIK_ALPHA_CLIENT=ON` и передать тот же `-DKINETIK_PUBLISHER_KEY:FILEPATH`. Собрать `KinetiK` и ресурсы `phase1-client`. Указать в `$ca` путь к публичному PEM-сертификату локального API, в `$build` каталог основной сборки. До запуска проверить наличие MSVC x64 runtime для игры.
 
+При подготовке пакета `stage.ps1` проверяет срок действия сертификата по часам сборочной машины и записывает международное доменное имя в ASCII через Punycode. Доступность API и цепочку сертификатов проверяют отдельно. Внутри корней сборки и карт запрещены ссылки и junction. При обработанном сбое подготовки или публикации скрипты убирают временные копии. Объекты, уже записанные на зеркало по хешу, остаются доступными для следующей попытки.
+
 ```powershell
 $payload = Join-Path $d ([guid]::NewGuid().ToString('N'))
 $feed = "$d/feed"
 ./tools/distribution/stage.ps1 -BuildDirectory $build -Installer $installer -Maps temp/phase14/maps -Origin https://localhost:29453 -Certificate $ca -Destination $payload
-./tools/distribution/check.ps1 -Installer $installer -TestKey "$keys/private.pem" -Payload $payload
+./tools/distribution/check.ps1 -BuildDirectory $build -Installer $installer -TestKey "$keys/private.pem" -Payload $payload
 ./tools/distribution/publish.ps1 -Payload $payload -Feed $feed -PrivateKey "$keys/private.pem" -Installer $installer -Channel beta -Version 0.15.0-alpha.1 -Generation 1
 ```
 

@@ -1,6 +1,7 @@
 #Requires -Version 7.3
 # Test fixtures include deliberately invalid signed input. Never use a production key.
 param(
+    [Parameter(Mandatory)] [string] $BuildDirectory,
     [Parameter(Mandatory)] [string] $Installer,
     [Parameter(Mandatory)] [string] $TestKey,
     [Parameter(Mandatory)] [string] $Payload
@@ -40,6 +41,46 @@ function Write-SignedFixture([string] $Body, [switch] $Untrusted) {
         [IO.File]::WriteAllText($head, [Convert]::ToHexString($signature).ToLowerInvariant() + [char]10 + $Body)
     } finally { $rsa.Dispose() }
 }
+
+# A failed build must leave the destination free for the next attempt.
+$stage = Join-Path $PSScriptRoot 'stage.ps1'
+$destination = Join-Path $root 'Новая сборка'
+$inputs = @{
+    BuildDirectory = $BuildDirectory
+    Installer = $exe
+    Certificate = "$client/ca.pem"
+    Origin = 'https://игра.example:29453'
+    Destination = $destination
+}
+$maps = Join-Path $root 'Карты'
+$null = [IO.Directory]::CreateDirectory($maps)
+function Assert-StageRejected([string] $Reason) {
+    $failure = $null
+    try { & $stage @inputs -Maps $maps } catch { $failure = $_.Exception }
+    Assert-Check ($failure -and $failure.Message.Contains($Reason)) "Unexpected staging result: $failure"
+    Assert-Check (!(Test-Path -LiteralPath $destination)) 'Incomplete client published'
+    Assert-Check (!(Get-ChildItem -LiteralPath $root -Filter '*.tmp')) 'Incomplete stage left behind'
+}
+$expiredPath = Join-Path $root 'expired.pem'
+$rsa = [Security.Cryptography.RSA]::Create(2048)
+try {
+    $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
+        'CN=Expired test certificate', $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256,
+        [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $now = [DateTimeOffset]::UtcNow
+    $expired = $request.CreateSelfSigned($now.AddDays(-2), $now.AddDays(-1))
+    try { [IO.File]::WriteAllText($expiredPath, $expired.ExportCertificatePem()) } finally { $expired.Dispose() }
+} finally { $rsa.Dispose() }
+$inputs.Certificate = $expiredPath
+Assert-StageRejected 'outside its validity period'
+$inputs.Certificate = "$client/ca.pem"
+Assert-StageRejected 'depot'
+$depot = Join-Path $maps 'depot'
+$null = New-Item -ItemType Junction -Path $depot -Target (Resolve-Path -LiteralPath "$client/maps/depot").Path
+try { Assert-StageRejected 'Linked client input' } finally { [IO.Directory]::Delete($depot) }
+& $stage @inputs -Maps "$client/maps/" | Out-Null
+$config = Get-Content -LiteralPath "$destination/service.json" -Raw | ConvertFrom-Json
+Assert-Check ($config.origin -ceq 'https://xn--80afo7a.example:29453') 'Invalid international domain'
 
 $update = @('update',$install,'beta',$mirror)
 $active = @('root',$install,'beta')
@@ -151,6 +192,13 @@ $retry = Invoke-Installer $update
 Assert-Check ($retry -eq 'active=0.15.3 downloaded=0 reused=24 resumed=0') "Unexpected activation retry: $retry"
 Assert-Check ((Get-FileHash "$(Invoke-Installer $active)/service.json").Hash -eq (Get-FileHash $changed).Hash) 'Staged update lost'
 $latest = [IO.File]::ReadAllText($head)
+$reader = [IO.File]::Open($head, 'Open', 'Read', 'Read')
+try {
+    $blocked = $false
+    try { Publish-TestRelease 4 } catch [UnauthorizedAccessException], [IO.IOException] { $blocked = $true }
+    Assert-Check ($blocked -and [IO.File]::ReadAllText($head) -ceq $latest) 'Locked feed changed'
+} finally { $reader.Dispose() }
+Assert-Check (!(Get-ChildItem -LiteralPath $mirror -Recurse -Filter '*.tmp')) 'Partial release left on mirror'
 Assert-Check ([IO.File]::ReadAllText("$install/beta/quarantine-$(Split-Path -Leaf $fixed)/debug.pdb") -ceq 'unlisted') 'Foreign file lost'
 
 $linked = Join-Path $root 'Переадресация'
