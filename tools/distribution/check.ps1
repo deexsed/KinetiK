@@ -197,6 +197,10 @@ Assert-Check ((Invoke-Installer $active) -eq $one) 'Incorrect digest switched ac
 $null = Invoke-Installer $update -Reject
 Assert-Check ((Invoke-Installer $active) -eq $one) 'Interrupted transfer switched active version'
 [IO.File]::WriteAllBytes($object,$bytes)
+Publish-TestRelease 2
+$resigned = [IO.File]::ReadAllText($head)
+Assert-Check ($resigned -cne $second) 'Expected a new PSS signature'
+$second = $resigned
 $updated = Invoke-Installer $update
 Assert-Check ($updated -match 'downloaded=1 reused=23 resumed=1') "Not incremental or resumed: $updated"
 $two = Invoke-Installer $active
@@ -211,6 +215,17 @@ $null = Invoke-Installer $devUpdate -Reject
 Assert-Check ((Invoke-Installer $devUpdate) -match 'downloaded=1 reused=23 resumed=0') 'Corrupt prefix blocked full retry'
 $devFixed = Invoke-Installer @('root',$install,'dev')
 Assert-Check ((Get-FileHash "$devFixed/service.json").Hash -eq (Get-FileHash $changed).Hash) 'Retry did not restore original object'
+# A damaged signature on an otherwise identical receipt forces a fresh transfer.
+Publish-TestRelease 2 'stable'
+$stableUpdate = @('update',$install,'stable',$mirror)
+[IO.File]::WriteAllBytes($object,$bytes[0..511])
+$null = Invoke-Installer $stableUpdate -Reject
+$receipt = Join-Path $install 'stable/a/release.krel'
+$signed = [IO.File]::ReadAllText($receipt)
+[IO.File]::WriteAllText($receipt, ('0' * 768) + $signed.Substring(768))
+[IO.File]::WriteAllBytes($object,$bytes)
+Assert-Check ((Invoke-Installer $stableUpdate) -match ' resumed=0$') 'Invalid receipt authorized resume'
+Assert-Check ((Invoke-Installer @('audit',(Invoke-Installer @('root',$install,'stable')))) -eq 'verified=0.15.2 protocol=8') 'Stable recovery failed'
 [IO.File]::WriteAllText($head,$initial)
 $null = Invoke-Installer $update -Reject
 $null = Invoke-Installer $rollback

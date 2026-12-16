@@ -21,6 +21,19 @@ bool sameRelease(std::string_view first, std::string_view second)
     return first.substr(first.find('\n')) == second.substr(second.find('\n'));
 }
 
+bool canResume(const fs::path& receipt, std::string_view incoming)
+{
+    if (!fs::exists(receipt) || fs::file_size(receipt) != incoming.size()) return false;
+    const auto staged = readSmall(receipt, maxEnvelope);
+    try {
+        (void)authenticate(staged);
+    } catch (const std::runtime_error&) {
+        // A damaged inactive manifest cannot authorize a partial transfer.
+        return false;
+    }
+    return sameRelease(staged, incoming);
+}
+
 bool present(const fs::path& path)
 {
     if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return true;
@@ -173,8 +186,7 @@ public:
             std::cerr << "Preserved damaged slot in quarantine-" << next << '\n';
         }
         const auto receipt = stage / manifestName;
-        const bool resume = present(receipt) && fs::file_size(receipt) == incoming.size() &&
-                            readSmall(receipt, maxEnvelope) == incoming;
+        const bool resume = canResume(receipt, incoming);
         replace(root_, receipt, incoming);
         std::size_t reused{}, downloaded{}, resumed{};
         for (const auto& file : release.files) {
