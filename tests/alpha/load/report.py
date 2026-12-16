@@ -9,6 +9,9 @@ from run import require
 
 
 BUDGET_NS = 1_000_000_000 // 60
+# Session::run retains one due step and up to three late steps. Measure
+# completion gaps over the same window as work, excluding startup and drain.
+MAX_TICK_GAP_NS = 4 * 1_000_000_000 // 60
 MAX_OVER_PERCENT = 1
 MAX_USAGE_PERCENT = 80
 
@@ -75,8 +78,9 @@ def reduce_match(folder, manifest, receipt):
     baseline = samples[start]
     measured = [samples[i] for i in range(start+1, finished+1)]
     ends = [baseline["end_ns"]] + [s["end_ns"] for s in measured]
-    gaps = sorted(b-a for a,b in zip(ends,ends[1:]))
-    require(gaps[0]>0, "Non-monotonic time")
+    gaps = [b-a for a,b in zip(ends,ends[1:])]
+    require(min(gaps)>0, "Non-monotonic time")
+    worst = gaps.index(max(gaps))
     delay = receipt["ack_ns"] - ends[-1]
     require(delay > 0, "Incompatible monotonic clocks")
     burst = [s["end_ns"] for s in measured if s["segments"]]
@@ -104,7 +108,9 @@ def reduce_match(folder, manifest, receipt):
         revision=result["revision"], scores=result["scores"], ticks=len(work), seconds=round(elapsed,4),
         simulation_hz=round(len(work)/elapsed,3), work_p95_ns=percentile(work,95),
         work_p99_ns=percentile(work,99), work_max_ns=max(work), physics_p95_ns=percentile(physics,95),
-        tick_gap_p99_ns=percentile(gaps,99), tick_gap_max_ns=max(gaps),
+        tick_gap_p99_ns=percentile(sorted(gaps),99), tick_gap_max_ns=gaps[worst],
+        tick_gap_end_tick=start+worst+1, tick_gap_work_ns=measured[worst]["work_ns"],
+        gaps_over_limit=sum(ns>MAX_TICK_GAP_NS for ns in gaps),
         gaps_over_two_ticks=sum(ns*30>1_000_000_000 for ns in gaps),
         over_budget=over, over_percent=round(100*over/len(work),4),
         payload_Bps=round((measured[-1]["tx_bytes"]-baseline["tx_bytes"])/elapsed),
@@ -129,6 +135,23 @@ def cpu_usage(samples, keys):
         return 100*(elapsed-idle)/elapsed
     return dict(mean=round(interval(samples[0],samples[-1]),2),
                 peak=round(max(interval(a,b) for a,b in zip(samples,samples[1:])),2))
+
+
+def session_gates(matches, players):
+    gates = dict(
+        cadence=all(m["overruns"]==0 and m["tick_gap_max_ns"]<=MAX_TICK_GAP_NS for m in matches),
+        tick=all(m["work_p95_ns"]<=BUDGET_NS and m["over_budget"]*100<=MAX_OVER_PERCENT*m["ticks"]
+                 for m in matches),
+        peers=all(not (m["expired"] or m["input_limit_disconnects"] or m["rejected"]) for m in matches))
+    # The published bandwidth and snapshot budgets describe the 16-seat profile.
+    # The 32-seat stress scenario uses an intentionally different wire budget.
+    if players == 16:
+        gates["network"] = all(
+            m["peak_peer_tx_Bps"]<=20480 and m["peak_match_tx_Bps"]<=327680
+            and m["snapshot_bytes"]<=1100 and m["snapshots_over_1100"]==0
+            and m["peak_reliable_bytes"]<=4096 and m["peak_reliable_age_ms"]<=500
+            for m in matches)
+    return gates
 
 
 def scenario(folder):
@@ -156,14 +179,13 @@ def scenario(folder):
     gates = dict(
         full_duration=manifest["warmup"]==60 and manifest["duration"]==300,
         synchronized=spread<=1_000_000_000,
-        tick=all(m["work_p95_ns"]<=BUDGET_NS and m["over_budget"]*100<=MAX_OVER_PERCENT*m["ticks"]
-                 for m in matches),
         headroom=max(host["cpu_percent"]["peak"],host["server_set_percent"]["peak"],
                      host["memory_peak_percent"])<=MAX_USAGE_PERCENT,
-        peers=all(not (m["expired"] or m["input_limit_disconnects"] or m["rejected"]) for m in matches))
+        **session_gates(matches,manifest["players"]))
     if manifest.get("trace"):
         gates["collision_sync"] = all(m["collision_sync_upper_ms"]<=500 for m in matches)
-    return dict(manifest=manifest, host=host, sessions=matches, burst_spread_ms=round(spread/1e6,3),
+    return dict(manifest=manifest, host=host, sessions=matches, max_tick_gap_ns=MAX_TICK_GAP_NS,
+                burst_spread_ms=round(spread/1e6,3),
                 gates=gates, passed=all(gates.values()))
 
 

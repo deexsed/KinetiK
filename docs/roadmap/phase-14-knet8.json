@@ -2,7 +2,7 @@
   "tick_budget_ns": 16666666,
   "max_over_percent": 1,
   "max_usage_percent": 80,
-  "local_limit_16": 4,
+  "local_limit_16": 2,
   "runs": [
     {
       "manifest": {
@@ -92,6 +92,9 @@
           "physics_p95_ns": 233700,
           "tick_gap_p99_ns": 16835801,
           "tick_gap_max_ns": 17121298,
+          "tick_gap_end_tick": 10713,
+          "tick_gap_work_ns": 680600,
+          "gaps_over_limit": 0,
           "gaps_over_two_ticks": 0,
           "over_budget": 0,
           "over_percent": 0.0,
@@ -110,13 +113,16 @@
           "rss_peak_kib": 17476
         }
       ],
+      "max_tick_gap_ns": 66666666,
       "burst_spread_ms": 16.606,
       "gates": {
         "full_duration": true,
         "synchronized": true,
-        "tick": true,
         "headroom": true,
+        "cadence": true,
+        "tick": true,
         "peers": true,
+        "network": true,
         "collision_sync": true
       },
       "passed": true,
@@ -210,6 +216,9 @@
           "physics_p95_ns": 229600,
           "tick_gap_p99_ns": 16851700,
           "tick_gap_max_ns": 17309701,
+          "tick_gap_end_tick": 7530,
+          "tick_gap_work_ns": 1039200,
+          "gaps_over_limit": 0,
           "gaps_over_two_ticks": 0,
           "over_budget": 0,
           "over_percent": 0.0,
@@ -254,6 +263,9 @@
           "physics_p95_ns": 209600,
           "tick_gap_p99_ns": 16842300,
           "tick_gap_max_ns": 17767500,
+          "tick_gap_end_tick": 13579,
+          "tick_gap_work_ns": 539900,
+          "gaps_over_limit": 0,
           "gaps_over_two_ticks": 0,
           "over_budget": 0,
           "over_percent": 0.0,
@@ -272,13 +284,16 @@
           "rss_peak_kib": 17336
         }
       ],
+      "max_tick_gap_ns": 66666666,
       "burst_spread_ms": 17.413,
       "gates": {
         "full_duration": true,
         "synchronized": true,
-        "tick": true,
         "headroom": true,
+        "cadence": true,
+        "tick": true,
         "peers": true,
+        "network": true,
         "collision_sync": true
       },
       "passed": true,
@@ -372,6 +387,9 @@
           "physics_p95_ns": 275000,
           "tick_gap_p99_ns": 16941400,
           "tick_gap_max_ns": 36880200,
+          "tick_gap_end_tick": 14367,
+          "tick_gap_work_ns": 1016000,
+          "gaps_over_limit": 0,
           "gaps_over_two_ticks": 1,
           "over_budget": 1,
           "over_percent": 0.0056,
@@ -416,6 +434,9 @@
           "physics_p95_ns": 266600,
           "tick_gap_p99_ns": 16966000,
           "tick_gap_max_ns": 169667401,
+          "tick_gap_end_tick": 6307,
+          "tick_gap_work_ns": 293700,
+          "gaps_over_limit": 1,
           "gaps_over_two_ticks": 7,
           "over_budget": 0,
           "over_percent": 0.0,
@@ -460,6 +481,9 @@
           "physics_p95_ns": 279700,
           "tick_gap_p99_ns": 16961700,
           "tick_gap_max_ns": 169614801,
+          "tick_gap_end_tick": 6307,
+          "tick_gap_work_ns": 270300,
+          "gaps_over_limit": 1,
           "gaps_over_two_ticks": 5,
           "over_budget": 0,
           "over_percent": 0.0,
@@ -504,6 +528,9 @@
           "physics_p95_ns": 273900,
           "tick_gap_p99_ns": 16929999,
           "tick_gap_max_ns": 38271000,
+          "tick_gap_end_tick": 14377,
+          "tick_gap_work_ns": 2386100,
+          "gaps_over_limit": 0,
           "gaps_over_two_ticks": 2,
           "over_budget": 1,
           "over_percent": 0.0056,
@@ -522,16 +549,19 @@
           "rss_peak_kib": 17336
         }
       ],
+      "max_tick_gap_ns": 66666666,
       "burst_spread_ms": 33.148,
       "gates": {
         "full_duration": true,
         "synchronized": true,
-        "tick": true,
         "headroom": true,
+        "cadence": false,
+        "tick": true,
         "peers": true,
+        "network": true,
         "collision_sync": true
       },
-      "passed": true,
+      "passed": false,
       "mean_p95_ratio": 1.264
     },
     {
@@ -622,6 +652,9 @@
           "physics_p95_ns": 545700,
           "tick_gap_p99_ns": 17159500,
           "tick_gap_max_ns": 668851418,
+          "tick_gap_end_tick": 7988,
+          "tick_gap_work_ns": 1011099,
+          "gaps_over_limit": 3,
           "gaps_over_two_ticks": 7,
           "over_budget": 6,
           "over_percent": 0.0333,
@@ -640,16 +673,18 @@
           "rss_peak_kib": 18484
         }
       ],
+      "max_tick_gap_ns": 66666666,
       "burst_spread_ms": 33.719,
       "gates": {
         "full_duration": true,
         "synchronized": true,
-        "tick": true,
         "headroom": true,
+        "cadence": false,
+        "tick": true,
         "peers": true,
         "collision_sync": true
       },
-      "passed": true
+      "passed": false
     }
   ],
   "repeat": {
@@ -740,6 +775,9 @@
         "physics_p95_ns": 272000,
         "tick_gap_p99_ns": 16975500,
         "tick_gap_max_ns": 1241246653,
+        "tick_gap_end_tick": 20421,
+        "tick_gap_work_ns": 494400,
+        "gaps_over_limit": 3,
         "gaps_over_two_ticks": 3,
         "over_budget": 1,
         "over_percent": 0.0056,
@@ -784,6 +822,9 @@
         "physics_p95_ns": 302600,
         "tick_gap_p99_ns": 16956900,
         "tick_gap_max_ns": 1235179061,
+        "tick_gap_end_tick": 20422,
+        "tick_gap_work_ns": 318400,
+        "gaps_over_limit": 2,
         "gaps_over_two_ticks": 5,
         "over_budget": 0,
         "over_percent": 0.0,
@@ -828,6 +869,9 @@
         "physics_p95_ns": 274000,
         "tick_gap_p99_ns": 16973299,
         "tick_gap_max_ns": 541177734,
+        "tick_gap_end_tick": 20463,
+        "tick_gap_work_ns": 420600,
+        "gaps_over_limit": 3,
         "gaps_over_two_ticks": 4,
         "over_budget": 0,
         "over_percent": 0.0,
@@ -873,6 +917,9 @@
         "physics_p95_ns": 297900,
         "tick_gap_p99_ns": 16981400,
         "tick_gap_max_ns": 593377876,
+        "tick_gap_end_tick": 20464,
+        "tick_gap_work_ns": 291700,
+        "gaps_over_limit": 1,
         "gaps_over_two_ticks": 1,
         "over_budget": 1,
         "over_percent": 0.0056,
@@ -891,16 +938,19 @@
         "rss_peak_kib": 17144
       }
     ],
+    "max_tick_gap_ns": 66666666,
     "burst_spread_ms": 25.681,
     "gates": {
       "full_duration": true,
       "synchronized": true,
-      "tick": true,
       "headroom": true,
+      "cadence": false,
+      "tick": true,
       "peers": true,
+      "network": true,
       "collision_sync": true
     },
-    "passed": true
+    "passed": false
   },
   "impaired": [
     {
@@ -991,6 +1041,9 @@
           "physics_p95_ns": 221000,
           "tick_gap_p99_ns": 16848600,
           "tick_gap_max_ns": 17078800,
+          "tick_gap_end_tick": 528,
+          "tick_gap_work_ns": 585800,
+          "gaps_over_limit": 0,
           "gaps_over_two_ticks": 0,
           "over_budget": 0,
           "over_percent": 0.0,
@@ -1009,13 +1062,16 @@
           "rss_peak_kib": 17440
         }
       ],
+      "max_tick_gap_ns": 66666666,
       "burst_spread_ms": 33.119,
       "gates": {
         "full_duration": false,
         "synchronized": true,
-        "tick": true,
         "headroom": true,
+        "cadence": true,
+        "tick": true,
         "peers": true,
+        "network": true,
         "collision_sync": true
       },
       "passed": false
@@ -1108,6 +1164,9 @@
           "physics_p95_ns": 371500,
           "tick_gap_p99_ns": 16953000,
           "tick_gap_max_ns": 17257300,
+          "tick_gap_end_tick": 1221,
+          "tick_gap_work_ns": 1033700,
+          "gaps_over_limit": 0,
           "gaps_over_two_ticks": 0,
           "over_budget": 0,
           "over_percent": 0.0,
@@ -1127,12 +1186,14 @@
           "rss_peak_kib": 17568
         }
       ],
+      "max_tick_gap_ns": 66666666,
       "burst_spread_ms": 100.022,
       "gates": {
         "full_duration": false,
         "synchronized": true,
-        "tick": true,
         "headroom": true,
+        "cadence": true,
+        "tick": true,
         "peers": true,
         "collision_sync": true
       },
