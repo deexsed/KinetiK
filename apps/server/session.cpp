@@ -97,7 +97,7 @@ public:
         server::TickMonitor monitor;
         const auto* samples = std::getenv("KINETIK_TICK_SAMPLES");
         const bool detailed = samples && std::string_view{samples} == "1";
-        Clock::duration work{};
+        Clock::duration work{}, output{}, sleeping{}, wakeLate{};
         auto next = Clock::now() + interval;
         auto report = Clock::now() + 1s;
         while (!stopping.test()) {
@@ -123,17 +123,33 @@ public:
                               << " work_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(work).count()
                               << " physics_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(physicsCost_).count()
                               << " end_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(end.time_since_epoch()).count()
+                              << " output_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(output).count()
+                              << " sleep_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(sleeping).count()
+                              << " wake_late_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(wakeLate).count()
                               << " tx_bytes=" << transport_.diagnostics().sentBytes
                               << " segments=" << world_.segmentChanges().size() << '\n';
+                    // This sample is written after end. Charge it and the
+                    // monitor flush to the next interval between completions.
+                    output = Clock::now() - end;
+                    sleeping = wakeLate = {};
                 }
                 work = {};
                 next += interval;
             }
             if (now >= report) {
+                const auto before = detailed ? Clock::now() : Clock::time_point{};
                 diagnostics();
+                if (detailed) output += Clock::now() - before;
                 report = now + 1s;
             }
-            std::this_thread::sleep_until(std::min(next, now + 2ms));
+            const auto wake = std::min(next, now + 2ms);
+            const auto before = detailed ? Clock::now() : Clock::time_point{};
+            std::this_thread::sleep_until(wake);
+            if (detailed) {
+                const auto after = Clock::now();
+                sleeping += after - before;
+                wakeLate += std::max(Clock::duration::zero(), after - std::max(wake, before));
+            }
         }
         if (commit_.valid()) announceResult();
         monitor.flush(std::cout);

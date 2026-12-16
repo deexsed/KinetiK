@@ -28,6 +28,21 @@ def percentile(ordered, p):
     return ordered[(len(ordered)*p+99)//100-1]
 
 
+def gap_diagnostics(samples, gaps, worst):
+    # Earlier recordings have timestamps but no breakdown. Never infer
+    # sleep or logging time from the residual alone.
+    keys = ("output_ns", "sleep_ns", "wake_late_ns")
+    if not any(key in sample for sample in samples for key in keys):
+        return {}
+    for sample,gap in zip(samples,gaps,strict=True):
+        require(all(key in sample for key in keys), "Incomplete timing breakdown")
+        require(0<=sample["wake_late_ns"]<=sample["sleep_ns"], "Invalid wake delay")
+        require(min(sample["output_ns"],sample["work_ns"])>=0 and
+                sample["work_ns"]+sample["output_ns"]+sample["sleep_ns"]<=gap,
+                "Overlapping timing intervals")
+    return {"tick_gap_"+key:samples[worst][key] for key in keys}
+
+
 def fragment_counts(lines, size):
     messages = {}
     for line in lines:
@@ -117,6 +132,7 @@ def reduce_match(folder, manifest, receipt):
         min_frames=min(int(p["frames"]) for p in peers),
         max_correction_p95_m=max(float(p["correction_p95_m"]) for p in peers),
         delivery_ms=round(delay/1e6,3), burst_ms=round((max(burst)-min(burst))/1e6,3))
+    metrics.update(gap_diagnostics(measured,gaps,worst))
     if manifest.get("trace"):
         # Every client has installed all eight changes by this point. Use
         # the first server change for a conservative upper bound.

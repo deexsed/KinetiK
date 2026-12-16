@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
-from report import session_gates
+from report import gap_diagnostics, session_gates
 
 
 class CapacityChecks(unittest.TestCase):
@@ -29,6 +29,18 @@ class CapacityChecks(unittest.TestCase):
             gates = session_gates([self.healthy, at_limit | violation], 16)
             self.assertFalse(gates["cadence"])
             self.assertTrue(gates["tick"])
+
+    def test_timing_components(self):
+        plain = dict(work_ns=2)
+        first = dict(plain, output_ns=1, sleep_ns=7, wake_late_ns=0)
+        late = dict(plain, output_ns=3, sleep_ns=25, wake_late_ns=18)
+        self.assertEqual(gap_diagnostics([plain], [10], 0), {})
+        self.assertEqual(gap_diagnostics([first,late], [10,30], 1),
+                         dict(tick_gap_output_ns=3, tick_gap_sleep_ns=25, tick_gap_wake_late_ns=18))
+        for broken in (plain, dict(late, output_ns=4), dict(late, wake_late_ns=26),
+                       dict(late, wake_late_ns=-1)):
+            with self.assertRaises(RuntimeError):
+                gap_diagnostics([first,broken], [10,30], 1)
 
     def test_public_network_limits(self):
         limits = dict(peak_peer_tx_Bps=20480, peak_match_tx_Bps=327680, snapshot_bytes=1100,
