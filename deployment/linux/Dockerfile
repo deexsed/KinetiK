@@ -29,25 +29,8 @@ RUN cmake -S temp/gns -B builds/gns-sanitize -G Ninja -DCMAKE_BUILD_TYPE=Debug \
         -DSANITIZE_UNDEFINED=ON -DSANITIZE_ADDRESS=ON \
     && cmake --build builds/gns-sanitize --parallel 4 \
     && cmake --install builds/gns-sanitize
-COPY CMakeLists.txt CMakePresets.json ./
-COPY engine/core engine/core
-COPY engine/serialization engine/serialization
-COPY engine/world engine/world
-COPY engine/physics engine/physics
-COPY engine/network engine/network
-COPY game/modes game/modes
-COPY tests/network tests/network
-COPY engine/rendering/CMakeLists.txt engine/rendering/CMakeLists.txt
-COPY engine/rendering/include engine/rendering/include
-COPY cmake cmake
-COPY tests/assets/mesh_format_check.cpp tests/assets/mesh_format_check.cpp
-COPY tests/physics tests/physics
-COPY tests/collision tests/collision
-COPY tests/vehicle tests/vehicle
-COPY tests/world tests/world
-COPY tests/scene tests/scene
-COPY tests/rendering tests/rendering
-COPY apps/server apps/server
+# Keep the source allowlist in .dockerignore, including network test clients.
+COPY . .
 RUN --mount=type=bind,from=deps,target=/deps \
     cmake --preset linux-server-release -C cmake/DockerSources.cmake -DKINETIK_NETWORK_RUNTIME=ON -DCMAKE_PREFIX_PATH=/opt/gns \
     && cmake --build --preset linux-server-release --parallel 4 \
