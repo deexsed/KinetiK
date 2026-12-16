@@ -10,7 +10,8 @@ class Source {
 public:
     explicit Source(std::wstring_view source);
     [[nodiscard]] std::string manifest(std::string_view channel) const;
-    void download(const File& file, const fs::path& destination, std::uint64_t offset) const;
+    // True only when the source actually preserved the existing prefix.
+    bool download(const File& file, const fs::path& destination, std::uint64_t offset) const;
 
 private:
     std::wstring origin_;

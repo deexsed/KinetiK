@@ -1,9 +1,9 @@
 #include "source.hpp"
+#include "response.hpp"
 
 #include <windows.h>
 #include <winhttp.h>
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <fstream>
@@ -47,39 +47,30 @@ public:
         }
         DWORD status{}, size = sizeof status;
         require(WinHttpQueryHeaders(request_.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                    nullptr, &status, &size, nullptr) && (status == 200 || (offset && status == 206)),
-                "Unexpected HTTP response");
+                                    nullptr, &status, &size, nullptr), "Missing HTTP status");
+        std::array<wchar_t, 128> buffer{};
         if (status == 206) {
-            const auto range = L"bytes " + std::to_wstring(offset) + L"-" + std::to_wstring(expected - 1) + L"/" +
-                               std::to_wstring(expected);
-            std::array<wchar_t, 128> buffer{};
             size = sizeof buffer;
             require(WinHttpQueryHeaders(request_.get(), WINHTTP_QUERY_CONTENT_RANGE, nullptr,
-                                        buffer.data(), &size, nullptr) &&
-                        std::wstring_view{buffer.data(), size / sizeof(wchar_t)} == range,
-                    "Unexpected HTTP range");
-            resumed = true;
+                                        buffer.data(), &size, nullptr), "Missing HTTP range");
         }
+        const auto length = status == 206 ? size / sizeof(wchar_t) : 0;
+        start = responseOffset(status, {buffer.data(), length}, offset, expected);
     }
 
-    void read(std::uint64_t limit, auto&& write)
+    std::size_t read(std::span<char> block)
     {
-        using Clock = std::chrono::steady_clock;
-        const auto until = Clock::now() + std::chrono::minutes{30};
-        std::array<char, 65536> block;
         DWORD count{};
-        do {
-            require(Clock::now() < until && WinHttpReadData(request_.get(), block.data(),
-                                                           static_cast<DWORD>(block.size()), &count),
-                    "HTTPS transfer interrupted");
-            require(count <= limit, "Response exceeds declared size");
-            if (count) write(std::string_view{block.data(), count});
-            limit -= count;
-        } while (count);
+        require(Clock::now() < until_ && WinHttpReadData(request_.get(), block.data(),
+                                                        static_cast<DWORD>(block.size()), &count),
+                "HTTPS transfer interrupted");
+        return count;
     }
 
-    bool resumed{};
+    std::uint64_t start{};
 private:
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point until_ = Clock::now() + std::chrono::minutes{30};
     Internet session_{nullptr, WinHttpCloseHandle};
     Internet connection_{nullptr, WinHttpCloseHandle};
     Internet request_{nullptr, WinHttpCloseHandle};
@@ -109,21 +100,17 @@ std::string Source::manifest(std::string_view channel) const
     if (origin_.empty()) return readSmall(directory_ / name, maxEnvelope);
     Request request{origin_ + std::wstring{name.begin(), name.end()}, 0, 0};
     std::string result;
-    request.read(maxEnvelope, [&](std::string_view block) { result += block; });
+    std::array<char, maxEnvelope> block;
+    while (const auto count = request.read(block)) {
+        require(count <= maxEnvelope - result.size(), "Response exceeds declared size");
+        result.append(block.data(), count);
+    }
     return result;
 }
 
-void Source::download(const File& file, const fs::path& destination, std::uint64_t offset) const
+bool Source::download(const File& file, const fs::path& destination, std::uint64_t offset) const
 {
     require(offset < file.bytes, "Invalid resume offset");
-    std::ofstream stream;
-    stream.exceptions(std::ios::badbit | std::ios::failbit);
-    const auto start = [&](bool resume) {
-        stream.open(destination, std::ios::binary | (resume ? std::ios::app : std::ios::trunc));
-    };
-    const auto write = [&](std::string_view block) {
-        stream.write(block.data(), static_cast<std::streamsize>(block.size()));
-    };
     if (origin_.empty()) {
         const auto objects = directory_ / "objects";
         checkDirectory(objects);
@@ -132,23 +119,14 @@ void Source::download(const File& file, const fs::path& destination, std::uint64
         std::ifstream input{object, std::ios::binary};
         input.seekg(static_cast<std::streamoff>(offset));
         require(input.good(), "Cannot read object from local mirror");
-        start(offset != 0);
-        std::array<char, 65536> block;
-        auto remaining = file.bytes - offset;
-        while (remaining) {
-            const auto size = static_cast<std::streamsize>(std::min<std::uint64_t>(remaining, block.size()));
-            input.read(block.data(), size);
-            if (input.gcount()) write({block.data(), static_cast<std::size_t>(input.gcount())});
-            require(input.gcount() == size, "Local transfer interrupted");
-            remaining -= static_cast<std::uint64_t>(size);
-        }
-        require(input.peek() == EOF, "Oversized local object");
-    } else {
-        Request request{origin_ + L"objects/" + std::wstring{file.hash.begin(), file.hash.end()}, offset, file.bytes};
-        start(request.resumed);
-        request.read(file.bytes - (request.resumed ? offset : 0), write);
+        return writeObject(destination, file.bytes, offset, [&](std::span<char> block) {
+            input.read(block.data(), static_cast<std::streamsize>(block.size()));
+            require(!input.bad(), "Local transfer interrupted");
+            return static_cast<std::size_t>(input.gcount());
+        });
     }
-    stream.close();
+    Request request{origin_ + L"objects/" + std::wstring{file.hash.begin(), file.hash.end()}, offset, file.bytes};
+    return writeObject(destination, file.bytes, request.start, [&](std::span<char> block) { return request.read(block); });
 }
 
 } // namespace kinetik::distribution

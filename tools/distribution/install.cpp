@@ -195,12 +195,15 @@ public:
             }
             auto offset = resume && present(dest) ? fs::file_size(dest) : 0;
             if (offset >= file.bytes) offset = 0;
-            source.download(file, dest, offset);
-            if (offset && !matches(dest, file)) {
+            const bool appended = source.download(file, dest, offset);
+            if (matches(dest, file)) {
+                if (appended) ++resumed;
+            } else {
                 // A corrupt partial file must not permanently block recovery.
+                require(appended, "Downloaded object hash mismatch");
                 source.download(file, dest, 0);
-            } else if (offset) ++resumed;
-            require(matches(dest, file), "Downloaded object hash mismatch");
+                require(matches(dest, file), "Downloaded object hash mismatch");
+            }
             ++downloaded;
         }
         require(verify(stage).channel == channel_ && readSmall(receipt, maxEnvelope) == incoming,
