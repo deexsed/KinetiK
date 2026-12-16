@@ -1,7 +1,10 @@
 # Run against an isolated test service with a signed Windows installation.
 param([Parameter(Mandatory)][string]$Executable, [switch]$Terrasses, [switch]$Diagnostics,
-      [switch]$Shop, [switch]$Inactive)
+      [switch]$Shop, [switch]$Inactive, [switch]$Measure, [switch]$Requeue)
 $ErrorActionPreference = "Stop"
+if ($Measure -and ($Inactive -or $Terrasses -or !$Diagnostics)) {
+    throw "Frame measurement requires the depot and explicit -Diagnostics"
+}
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -50,16 +53,41 @@ try {
     [LobbyTest]::Click($window,107)
     Wait-Lobby { ![LobbyTest]::IsWindowVisible($window) } 90
     Write-Output "Match launched"
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $timeout=if ($Measure) {410} else {120}
+    $drive=@{button=0; scan=0; presses=0}
     Wait-Lobby {
         if ([LobbyTest]::IsWindowVisible($window)) {return $true}
         $game=$process.MainWindowHandle
         if (!$Inactive -and $game -and $game -ne $window -and $process.MainWindowTitle.StartsWith("KinetiK - TDM")) {
             # Only the SDL window belonging to this test process receives input.
+            if ($Measure) {
+                if ($process.MainWindowTitle -notmatch '\(limit 1000\) \| (\d+):(\d\d)') {
+                    throw "Unexpected benchmark rules"
+                }
+                $seconds=365-60*[int]$Matches[1]-[int]$Matches[2]
+                if ($seconds -lt 62) {return $false}
+                $forward=($seconds-62)%4 -lt 2
+                $button=if ($forward) {87} else {83}
+                if ($drive.button -ne $button) {
+                    if ($drive.button) {
+                        [void][LobbyTest]::PostMessage($game,257,$drive.button,0xC0000001 -bor $drive.scan)
+                    }
+                    $drive.button=$button
+                    $drive.scan=if ($forward) {0x110000} else {0x1F0000}
+                    [void][LobbyTest]::PostMessage($game,256,$drive.button,1 -bor $drive.scan)
+                    $drive.presses++
+                }
+            }
             [void][LobbyTest]::PostMessage($game,256,32,0x390001)
             [void][LobbyTest]::PostMessage($game,257,32,0xC0390001)
         }
         return $false
-    } 120
+    } $timeout
+    if ($Measure) {
+        Write-Output "Elapsed $($timer.Elapsed.TotalSeconds) s, direction changes $($drive.presses), peak RSS $($process.PeakWorkingSet64)"
+        if ($timer.Elapsed.TotalSeconds -lt 360 -or $drive.presses -lt 145) {throw "Incomplete benchmark"}
+    }
     Wait-Lobby { [LobbyTest]::Read($window,108).StartsWith("Матч завершён") }
     if ([LobbyTest]::Read($window,108).Contains("обрабатывается")) {
         Start-Sleep -Seconds 3
@@ -73,6 +101,18 @@ try {
         if ($after -ne $before -or !$result.Contains("не начисляется")) {throw "Unexpected inactive result"}
     } elseif (!$after.StartsWith($name) -or $after -notmatch '[1-9]\d* XP.*[1-9]\d* Credits' -or !$result.Contains("+")) {
         throw "Missing match reward"
+    }
+    if ($Requeue) {
+        [LobbyTest]::Click($window,107)
+        $cancel=[LobbyTest]::GetDlgItem($window,114)
+        Wait-Lobby { [LobbyTest]::IsWindowVisible($cancel) }
+        # Let the previous server drain its 12 s grace period (5 s shown in-game).
+        Start-Sleep -Seconds 10
+        if (![LobbyTest]::IsWindowVisible($cancel)) {throw "Second search failed during drain"}
+        [LobbyTest]::Click($window,114)
+        Wait-Lobby { [LobbyTest]::Read($window,108) -eq "Поиск отменён." }
+        if ([LobbyTest]::Read($window,105) -ne $after) {throw "Search changed the account"}
+        Write-Output "Post-match search and cancellation verified"
     }
     if ($Shop) {
         if (![LobbyTest]::Read($window,117).Contains("100 Credits")) {throw "Unexpected price"}
