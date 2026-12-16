@@ -351,17 +351,13 @@ struct Lobby {
                 token=api.post(id==ID_SIGNIN?"/v1/signin":"/v1/signup",credentials).at("token").get<std::string>();
                 refresh();
                 if (diagnostics) {
-                    const auto path=client::CrashRecorder::path();
-                    const auto file=core::readBoundedFile(path,sizeof(client::CrashRecord),sizeof(client::CrashRecord));
-                    if (file) {
-                        client::CrashRecord record{};
-                        std::memcpy(&record,file->data(),sizeof(record));
-                        try {
-                            (void)api.post("/v1/report",{{"matchId",std::string(record.match,36)},{"kind","crash"},
-                                {"frames",0},{"p95Us",0},{"code",record.code}},token);
-                            DeleteFileW(path.c_str());
-                        } catch (...) { /* Keep the bounded report until the next attempt. */ }
-                    }
+                    try {
+                        client::CrashRecorder::sendPending([this](const client::CrashRecord& record) {
+                            return api.post("/v1/report",{{"matchId",std::string(record.match,sizeof(record.match))},
+                                {"kind","crash"},{"frames",0},{"p95Us",0},{"code",record.code}},token)
+                                .at("acknowledged").get<bool>();
+                        });
+                    } catch (...) { /* Keep the bounded report until the next attempt. */ }
                 }
                 message=L"Выберите арену и нажмите «Найти матч».";
             });
