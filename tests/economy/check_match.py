@@ -166,13 +166,17 @@ def run(a, root):
         print("Account TDM checks passed")
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def match_arguments(description):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--api", required=True, help="PostgreSQL role for account HTTPS")
     parser.add_argument("--receiver", required=True, help="PostgreSQL role for mTLS results")
     for name in ("backend", "client", "sender", "server", "bot", "package", "ca",
                  "server_cert", "server_key", "client_cert", "client_key"):
         parser.add_argument(name, type=lambda p: Path(p).resolve())
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix="accounts-") as directory:
-        run(parser.parse_args(), Path(directory))
+        run(match_arguments(__doc__), Path(directory))
