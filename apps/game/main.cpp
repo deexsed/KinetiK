@@ -54,6 +54,8 @@ Json readObject(const fs::path& file)
     return serialization::detail::parseDocument(*bytes,"release metadata");
 }
 
+struct ActiveAssignment {};
+
 struct TemporaryFailure : std::runtime_error {
     TemporaryFailure() : std::runtime_error{"Temporary service failure"} {}
 };
@@ -80,6 +82,7 @@ public:
             response.status==503) throw TemporaryFailure{};
         https::checkCurl(response.code);
         request.verifyType("application/json");
+        if (response.status == 409) throw ActiveAssignment{};
         if (response.status == 429) throw std::length_error{"Rate limit"};
         if (response.status == 400) throw std::invalid_argument{"Rejected"};
         if (response.status != 200) throw std::runtime_error{"Service unavailable"};
@@ -186,8 +189,26 @@ struct Lobby {
     {
         const auto metadata=readObject(root/"maps"/map/"map.json");
         const auto revision=metadata.at("revision").get<std::string>();
-        const auto ticket=api.post("/v1/join",{{"map",map},{"revision",revision},
-                                              {"protocol",kinetik::contracts::protocolVersion}},token);
+        Json ticket;
+        for (unsigned attempt=0; ; ++attempt) {
+            if (stop.stop_requested()) {
+                message=L"Поиск отменён.";
+                return;
+            }
+            try {
+                ticket=api.post("/v1/join",{{"map",map},{"revision",revision},
+                                            {"protocol",kinetik::contracts::protocolVersion}},token);
+                break;
+            } catch (const ActiveAssignment&) {
+                // A finished server displays the result for a few more seconds.
+                // HTTP 409 guarantees the ticket transaction was rolled back.
+                if (attempt>=12) {
+                    message=L"Предыдущий матч ещё активен. Повторите поиск после его завершения.";
+                    return;
+                }
+                std::this_thread::sleep_for(1s);
+            }
+        }
         const Json key{{"ticketId",ticket.at("ticketId")}};
         const auto deadline=std::chrono::steady_clock::now()+240s;
         unsigned failures{};

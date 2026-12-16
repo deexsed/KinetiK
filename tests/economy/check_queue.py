@@ -1,5 +1,7 @@
 """Check matchmaking across API and operator processes, using a disposable database."""
 import json
+from http.client import HTTPSConnection
+import ssl
 from pathlib import Path
 import secrets
 import tempfile
@@ -46,7 +48,8 @@ def test(root, backend, client, certs, arena, api):
         with ThreadPoolExecutor(2) as pool:
             results = list(pool.map(lambda _:allocate(),range(2)))
         claimed = [r for r in results if "admission" in r]
-        check(len(claimed)==1 and {"state":"waiting"} in results,"Concurrent double allocation")
+        check(len(claimed)==1 and {"state":"waiting"} in results,
+              f"Expected one claim and one waiter, got {len(claimed)} claims")
         match_id = claimed[0]["admission"]["matchId"]
         try:
             check(state("one",first)=="starting","Unready endpoint disclosed")
@@ -69,9 +72,25 @@ def test(root, backend, client, certs, arena, api):
             check(request("one","report",crash)["accepted"],"Missing crash report")
             check(not request("one","report",crash)["accepted"],"Duplicate crash report")
             request("one","join",group,False)
+            tls=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            tls.load_verify_locations(cafile=certs/"ca.pem")
+            connection=HTTPSConnection("localhost",listen,timeout=5,context=tls)
+            try:
+                connection.request("POST","/v1/join",json.dumps(group),
+                                   {"Content-Type":"application/json",
+                                    "Authorization":"Bearer "+(root/"one").read_text(encoding="ascii")})
+                reply=connection.getresponse()
+                check(reply.status==409 and json.loads(reply.read())=={"ok":False},
+                      "An active assignment must not invalidate the account")
+            finally:
+                connection.close()
+            check(state("one",first)=="ready","Second search invalidated active ticket")
         finally:
             invoke(backend,"--instance",body={"matchId":match_id,"state":"closed"})
         check(state("one",first)=="expired","Closed assignment was returned")
+        again=join("one",group)
+        check(state("one",again)=="queued" and request("one","cancel",again)["ok"],
+              "Cannot requeue after server drain")
         print("Pool isolation, cancellation, concurrent claim, readiness, report ownership and draining passed")
 
 if __name__=="__main__":

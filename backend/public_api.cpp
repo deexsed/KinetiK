@@ -84,6 +84,8 @@ Pool pool(const Json& data)
     return {map,revision,protocol.dump()};
 }
 
+struct ActiveAssignment {};
+
 std::string issueTicket(PGconn* db, const std::string& account, const Json& body)
 {
     if (body.empty()) fields(body, {});
@@ -94,8 +96,9 @@ std::string issueTicket(PGconn* db, const std::string& account, const Json& body
         "ON CONFLICT(account_id) DO UPDATE SET secret=excluded.secret,ticket_id=excluded.ticket_id,"
         "expires_at=excluded.expires_at,arena=NULL,revision=NULL,protocol=NULL,queued_at=NULL,heartbeat=NULL "
         "RETURNING ticket_id", {account, hex}));
-    if (PQntuples(query(db,"SELECT 1 FROM economy.assignments WHERE account_id=$1",{account}).get())) {
-        throw std::invalid_argument{"Already assigned"};
+    if (PQntuples(query(db,"SELECT 1 FROM economy.assignments JOIN economy.instances USING(match_id) "
+                           "WHERE account_id=$1 AND expires_at>clock_timestamp()",{account}).get())) {
+        throw ActiveAssignment{};
     }
     if (!body.empty()) {
         const auto group = pool(body);
@@ -216,6 +219,8 @@ void handle(const httplib::Request& req, httplib::Response& res)
         db.commit();
         res.set_content(std::move(response),"application/json");
         res.status = 200;
+    } catch (const ActiveAssignment&) {
+        res.status = 409;
     } catch (const Json::exception&) {
         res.status = 400;
     } catch (const std::invalid_argument&) {
@@ -313,10 +318,12 @@ std::string allocateMatch(std::string_view input)
     const auto& endpoint = value(config,"endpoint");
     Transaction db;
     (void)query(db.get(),"DELETE FROM economy.instances WHERE expires_at<=clock_timestamp() RETURNING 1");
+    // Claim the oldest seats in the same order across launchers. Skipping a
+    // locked seat can split a full lobby into two incomplete transactions.
     const auto rows = query(db.get(),
         "SELECT ticket_id FROM economy.tickets WHERE arena=$1 AND revision=$2 AND protocol=$3 "
         "AND expires_at>now()+interval '5 seconds' AND heartbeat>now()-interval '15 seconds' "
-        "ORDER BY queued_at,ticket_id LIMIT $4 FOR UPDATE SKIP LOCKED",
+        "ORDER BY queued_at,ticket_id LIMIT $4 FOR UPDATE",
         {group.map,group.revision,group.protocol,std::to_string(vehicles.size())});
     if (static_cast<std::size_t>(PQntuples(rows.get())) != vehicles.size()) {
         db.commit();
