@@ -5,6 +5,7 @@ if(BUILD_TESTING)
     target_link_libraries(kinetik-frame-window-tests PRIVATE kinetik-vulkan)
     add_test(NAME game.frame-window COMMAND kinetik-frame-window-tests)
     add_executable(kinetik-crash-tests ../../tests/alpha/crash_recorder.cpp)
+    target_link_libraries(kinetik-crash-tests PRIVATE kinetik-core)
     target_include_directories(kinetik-crash-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(kinetik-crash-tests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
     add_test(NAME game.crash-report COMMAND "${CMAKE_COMMAND}" "-DPROBE=$<TARGET_FILE:kinetik-crash-tests>"

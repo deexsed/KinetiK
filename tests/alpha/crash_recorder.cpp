@@ -41,7 +41,38 @@ int wmain(int argc, wchar_t** argv) try
         if (!stream.read(reinterpret_cast<char*>(&report),sizeof(report)) ||
             report.code!=code || std::string_view{report.match,sizeof(report.match)}!=match) return 6;
     }
-    fs::remove(path);
+    int sends{};
+    auto send=[&](const CrashRecord& report) {
+        ++sends;
+        if (report.code!=code || std::string_view{report.match,sizeof(report.match)}!=match)
+            throw std::runtime_error{"Wrong crash data"};
+        if (DeleteFileW(path.c_str())) throw std::runtime_error{"File not held exclusively"};
+        return sends==3;
+    };
+    const auto alias=root/L"hardlink";
+    fs::create_hard_link(path,alias);
+    CrashRecorder::sendPending(send,path);
+    if (sends || !fs::exists(path)) return 8;
+    fs::remove(alias);
+    CrashRecorder::sendPending(send,path);
+    if (sends!=1 || !fs::exists(path)) return 9;
+    struct Offline {};
+    try {
+        CrashRecorder::sendPending([&](const CrashRecord& report)->bool {
+            send(report);
+            throw Offline{};
+        },path);
+        return 10;
+    } catch (const Offline&) {}
+    if (sends!=2 || !fs::exists(path)) return 11;
+    CrashRecorder::sendPending(send,path);
+    CrashRecorder::sendPending(send,path);
+    if (sends!=3 || fs::exists(path)) return 12;
+    for (const auto size : {0,1,39,40,41}) {
+        std::ofstream{path,std::ios::binary} << std::string(size,'x');
+        CrashRecorder::sendPending(send,path);
+        if (sends!=3 || fs::exists(path)) return 13;
+    }
     fs::remove(root);
     return 0;
 } catch (...) { return 7; }
