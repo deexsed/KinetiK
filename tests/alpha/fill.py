@@ -8,7 +8,7 @@ import secrets
 import subprocess as sp
 import tempfile
 import time
-from threading import Barrier
+from threading import Barrier, BoundedSemaphore, Event
 
 
 def player(index):
@@ -19,14 +19,22 @@ def player(index):
             command = [args.client, args.origin, args.ca, action]
             if token.exists():
                 command.append(token)
-            return json.loads(sp.check_output(command, input=json.dumps(body).encode(), timeout=12))
+            # Keep setup within the account service's four HTTPS workers.
+            # All connected drivers still run concurrently over UDP.
+            with requests:
+                return json.loads(sp.check_output(command, input=json.dumps(body).encode(), timeout=12))
 
         # Respect the per-origin password budget even when all bots share one IP.
-        if index > 10:
-            time.sleep(65)
-        login = post("signup", dict(nickname="Гонщик"+secrets.token_hex(4), password=secrets.token_hex(25)))
-        token.write_text(login["token"], encoding="ascii")
-        registered.wait(timeout=100)
+        if index > 10 and cancelled.wait(65):
+            raise RuntimeError("Registration cancelled")
+        try:
+            login = post("signup", dict(nickname="Гонщик"+secrets.token_hex(4), password=secrets.token_hex(25)))
+            token.write_text(login["token"], encoding="ascii")
+            registered.wait(timeout=100)
+        except Exception:
+            cancelled.set()
+            registered.abort()
+            raise
         ticket = post("join", dict(map=arena["id"], revision=arena["revision"], protocol=8))
         for attempt in range(80):
             reply = post("poll", dict(ticketId=ticket["ticketId"]))
@@ -65,8 +73,12 @@ if __name__ == "__main__":
     parser.add_argument("--depot-load", action="store_true", help="Fill seats 1-15 for the signed 365 s depot game")
     args = parser.parse_args()
     arena = json.loads((args.map / "map.json").read_bytes())
+    if arena["players"] not in (2, 12, 14, 16):
+        parser.error("Expected a public map or duel")
     if args.depot_load and (arena["players"] != 16 or arena["id"] != "depot"):
         parser.error("--depot-load requires the 16-seat depot package")
+    requests = BoundedSemaphore(4)
+    cancelled = Event()
     registered = Barrier(arena["players"]-1)
     queued = Barrier(15, action=lambda: print("queued=15", flush=True))
     with concurrent.futures.ThreadPoolExecutor(max_workers=15) as workers:
