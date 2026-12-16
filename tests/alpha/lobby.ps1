@@ -1,6 +1,6 @@
 # Run against an isolated test service with a signed Windows installation.
 param([Parameter(Mandatory)][string]$Executable, [switch]$Terrasses, [switch]$Diagnostics,
-      [switch]$Shop, [switch]$Inactive, [switch]$Measure, [switch]$Requeue)
+      [switch]$Shop, [switch]$Inactive, [switch]$Measure, [switch]$Requeue, [switch]$Activate)
 $ErrorActionPreference = "Stop"
 if ($Measure -and ($Inactive -or $Terrasses -or !$Diagnostics)) {
     throw "Frame measurement requires the depot and explicit -Diagnostics"
@@ -14,6 +14,8 @@ public static class LobbyTest {
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int m,int w,StringBuilder text);
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int m,int w,string text);
     [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32")] public static extern IntPtr GetLastActivePopup(IntPtr h);
     public static string Read(IntPtr h,int id) {
         var text = new StringBuilder(512);
@@ -55,11 +57,22 @@ try {
     Write-Output "Match launched"
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $timeout=if ($Measure) {410} else {120}
-    $drive=@{button=0; scan=0; presses=0}
+    $drive=@{button=0; scan=0; presses=0; focused=0; background=0}
     Wait-Lobby {
         if ([LobbyTest]::IsWindowVisible($window)) {return $true}
         $game=$process.MainWindowHandle
         if (!$Inactive -and $game -and $game -ne $window -and $process.MainWindowTitle.StartsWith("KinetiK - TDM")) {
+            if ($Activate -and !$drive.focused -and !$drive.background) {
+                [void][LobbyTest]::SetForegroundWindow($game)
+            }
+            if ([LobbyTest]::GetForegroundWindow() -ne $game) {
+                # SDL clears held input on focus loss. Do not count synthetic
+                # input ignored by the game or steal focus from another app.
+                $drive.background++
+                $drive.button=0
+                return $false
+            }
+            $drive.focused++
             # Only the SDL window belonging to this test process receives input.
             if ($Measure) {
                 if ($process.MainWindowTitle -notmatch '\(limit 1000\) \| (\d+):(\d\d)') {
@@ -84,6 +97,10 @@ try {
         }
         return $false
     } $timeout
+    if (!$Inactive) {
+        Write-Output "TDM input samples in foreground $($drive.focused), background $($drive.background)"
+        if (!$drive.focused) {throw "No foreground input reached the TDM window"}
+    }
     if ($Measure) {
         Write-Output "Elapsed $($timer.Elapsed.TotalSeconds) s, direction changes $($drive.presses), peak RSS $($process.PeakWorkingSet64)"
         if ($timer.Elapsed.TotalSeconds -lt 360 -or $drive.presses -lt 145) {throw "Incomplete benchmark"}
@@ -105,10 +122,9 @@ try {
     if ($Requeue) {
         [LobbyTest]::Click($window,107)
         $cancel=[LobbyTest]::GetDlgItem($window,114)
-        Wait-Lobby { [LobbyTest]::IsWindowVisible($cancel) }
-        # Let the previous server drain its 12 s grace period (5 s shown in-game).
-        Start-Sleep -Seconds 10
-        if (![LobbyTest]::IsWindowVisible($cancel)) {throw "Second search failed during drain"}
+        # The cancel button is visible even before the server issues a ticket.
+        Wait-Lobby { [LobbyTest]::Read($window,108).StartsWith("Ищем игроков") }
+        if (![LobbyTest]::IsWindowVisible($cancel)) {throw "Cannot cancel the new ticket"}
         [LobbyTest]::Click($window,114)
         Wait-Lobby { [LobbyTest]::Read($window,108) -eq "Поиск отменён." }
         if ([LobbyTest]::Read($window,105) -ne $after) {throw "Search changed the account"}

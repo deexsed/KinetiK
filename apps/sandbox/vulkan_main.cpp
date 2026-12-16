@@ -78,6 +78,7 @@ struct SandboxOptions {
 #ifdef KINETIK_ALPHA_CLIENT
     const kinetik::client::Match* assignment{};
     kinetik::client::Report* report{};
+    std::function<void()> onWindowShown;
 #endif
     unsigned frames = 0;
     int width = 960;
@@ -1169,6 +1170,9 @@ std::optional<unsigned> runSandbox(const SandboxOptions& options, const ClientMa
     if (!SDL_ShowWindow(window.get())) {
         throw std::runtime_error{SDL_GetError()};
     }
+#ifdef KINETIK_ALPHA_CLIENT
+    options.onWindowShown();
+#endif
     std::cout << "display=" << SDL_GetDisplayForWindow(window.get())
               << " primary_display=" << SDL_GetPrimaryDisplay() << '\n';
     std::uint32_t count{};
@@ -1210,12 +1214,13 @@ std::optional<unsigned> runSandbox(const SandboxOptions& options, const ClientMa
 } // namespace
 
 #ifdef KINETIK_ALPHA_CLIENT
-kinetik::client::Report kinetik::client::play(const Match& match)
+kinetik::client::Report kinetik::client::play(const Match& match, std::function<void()> onWindowShown)
 {
     SDL_SetMainReady();
     Report report;
     SandboxOptions options;
     options.assignment = &match;
+    options.onWindowShown = std::move(onWindowShown);
     options.report = &report;
     options.validation = false;
     options.width = 1920;

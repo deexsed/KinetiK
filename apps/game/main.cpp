@@ -23,7 +23,8 @@ using namespace std::chrono_literals;
 using serialization::detail::Json;
 namespace fs = std::filesystem;
 constexpr UINT responseMessage = WM_APP + 1;
-constexpr UINT assignedMessage = WM_APP + 2;
+constexpr UINT queueMessage = WM_APP + 2;
+enum QueueProgress : WPARAM { draining, queued, assignedSeat };
 constexpr COLORREF background = RGB(26,34,45), ink = RGB(232,240,245), accent = RGB(88,217,212);
 constexpr std::array arenas{"depot","terrasses"};
 
@@ -211,10 +212,12 @@ struct Lobby {
                     message=L"Предыдущий матч ещё активен. Повторите поиск после его завершения.";
                     return;
                 }
+                if (attempt==0) PostMessageW(window,queueMessage,draining,0);
                 std::this_thread::sleep_for(1s);
             }
         }
         const Json key{{"ticketId",ticket.at("ticketId")}};
+        PostMessageW(window,queueMessage,queued,0);
         auto deadline=std::chrono::steady_clock::now()+240s;
         bool assigned=false;
         unsigned failures{};
@@ -258,7 +261,7 @@ struct Lobby {
             if (state=="starting") {
                 if (!assigned) deadline=std::chrono::steady_clock::now()+60s;
                 assigned=true;
-                PostMessageW(window,assignedMessage,0,0);
+                PostMessageW(window,queueMessage,assignedSeat,0);
             } else if (state!="queued" || assigned) break;
             std::this_thread::sleep_for(1s);
         }
@@ -289,22 +292,26 @@ struct Lobby {
     {
         worker.join();
         searching=false;
-        busy=false;
+        busy=match.has_value() && !closing;
         if (closing) { close(); return; }
         controls();
-        SetDlgItemTextW(window,ID_STATUS,message.c_str());
-        SetDlgItemTextW(window,ID_PROFILE,profile.c_str());
-        if (!match) return;
-        ShowWindow(window,SW_HIDE);
+        if (!match) {
+            SetDlgItemTextW(window,ID_STATUS,message.c_str());
+            SetDlgItemTextW(window,ID_PROFILE,profile.c_str());
+            return;
+        }
+        SetDlgItemTextW(window,ID_STATUS,L"Загружаем арену…");
         const bool diagnostics=consent();
         client::Report report;
         try {
             std::optional<client::CrashRecorder> crash;
             if (diagnostics) crash.emplace(matchId);
             match->diagnostics=diagnostics;
-            report=client::play(*match);
+            report=client::play(*match,[this] { ShowWindow(window,SW_HIDE); });
         } catch (...) { report={}; }
         match.reset();
+        busy=false;
+        if (closing) { close(); return; }
         ShowWindow(window,SW_SHOW);
         start(L"Обновляем результат…",false,[this,report,diagnostics](std::stop_token) {
             if (diagnostics) {
@@ -385,7 +392,7 @@ struct Lobby {
         } else if (id==ID_JOIN) {
             const auto index=SendDlgItemMessageW(window,ID_MAP,CB_GETCURSEL,0,0);
             const std::string map=arenas.at(static_cast<std::size_t>(index));
-            start(L"Ищем игроков с совместимой версией карты…",true,
+            start(L"Запрашиваем место в очереди…",true,
                   [this,map](std::stop_token stop){search(stop,map);});
         } else if (id==ID_RELOAD) {
             start(L"Обновляем профиль…",false,[this](std::stop_token){refresh();});
@@ -424,8 +431,13 @@ INT_PTR CALLBACK dialog(HWND window,UINT event,WPARAM w,LPARAM l) try
         return reinterpret_cast<INT_PTR>(lobby->brush);
     }
     case WM_CLOSE: lobby->close(); return TRUE;
-    case assignedMessage:
-        if (lobby->searching) {
+    case queueMessage:
+        if (!lobby->searching) return TRUE;
+        if (w==draining) {
+            SetDlgItemTextW(window,ID_STATUS,L"Завершаем предыдущий матч. Поиск начнётся автоматически…");
+        } else if (w==queued) {
+            SetDlgItemTextW(window,ID_STATUS,L"Ищем игроков с совместимой версией карты…");
+        } else if (w==assignedSeat) {
             lobby->searching=false;
             ShowWindow(GetDlgItem(window,ID_CANCEL_QUEUE),SW_HIDE);
             SetDlgItemTextW(window,ID_STATUS,L"Матч найден. Ждём запуска сервера…");
@@ -434,7 +446,7 @@ INT_PTR CALLBACK dialog(HWND window,UINT event,WPARAM w,LPARAM l) try
     case WM_COMMAND:
         if (LOWORD(w)==ID_CHASSIS && HIWORD(w)!=CBN_SELCHANGE) return FALSE;
         lobby->command(LOWORD(w)); return TRUE;
-    case responseMessage: if(lobby->busy) lobby->completed(); return TRUE;
+    case responseMessage: if(lobby->worker.joinable()) lobby->completed(); return TRUE;
     }
     return FALSE;
 } catch (...) { EndDialog(window,-1); return TRUE; }
