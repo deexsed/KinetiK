@@ -1,10 +1,7 @@
 #pragma once
 
 #include "crash_recorder.hpp"
-#include "../https/client.hpp"
-
-#include <kinetik/core/file.hpp>
-#include <kinetik/serialization/strict_json.hpp>
+#include "metadata.hpp"
 
 namespace kinetik::client {
 using serialization::detail::Json;
@@ -21,13 +18,6 @@ inline std::string utf8(std::wstring_view value)
     return out;
 }
 
-inline Json readObject(const fs::path& file)
-{
-    const auto bytes = core::readBoundedFile(file,2,4096);
-    if (!bytes) throw std::runtime_error{"Metadata unavailable"};
-    return serialization::detail::parseDocument(*bytes,"release metadata");
-}
-
 struct ActiveAssignment {};
 
 struct TemporaryFailure : std::runtime_error {
@@ -37,13 +27,8 @@ struct TemporaryFailure : std::runtime_error {
 class Api {
     std::string origin_, ca_;
 public:
-    explicit Api(const fs::path& root) : ca_{utf8((root/L"ca.pem").native())}
-    {
-        const auto config = readObject(root/L"service.json");
-        serialization::detail::requireFields(config,{"origin"},"service");
-        origin_ = config.at("origin").get<std::string>();
-        if (origin_.contains('\0')) throw std::invalid_argument{"Service"};
-    }
+    explicit Api(const fs::path& root)
+        : origin_{readServiceOrigin(root)}, ca_{utf8((root / L"ca.pem").native())} {}
 
     Json post(const char* route, const Json& body, const std::string& token = {}) const
     {

@@ -1,10 +1,15 @@
 $apiCertificateLimit = 64KB
 
-function Assert-ClientMaps([string] $BuildDirectory, [string] $Stage) {
-    $checker = Join-Path $BuildDirectory 'tools/distribution/kinetik-check-client-maps.exe'
-    if (!(Test-Path -LiteralPath $checker -PathType Leaf)) { throw 'Build kinetik-check-client-maps first' }
+function Get-VerifiedClientProtocol([string] $BuildDirectory, [string] $Stage) {
+    $checker = Join-Path $BuildDirectory 'apps/game/kinetik-check-client.exe'
+    if (!(Test-Path -LiteralPath $checker -PathType Leaf)) { throw 'Build kinetik-check-client first' }
+    $built = Get-FileHash -LiteralPath (Join-Path $BuildDirectory 'apps/game/KinetiK.exe')
+    $staged = Get-FileHash -LiteralPath (Join-Path $Stage 'KinetiK.exe')
+    if ($built.Hash -cne $staged.Hash) { throw 'Client executable does not match the trusted build' }
     $output = & $checker $Stage 2>&1
-    if ($LASTEXITCODE) { throw "Client map validation failed: $output" }
+    if ($LASTEXITCODE) { throw "Client validation failed: $output" }
+    if ($output -isnot [string] -or $output -cnotmatch '\A[1-9][0-9]{0,2}\z') { throw 'Invalid client protocol' }
+    return [byte]$output
 }
 
 function Read-ApiCertificate([string] $Path) {

@@ -51,7 +51,7 @@ Invoke-ClientStage ([IO.Path]::GetDirectoryName($target)) $inventory {
             [IO.File]::Copy($source, $file)
         }
     }
-    Assert-ClientMaps $build $stage
+    $null = Get-VerifiedClientProtocol $build $stage
     [IO.Directory]::Move($stage, $target)
 }
 Write-Host "Public payload staged in $target"

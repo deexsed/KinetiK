@@ -10,7 +10,7 @@
 
 ```powershell
 cmake --preset windows-dev -B builds/alpha -DKINETIK_NETWORK_RUNTIME=ON -DKINETIK_VULKAN_SPIKE=ON -DKINETIK_ALPHA_CLIENT=ON "-DKINETIK_PUBLISHER_KEY=$keys/publisher.der"
-cmake --build builds/alpha --target KinetiK kinetik-check-client-maps
+cmake --build builds/alpha --target KinetiK kinetik-check-client
 ./tools/distribution/stage.ps1 -BuildDirectory builds/alpha -Installer $installer -Maps temp/phase14/maps -Origin https://localhost:29453 -Certificate $ca -Destination $payload
 ```
 

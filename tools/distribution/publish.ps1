@@ -8,8 +8,7 @@ param(
     [Parameter(Mandatory)] [string] $Installer,
     [Parameter(Mandatory)] [ValidateSet('stable','beta','dev', IgnoreCase=$false)] [string] $Channel,
     [Parameter(Mandatory)] [ValidateLength(1,64)] [string] $Version,
-    [Parameter(Mandatory)] [ValidateRange(1, [long]::MaxValue)] [long] $Generation,
-    [ValidateRange(1, 2147483647)] [int] $Protocol = 8
+    [Parameter(Mandatory)] [ValidateRange(1, [long]::MaxValue)] [long] $Generation
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'The public client is published on Windows' }
@@ -72,8 +71,8 @@ Invoke-ClientStage "$PSScriptRoot/../../temp/phase14/distribution" ($inventory +
         $records.Add("$hash $length $name")
         $copies.Add(@{ blob = Join-Path $objectRoot $hash; file = $dest; hash = $hash })
     }
-    Assert-ClientMaps $BuildDirectory $stage
-    $lines = @('KinetiK/1', $Channel, "$Generation", $Version, "$Protocol") + $records.ToArray()
+    $protocol = Get-VerifiedClientProtocol $BuildDirectory $stage
+    $lines = @('KinetiK/1', $Channel, "$Generation", $Version, "$protocol") + $records.ToArray()
     $body = [string]::Join([char]10, $lines) + [char]10
     $rsa = [Security.Cryptography.RSA]::Create()
     try {

@@ -38,6 +38,13 @@ FetchContent_Declare(alpha_curl URL https://curl.se/download/curl-8.14.1.tar.xz
     DOWNLOAD_EXTRACT_TIMESTAMP FALSE SYSTEM EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(alpha_curl)
 
+# Publisher preflight uses the same origin parser and protocol as the game.
+add_executable(kinetik-check-client ../../tools/distribution/check_client.cpp)
+target_include_directories(kinetik-check-client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(kinetik-check-client PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(kinetik-check-client PRIVATE kinetik-release-verify CURL::libcurl
+    kinetik-kpak kinetik-strict-json kinetik-session-limits kinetik-core)
+
 add_executable(KinetiK WIN32 main.cpp login.rc ../sandbox/vulkan_main.cpp ../sandbox/match_hud.cpp)
 target_include_directories(KinetiK PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(KinetiK PRIVATE KINETIK_NETWORK_RUNTIME KINETIK_ALPHA_CLIENT

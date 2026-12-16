@@ -112,6 +112,22 @@ try {
     [IO.File]::WriteAllBytes($apiCa, [byte[]]::new(64KB + 1))
     Assert-PublicationRejected 'Invalid client size for ca.pem' $apiCa
 } finally { [IO.File]::WriteAllBytes($apiCa, $originalCa) }
+$service = Join-Path $client 'service.json'
+$originalService = [IO.File]::ReadAllBytes($service)
+try {
+    $valid = '{"origin":"https://localhost"}'
+    foreach ($invalid in '{"origin":"http://localhost"}', '{"origin":"https://host/path"}',
+             '{"origin":"https://a","origin":"https://b"}', '{"origin":"https://a","extra":1}',
+             '{"origin":"https://host\u0000"}', $valid.PadRight(4097)) {
+        [IO.File]::WriteAllText($service, $invalid)
+        Assert-PublicationRejected 'Client validation failed' $service
+    }
+} finally { [IO.File]::WriteAllBytes($service, $originalService) }
+$game = Join-Path $client 'KinetiK.exe'
+try {
+    [IO.File]::AppendAllText($game, 'different build')
+    Assert-PublicationRejected 'Client executable does not match the trusted build' $game
+} finally { [IO.File]::Copy("$Payload/KinetiK.exe", $game, $true) }
 $archive = Join-Path $client 'maps/depot/windows-client.kpak'
 $backup = Join-Path $root 'depot.kpak'
 [IO.File]::Copy($archive, $backup)
@@ -130,7 +146,7 @@ try {
         $stream.Position = $stream.Length - 1
         $stream.WriteByte($byte -bxor 1)
     } finally { $stream.Dispose() }
-    Assert-PublicationRejected 'Client map validation failed' $archive
+    Assert-PublicationRejected 'Client validation failed' $archive
 } finally { [IO.File]::Copy($backup, $archive, $true) }
 $parts = Join-Path $client 'maps/depot/vehicle-parts.txt'
 $originalParts = [IO.File]::ReadAllBytes($parts)

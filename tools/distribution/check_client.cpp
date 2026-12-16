@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "metadata.hpp"
 
 #include <kinetik/serialization/kpak.hpp>
 #include <kinetik/serialization/strict_json.hpp>
@@ -49,9 +50,12 @@ void checkArena(const fs::path& directory)
 int wmain(int argc, wchar_t** argv) try
 {
     if (argc != 2) throw std::invalid_argument{"Expected staged game directory"};
+    const kinetik::https::CurlRuntime runtime;
+    (void)kinetik::client::readServiceOrigin(argv[1]);
     for (const auto path : kinetik::distribution::inventory()) {
         if (path.ends_with("/map.json")) checkArena((std::filesystem::path{argv[1]} / path).parent_path());
     }
+    std::cout << static_cast<unsigned>(kinetik::contracts::protocolVersion) << '\n';
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
