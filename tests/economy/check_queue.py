@@ -63,14 +63,27 @@ def test(root, backend, client, certs, arena, api):
             report={"matchId":match_id,"kind":"frames","frames":4000,"p95Us":14500,"code":0}
             request("one","report",{**report,"frames":-1},False)
             request("one","report",{**report,"path":"private"},False)
-            check(not request("other","report",report)["accepted"],"Unrelated account reported")
-            check(request("one","report",report)["accepted"],"Metrics missing")
-            check(not request("one","report",report)["accepted"],"Duplicate metrics")
+            inserted={"accepted":True,"acknowledged":True}
+            duplicate={"accepted":False,"acknowledged":True}
+            rejected={"accepted":False,"acknowledged":False}
+            request("one","report",{**report,"code":1},False)
+            request("one","report",{**report,"frames":0},False)
+            check(request("other","report",report)==rejected,"Unrelated account acknowledged")
+            check(request("one","report",report)==inserted,"Metrics missing")
+            check(request("one","report",report)==duplicate,"Duplicate metrics")
+            disconnect={**report,"kind":"disconnect","frames":0,"p95Us":0}
+            request("two","report",{**disconnect,"code":1},False)
+            check(request("two","report",disconnect)==inserted,"Early disconnect missing")
+            check(request("two","report",{**report,"kind":"disconnect"})==duplicate,"Duplicate disconnect")
             crash={**report,"kind":"crash","code":0xC0000005,"frames":0,"p95Us":0}
             request("one","report",{**crash,"code":2**32},False)
             request("one","report",{**crash,"dump":"private"},False)
-            check(request("one","report",crash)["accepted"],"Missing crash report")
-            check(not request("one","report",crash)["accepted"],"Duplicate crash report")
+            request("one","report",{**crash,"frames":1},False)
+            request("one","report",{**crash,"p95Us":1},False)
+            check(request("other","report",crash)==rejected,"Unrelated crash acknowledged")
+            with ThreadPoolExecutor(2) as pool:
+                replies=list(pool.map(lambda _:request("one","report",crash),range(2)))
+            check(inserted in replies and duplicate in replies,"Concurrent crash delivery")
             request("one","join",group,False)
             tls=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             tls.load_verify_locations(cafile=certs/"ca.pem")
@@ -88,6 +101,8 @@ def test(root, backend, client, certs, arena, api):
         finally:
             invoke(backend,"--instance",body={"matchId":match_id,"state":"closed"})
         check(state("one",first)=="expired","Closed assignment was returned")
+        check(request("one","report",crash)==duplicate,"Crash retry after drain")
+        check(request("two","report",crash)==inserted,"Delayed crash after drain")
         again=join("one",group)
         check(state("one",again)=="queued" and request("one","cancel",again)["ok"],
               "Cannot requeue after server drain")

@@ -158,13 +158,19 @@ std::string dispatch(PGconn* db, const httplib::Request& req, const Json& body)
         const auto number = [&](const char* field, std::uint64_t limit) {
             const auto& n = body.at(field);
             if (!n.is_number_unsigned() || n.get<std::uint64_t>() > limit) throw std::invalid_argument{"Report limit"};
-            return n.dump();
+            return n.get<std::uint64_t>();
         };
-        const auto result = query(db, "INSERT INTO economy.client_reports(account_id,match_id,kind,frames,p95_us,code) "
-            "SELECT account_id,match_id,$3,$4,$5,$6 FROM economy.match_seats WHERE account_id=$1 AND match_id=$2 "
-            "ON CONFLICT DO NOTHING RETURNING 1",
-            {account,uuid(body,"matchId"),kind,number("frames",10000000),number("p95Us",60000000),number("code",4294967295)});
-        return Json{{"accepted",PQntuples(result.get()) == 1}}.dump();
+        const auto frames = number("frames",10000000);
+        const auto p95 = number("p95Us",60000000);
+        const auto code = number("code",4294967295);
+        if ((kind == "crash" && frames != 0) || (frames == 0 && p95 != 0) || (kind != "crash" && code != 0))
+            throw std::invalid_argument{"Inconsistent report"};
+        return single(query(db,
+            "WITH seat AS (SELECT account_id,match_id FROM economy.match_seats WHERE account_id=$1 AND match_id=$2), "
+            "saved AS (INSERT INTO economy.client_reports(account_id,match_id,kind,frames,p95_us,code) "
+            "SELECT account_id,match_id,$3,$4,$5,$6 FROM seat ON CONFLICT DO NOTHING RETURNING 1) "
+            "SELECT json_build_object('accepted',EXISTS(SELECT FROM saved),'acknowledged',EXISTS(SELECT FROM seat))",
+            {account,uuid(body,"matchId"),kind,std::to_string(frames),std::to_string(p95),std::to_string(code)}));
     }
     if (path == "/v1/buy" || path == "/v1/consume") {
         const bool buy = path == "/v1/buy";
