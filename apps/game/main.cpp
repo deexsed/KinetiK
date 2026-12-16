@@ -252,7 +252,8 @@ struct Lobby {
                     result.at("map")!=map)
                     throw std::runtime_error{"Content mismatch"};
                 const auto& seat=result.at("seat");
-                if (!seat.is_number_unsigned() || seat==0 || seat>4096) throw std::runtime_error{"Invalid seat"};
+                if (!seat.is_number_unsigned() || seat==0 || seat>kinetik::contracts::maxSeatId)
+                    throw std::runtime_error{"Invalid seat"};
                 matchId=result.at("matchId").get<std::string>();
                 match=client::Match{root,map,revision,result.at("endpoint").get<std::string>(),
                                     result.at("lineup").dump(),ticket.at("secret").get<std::string>(),
@@ -306,7 +307,7 @@ struct Lobby {
         client::Report report;
         try {
             std::optional<client::CrashRecorder> crash;
-            if (diagnostics) crash.emplace(matchId);
+            if (diagnostics) crash.emplace(matchId,match->seat);
             match->diagnostics=diagnostics;
             report=client::play(*match,[this] { ShowWindow(window,SW_HIDE); });
         } catch (...) { report={}; }
@@ -383,7 +384,7 @@ struct Lobby {
                     try {
                         client::CrashRecorder::sendPending([this](const client::CrashRecord& record) {
                             return api.post("/v1/report",{{"matchId",std::string(record.match,sizeof(record.match))},
-                                {"kind","crash"},{"frames",0},{"p95Us",0},{"code",record.code}},token)
+                                {"kind","crash"},{"frames",0},{"p95Us",0},{"code",record.code},{"seat",record.seat}},token)
                                 .at("acknowledged").get<bool>();
                         });
                     } catch (...) { /* Keep the bounded report until the next attempt. */ }

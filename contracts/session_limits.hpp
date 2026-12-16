@@ -5,6 +5,9 @@
 
 namespace kinetik::contracts {
 
+// Seat identifiers may be sparse. This is not a roster size limit.
+inline constexpr std::uint32_t maxSeatId = 4'096;
+
 // The 32-seat stress harness uses separate Linux binaries and cannot connect
 // to the shipping protocol. Production limits do not depend on input data.
 #ifdef KINETIK_STRESS_32

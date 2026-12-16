@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <kinetik/core/uuid.hpp>
+#include <session_limits.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -11,8 +12,8 @@
 #include <utility>
 
 namespace kinetik::client {
-struct CrashRecord { char match[36]; DWORD code; };
-static_assert(sizeof(CrashRecord)==40);
+struct CrashRecord { char match[36]; DWORD code; std::uint32_t seat; };
+static_assert(sizeof(CrashRecord)==44);
 // The exception path cannot allocate, format strings or perform network I/O.
 // The lobby owns a single recorder on the UI thread until the match exits.
 class CrashRecorder {
@@ -84,6 +85,10 @@ public:
         }
         DWORD read{};
         if (!ReadFile(file.get(),&record,sizeof(record),&read,nullptr) || read!=sizeof(record)) return;
+        if (!record.seat || record.seat > contracts::maxSeatId) {
+            discard(file.get());
+            return;
+        }
         try {
             (void)core::parseUuid({record.match,sizeof(record.match)});
         } catch (const std::runtime_error&) {
@@ -93,9 +98,10 @@ public:
         if (send(std::as_const(record))) discard(file.get());
     }
 
-    explicit CrashRecorder(const std::string& id, const std::filesystem::path& destination=path())
+    CrashRecorder(const std::string& id, std::uint32_t seat, const std::filesystem::path& destination=path())
     {
-        if (file_ != INVALID_HANDLE_VALUE || id.size()!=sizeof(record_.match)) return;
+        if (file_ != INVALID_HANDLE_VALUE || id.size()!=sizeof(record_.match) ||
+            !seat || seat > contracts::maxSeatId) return;
         std::error_code ec;
         if (destination.empty()) return;
         std::filesystem::create_directories(destination.parent_path(),ec);
@@ -108,6 +114,7 @@ public:
         owner_=std::move(file);
         file_=owner_.get();
         std::copy(id.begin(),id.end(),record_.match);
+        record_.seat=seat;
         previous_=SetUnhandledExceptionFilter(capture);
         installed_=true;
     }

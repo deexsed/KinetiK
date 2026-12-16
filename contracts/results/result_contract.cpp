@@ -56,7 +56,7 @@ void validateResult(const v1::MatchResult& match)
     for (const auto& player : match.participants()) {
         const auto team = player.team();
         const auto observedDeaths = player.life() + (player.health() == 0 ? 1u : 0u);
-        if (hasUnknownFields(player) || player.seat() <= previousSeat || player.seat() > maxSeat || team > 1 ||
+        if (hasUnknownFields(player) || player.seat() <= previousSeat || player.seat() > contracts::maxSeatId || team > 1 ||
             player.health() > maxHealth || player.life() >= limit || player.kills() > limit ||
             player.damage_dealt() < player.kills() || player.respawn_ticks() > config.respawn_delay_ticks() ||
             (player.health() == 0) != (player.respawn_ticks() > 0) || player.deaths() != observedDeaths) {

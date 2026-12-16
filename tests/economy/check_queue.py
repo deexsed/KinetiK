@@ -89,14 +89,21 @@ def test(root, backend, client, certs, arena, api):
             check(request("two","report",disconnect)==inserted,"Early disconnect missing")
             check(request("two","report",{**report,"kind":"disconnect"})==duplicate,"Duplicate disconnect")
             crash={**report,"kind":"crash","code":0xC0000005,"frames":0,"p95Us":0}
+            request("one","report",crash,False)
+            request("one","report",{**report,"seat":1},False)
+            for bad_seat in (0,-1,4097,2**32+1,1.5,"1",True):
+                request("one","report",{**crash,"seat":bad_seat},False)
+            crash["seat"]=1
             request("one","report",{**crash,"code":2**32},False)
             request("one","report",{**crash,"dump":"private"},False)
             request("one","report",{**crash,"frames":1},False)
             request("one","report",{**crash,"p95Us":1},False)
             check(request("other","report",crash)==rejected,"Unrelated crash acknowledged")
+            check(request("two","report",crash)==rejected,"Crash attributed to another participant")
             with ThreadPoolExecutor(2) as pool:
                 replies=list(pool.map(lambda _:request("one","report",crash),range(2)))
             check(inserted in replies and duplicate in replies,"Concurrent crash delivery")
+            check(request("one","report",crash)==duplicate,"Lost acknowledgement did not recover")
             request("one","join",group,False)
             tls=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             tls.load_verify_locations(cafile=certs/"ca.pem")
@@ -115,7 +122,9 @@ def test(root, backend, client, certs, arena, api):
             invoke(backend,"--instance",body={"matchId":match_id,"state":"closed"})
         check(state("one",first)=="expired","Closed assignment was returned")
         check(request("one","report",crash)==duplicate,"Crash retry after drain")
-        check(request("two","report",crash)==inserted,"Delayed crash after drain")
+        check(request("two","report",crash)==rejected,"Wrong seat acknowledged after drain")
+        check(request("two","report",{**crash,"seat":2})==inserted,"Delayed crash after drain")
+        check(request("two","report",crash)==rejected,"Wrong seat acknowledged after own crash")
         again=join("one",group)
         check(state("one",again)=="queued" and request("one","cancel",again)["ok"],
               "Cannot requeue after server drain")

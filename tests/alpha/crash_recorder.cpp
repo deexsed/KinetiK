@@ -7,6 +7,7 @@ namespace fs = std::filesystem;
 using namespace kinetik::client;
 constexpr char match[] = "c86fc86d-63eb-4638-b6b3-243db162e448";
 constexpr DWORD code = 0xe0000104;
+constexpr auto seat = kinetik::contracts::maxSeatId;
 
 int wmain(int argc, wchar_t** argv) try
 {
@@ -19,32 +20,32 @@ int wmain(int argc, wchar_t** argv) try
         if (fs::exists(path)) return 2;
         std::ofstream{path,std::ios::binary};
         {
-            CrashRecorder record{match,path};
-            CrashRecorder nested{match,path};
+            CrashRecorder record{match,seat,path};
+            CrashRecorder nested{match,1,path};
         }
         if (fs::exists(path)) return 3;
         return 0;
     }
     if (action==L"exception") {
         SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS);
-        CrashRecorder record{match,path};
+        CrashRecorder record{match,seat,path};
         RaiseException(code,EXCEPTION_NONCONTINUABLE,0,nullptr);
         return 4;
     }
     if (action!=L"check" || fs::file_size(path)!=sizeof(CrashRecord)) return 5;
     {
-        CrashRecorder pending{match,path};
+        CrashRecorder pending{match,1,path};
     }
     {
         CrashRecord report{};
         std::ifstream stream{path,std::ios::binary};
         if (!stream.read(reinterpret_cast<char*>(&report),sizeof(report)) ||
-            report.code!=code || std::string_view{report.match,sizeof(report.match)}!=match) return 6;
+            report.code!=code || report.seat!=seat || std::string_view{report.match,sizeof(report.match)}!=match) return 6;
     }
     int sends{};
     auto send=[&](const CrashRecord& report) {
         ++sends;
-        if (report.code!=code || std::string_view{report.match,sizeof(report.match)}!=match)
+        if (report.code!=code || report.seat!=seat || std::string_view{report.match,sizeof(report.match)}!=match)
             throw std::runtime_error{"Wrong crash data"};
         if (DeleteFileW(path.c_str())) throw std::runtime_error{"File not held exclusively"};
         return sends==3;
@@ -68,10 +69,24 @@ int wmain(int argc, wchar_t** argv) try
     CrashRecorder::sendPending(send,path);
     CrashRecorder::sendPending(send,path);
     if (sends!=3 || fs::exists(path)) return 12;
-    for (const auto size : {0,1,39,40,41}) {
+    for (const auto size : {0,1,40,43,45}) {
         std::ofstream{path,std::ios::binary} << std::string(size,'x');
         CrashRecorder::sendPending(send,path);
         if (sends!=3 || fs::exists(path)) return 13;
+    }
+    for (const auto invalid : {0u, seat+1, seat}) {
+        CrashRecord report{};
+        std::copy_n(match,sizeof(report.match),report.match);
+        report.code=code;
+        report.seat=invalid;
+        if (invalid==seat) report.match[0]='x';
+        else {
+            CrashRecorder rejected{match,invalid,path};
+            if (fs::exists(path)) return 14;
+        }
+        std::ofstream{path,std::ios::binary}.write(reinterpret_cast<const char*>(&report),sizeof(report));
+        CrashRecorder::sendPending(send,path);
+        if (sends!=3 || fs::exists(path)) return 15;
     }
     fs::remove(root);
     return 0;

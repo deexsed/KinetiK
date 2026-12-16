@@ -3,7 +3,6 @@
 #include "accounts/auth.hpp"
 #include "db.hpp"
 #include <lineup/validate.hpp>
-#include <result_contract.hpp>
 #include <session_limits.hpp>
 
 #include <kinetik/serialization/strict_json.hpp>
@@ -152,8 +151,9 @@ std::string dispatch(PGconn* db, const httplib::Request& req, const Json& body)
         return Json{{"ok",PQntuples(removed.get()) == 1}}.dump();
     }
     if (path == "/v1/report") {
-        fields(body, {"matchId","kind","frames","p95Us","code"});
         const auto& kind = value(body,"kind");
+        if (kind == "crash") fields(body, {"matchId","kind","frames","p95Us","code","seat"});
+        else fields(body, {"matchId","kind","frames","p95Us","code"});
         if (kind != "frames" && kind != "crash" && kind != "disconnect") throw std::invalid_argument{"Report type"};
         const auto number = [&](const char* field, std::uint64_t limit) {
             const auto& n = body.at(field);
@@ -163,14 +163,17 @@ std::string dispatch(PGconn* db, const httplib::Request& req, const Json& body)
         const auto frames = number("frames",10000000);
         const auto p95 = number("p95Us",60000000);
         const auto code = number("code",4294967295);
-        if ((kind == "crash" && frames != 0) || (frames == 0 && p95 != 0) || (kind != "crash" && code != 0))
+        const auto seat = kind == "crash" ? number("seat",contracts::maxSeatId) : 0;
+        if ((kind == "crash" && (!seat || frames != 0)) || (frames == 0 && p95 != 0) || (kind != "crash" && code != 0))
             throw std::invalid_argument{"Inconsistent report"};
         return single(query(db,
-            "WITH seat AS (SELECT account_id,match_id FROM economy.match_seats WHERE account_id=$1 AND match_id=$2), "
+            "WITH seat AS (SELECT account_id,match_id FROM economy.match_seats WHERE account_id=$1 AND match_id=$2 "
+            "AND ($3 <> 'crash' OR seat=$7::integer)), "
             "saved AS (INSERT INTO economy.client_reports(account_id,match_id,kind,frames,p95_us,code) "
             "SELECT account_id,match_id,$3,$4,$5,$6 FROM seat ON CONFLICT DO NOTHING RETURNING 1) "
             "SELECT json_build_object('accepted',EXISTS(SELECT FROM saved),'acknowledged',EXISTS(SELECT FROM seat))",
-            {account,uuid(body,"matchId"),kind,std::to_string(frames),std::to_string(p95),std::to_string(code)}));
+            {account,uuid(body,"matchId"),kind,std::to_string(frames),std::to_string(p95),std::to_string(code),
+             std::to_string(seat)}));
     }
     if (path == "/v1/buy" || path == "/v1/consume") {
         const bool buy = path == "/v1/buy";
@@ -284,7 +287,7 @@ Json authorize(Transaction& db, Json& lineup, const Json& players, bool queued)
         if (participant == players.end()) throw std::invalid_argument{"Missing ticket"};
         fields(*participant, {"entity","seat","ticketId"});
         const auto& seat = participant->at("seat");
-        if (!seat.is_number_unsigned() || seat == 0 || seat > results::maxSeat) throw std::invalid_argument{"Invalid seat"};
+        if (!seat.is_number_unsigned() || seat == 0 || seat > contracts::maxSeatId) throw std::invalid_argument{"Invalid seat"};
         const auto ticket = query(db.get(),
             "DELETE FROM economy.tickets WHERE ticket_id=$1 AND expires_at>clock_timestamp() "
             "AND (arena IS NOT NULL)=$2 RETURNING account_id,encode(secret,'hex')",
