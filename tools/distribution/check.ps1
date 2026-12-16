@@ -132,11 +132,24 @@ $null = Invoke-Installer $active -Reject
 $null = Invoke-Installer $update
 $clean = Invoke-Installer $active
 Assert-Check (!(Test-Path "$clean/debug.pdb")) 'Unlisted files were copied'
+[IO.File]::AppendAllText($changed, ' ')
 Publish-TestRelease 3
 $lock = [IO.File]::Open("$install/beta/install.lock", 'Open', 'ReadWrite', 'None')
 try { $null = Invoke-Installer $update -Reject } finally { $lock.Dispose() }
 Assert-Check ((Invoke-Installer $active) -eq $clean) 'Busy installation changed'
-Assert-Check ((Invoke-Installer $update) -match 'active=0.15.3') 'Damaged slot blocked subsequent updates'
+# Deny replacement of the activation record after the new slot is complete.
+$state = Join-Path $install 'beta/state'
+$before = (Get-FileHash -LiteralPath $state).Hash
+$reader = [IO.File]::Open($state, 'Open', 'Read', 'Read')
+try {
+    Assert-Check ((Invoke-Installer $update -Reject) -ceq 'Activation interrupted') 'Unexpected activation failure'
+} finally { $reader.Dispose() }
+Assert-Check ((Get-FileHash -LiteralPath $state).Hash -eq $before) 'Interrupted activation changed state'
+Assert-Check ((Invoke-Installer $active) -eq $clean) 'Interrupted activation changed active slot'
+Assert-Check ((Invoke-Installer @('audit',$clean)) -eq 'verified=0.15.2 protocol=8') 'Previous client damaged'
+$retry = Invoke-Installer $update
+Assert-Check ($retry -eq 'active=0.15.3 downloaded=0 reused=24 resumed=0') "Unexpected activation retry: $retry"
+Assert-Check ((Get-FileHash "$(Invoke-Installer $active)/service.json").Hash -eq (Get-FileHash $changed).Hash) 'Staged update lost'
 $latest = [IO.File]::ReadAllText($head)
 Assert-Check ([IO.File]::ReadAllText("$install/beta/quarantine-$(Split-Path -Leaf $fixed)/debug.pdb") -ceq 'unlisted') 'Foreign file lost'
 
