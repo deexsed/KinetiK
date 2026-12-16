@@ -68,24 +68,7 @@ activate)
     verify "$release"
     systemctl show --property=Version --value >/dev/null
     for env in accounts results slot; do test -s "/etc/kinetik/$env.env"; done
-    for slot do
-        case "$slot" in ''|*[!0-9A-Za-z_-]*) usage;; esac
-        test -s "/etc/kinetik/$slot.json"
-        if systemctl is-failed --quiet "kinetik-slot@$slot"; then
-            echo "Recover failed slot $slot before activation" >&2
-            exit 1
-        fi
-    done
-    # SIGTERM reaches only the supervisor. No new matches until the old
-    # server exits and the sender confirms the persistent queue is empty.
-    for slot do
-        unit="kinetik-slot@$slot"
-        if systemctl is-active --quiet "$unit"; then
-            systemctl stop "$unit"
-            test "$(systemctl show --property=Result --value "$unit")" = success
-            test "$(systemctl show --property=ExecMainStatus --value "$unit")" = 0
-        fi
-    done
+    sh "$here/drain.sh" /etc/kinetik "$@"
     install -m 644 "$release/$service" "$release/$slot_service" /etc/systemd/system/
     switch=$(mktemp -d "$root/.switch.XXXXXXXX")
     trap 'rm -f "$switch/next"; rmdir "$switch"' EXIT
