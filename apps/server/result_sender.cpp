@@ -44,7 +44,8 @@ bool transientTransfer(CURLcode code)
 class Sender {
 public:
     Sender(const char* origin, const char* ca, const char* cert, const char* key)
-        : client_{origin, kinetik::results::endpoint, ca, mediaType, kinetik::results::maxReceiptBytes}
+        : client_{origin, kinetik::results::endpoint, ca, mediaType, kinetik::results::maxReceiptBytes,
+                  kinetik::https::ConnectTimeout::results}
     {
         client_.certificate(cert, key);
     }

@@ -86,7 +86,7 @@ int main(int argc, char** argv) try
 
     const CurlRuntime runtime;
     const auto path = "/v1/" + std::string{action};
-    Client client{argv[1], path.c_str(), argv[2], mediaType, maxResponse};
+    Client client{argv[1], path.c_str(), argv[2], mediaType, maxResponse, ConnectTimeout::accounts};
     if (needsToken) client.bearer(TokenFile{argv[4]}.token());
 
     std::array<char, maxRequest + 1> bytes;

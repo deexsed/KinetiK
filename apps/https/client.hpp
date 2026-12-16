@@ -111,11 +111,17 @@ struct SlistCloser {
     void operator()(curl_slist* list) const noexcept { curl_slist_free_all(list); }
 };
 
+// libcurl includes the TLS handshake in the connection deadline (ms).
+// Account workers also run scrypt, so queued handshakes can wait for two
+// batches of registrations. The total post deadline still bounds each call.
+enum class ConnectTimeout : long { accounts = 4000, results = 1500 };
+
 // Requires an enclosing CurlRuntime. One caller at a time, no automatic
-// redirects or retries. Both clients supply a fixed path and response limit.
+// redirects or retries. Callers supply a fixed path and response limit.
 class Client {
 public:
-    Client(const char* origin, const char* path, const char* ca, const char* mediaType, std::size_t limit)
+    Client(const char* origin, const char* path, const char* ca, const char* mediaType,
+           std::size_t limit, ConnectTimeout connectTimeout)
         : url_{endpoint(origin, path)}, response_{std::vector<char>(limit)}, easy_{curl_easy_init(), curl_easy_cleanup}
     {
         if (!easy_) throw std::runtime_error{"Cannot initialize the HTTPS client"};
@@ -139,7 +145,7 @@ public:
         set(CURLOPT_CAPATH, static_cast<const char*>(nullptr));
 #endif
         set(CURLOPT_NOSIGNAL, 1L);
-        set(CURLOPT_CONNECTTIMEOUT_MS, 1500L);
+        set(CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(connectTimeout));
         set(CURLOPT_HTTP_CONTENT_DECODING, 0L);
         set(CURLOPT_WRITEDATA, &response_);
         set(CURLOPT_HEADERDATA, &response_);

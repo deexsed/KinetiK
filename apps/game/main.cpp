@@ -76,7 +76,8 @@ public:
 
     Json post(const char* route, const Json& body, const std::string& token = {}) const
     {
-        https::Client request{origin_.c_str(),route,ca_.c_str(),"application/json",256*1024};
+        https::Client request{origin_.c_str(),route,ca_.c_str(),"application/json",256*1024,
+                              https::ConnectTimeout::accounts};
         if (!token.empty()) request.bearer(token);
         const auto& response = request.post(body.dump(),8s);
         if (response.code==CURLE_OPERATION_TIMEDOUT || response.code==CURLE_COULDNT_CONNECT ||
