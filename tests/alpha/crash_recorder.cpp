@@ -1,6 +1,8 @@
-#include "crash_recorder.hpp"
+#include "api.hpp"
+#include <kinetik/release.hpp>
 
 #include <fstream>
+#include <iostream>
 #include <string_view>
 
 namespace fs = std::filesystem;
@@ -11,10 +13,27 @@ constexpr auto seat = kinetik::contracts::maxSeatId;
 
 int wmain(int argc, wchar_t** argv) try
 {
-    if (argc!=2) return 1;
+    if (argc!=2 && argc!=3) return 1;
     const auto root=fs::current_path()/L"Диагностика игры";
     const auto path=root/L"pending.crash";
     const std::wstring_view action=argv[1];
+    if (argc==3 && action==L"deliver") {
+        const fs::path install{argv[2]};
+        (void)kinetik::distribution::verify(install);
+        const kinetik::https::CurlRuntime runtime;
+        const Api api{install};
+        std::string token;
+        if (!std::getline(std::cin,token) || token.empty()) return 16;
+        bool sent{};
+        CrashRecorder::sendPending([&](const CrashRecord& report) {
+            sent=true;
+            return api.reportCrash(report,token);
+        },path);
+        if (!sent) return 17;
+        std::cout << (fs::exists(path) ? "retained" : "acknowledged") << '\n';
+        return 0;
+    }
+    if (argc==3 && action!=L"exception") return 1;
     if (action==L"prepare") {
         fs::create_directories(root);
         if (fs::exists(path)) return 2;
@@ -28,7 +47,9 @@ int wmain(int argc, wchar_t** argv) try
     }
     if (action==L"exception") {
         SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS);
-        CrashRecorder record{match,seat,path};
+        const auto id=argc==3 ? utf8(argv[2]) : std::string{match};
+        (void)kinetik::core::parseUuid(id);
+        CrashRecorder record{id,argc==3 ? 1u : seat,path};
         RaiseException(code,EXCEPTION_NONCONTINUABLE,0,nullptr);
         return 4;
     }
