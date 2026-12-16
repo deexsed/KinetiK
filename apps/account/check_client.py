@@ -29,6 +29,9 @@ class Handler(BaseHTTPRequestHandler):
         self.server.requests.append((self.path, self.headers.get("Authorization"),
                                      self.headers.get("Content-Type"), self.rfile.read(size)))
         status, media, body, extra = self.server.reply
+        if self.server.unavailable:
+            self.server.unavailable -= 1
+            status, body = 503, b'{"ok":false}'
         self.send_response(status)
         self.send_header("Content-Type", media)
         self.send_header("Content-Length", str(len(body)))
@@ -59,9 +62,10 @@ def check(args, directory, server):
     response = '{"name":"Водитель"}'.encode()
     server.reply = 200, media_type, response, {}
     server.requests = []
+    server.unavailable = 0
 
     def invoke(action="profile", body=b"{}", url=origin, credential=path, success=True,
-               expected=response, transmitted=True):
+               expected=response, transmitted=True, attempts=1):
         command = [args.client.resolve(), url, args.ca, action]
         if credential is not None:
             command.append(credential)
@@ -71,10 +75,10 @@ def check(args, directory, server):
         require(result.stdout == expected, f"{action}: unexpected stdout")
         require(token.encode() not in result.stderr and b"private-string" not in result.stderr,
                 "Disclosed credential on stderr")
-        require(len(server.requests) == before + int(transmitted), f"{action}: unexpected request count")
+        require(len(server.requests) == before + (attempts if transmitted else 0), f"{action}: unexpected request count")
         if transmitted:
             authorization = None if credential is None else "Bearer " + token
-            require(server.requests[-1] == (f"/v1/{action}", authorization, media_type, body),
+            require(server.requests[before:] == [(f"/v1/{action}", authorization, media_type, body)] * attempts,
                     f"{action}: unexpected request")
 
     def reject(**kwargs):
@@ -84,6 +88,12 @@ def check(args, directory, server):
         invoke(action, json.dumps({"password": "private-string"}).encode(), credential=None)
     for action in ("profile", "buy", "equip", "unequip", "consume", "ticket", "signout"):
         invoke(action)
+    server.unavailable = 1
+    invoke("join", success=False, expected=b'{"ok":false}')
+    server.unavailable = 1
+    invoke("poll", attempts=2)
+    server.unavailable = 5
+    invoke("poll", attempts=5, success=False, expected=b'{"ok":false}')
     invoke(body=b"{}" + b" " * 4094)
     for body in (b"", b"[]", b'{"k":0,"k":1}', b'{"k":"\xff"}', b"{}" + b" " * 4095):
         reject(body=body)

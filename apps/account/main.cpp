@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace {
 
@@ -96,13 +97,24 @@ int main(int argc, char** argv) try
     }
     const std::string_view request{bytes.data(), size};
     checkObject(request);
-    const auto& response = client.post(request, std::chrono::seconds{10});
-    checkCurl(response.code);
-    client.verifyType(mediaType);
-    checkObject(response.content());
-    // The caller owns stdout; a successful sign-in includes a session secret.
-    std::cout << response.content() << std::flush;
-    return std::cout && response.status == 200 ? EXIT_SUCCESS : EXIT_FAILURE;
+    using namespace std::chrono;
+    const auto deadline = steady_clock::now() + seconds{10};
+    for (unsigned attempt = 0; ; ++attempt) {
+        const auto& response = client.post(request, ceil<milliseconds>(deadline - steady_clock::now()));
+        checkCurl(response.code);
+        client.verifyType(mediaType);
+        checkObject(response.content());
+        // A heartbeat can conflict with a committing allocation. Only poll
+        // can be replayed without issuing another ticket or changing state.
+        if (action == "poll" && response.status == 503 && attempt < 4 &&
+            steady_clock::now() + seconds{1} < deadline) {
+            std::this_thread::sleep_for(seconds{1});
+            continue;
+        }
+        // The caller owns stdout; a successful sign-in includes a session secret.
+        std::cout << response.content() << std::flush;
+        return std::cout && response.status == 200 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;
