@@ -1,6 +1,7 @@
 #Requires -Version 7.3
 [CmdletBinding()]
 param(
+    [Parameter(Mandatory)] [string] $BuildDirectory,
     [Parameter(Mandatory)] [string] $Payload,
     [Parameter(Mandatory)] [string] $Feed,
     [Parameter(Mandatory)] [string] $PrivateKey,
@@ -71,6 +72,7 @@ Invoke-ClientStage "$PSScriptRoot/../../temp/phase14/distribution" ($inventory +
         $records.Add("$hash $length $name")
         $copies.Add(@{ blob = Join-Path $objectRoot $hash; file = $dest; hash = $hash })
     }
+    Assert-ClientMaps $BuildDirectory $stage
     $lines = @('KinetiK/1', $Channel, "$Generation", $Version, "$Protocol") + $records.ToArray()
     $body = [string]::Join([char]10, $lines) + [char]10
     $rsa = [Security.Cryptography.RSA]::Create()

@@ -1,5 +1,12 @@
 $apiCertificateLimit = 64KB
 
+function Assert-ClientMaps([string] $BuildDirectory, [string] $Stage) {
+    $checker = Join-Path $BuildDirectory 'tools/distribution/kinetik-check-client-maps.exe'
+    if (!(Test-Path -LiteralPath $checker -PathType Leaf)) { throw 'Build kinetik-check-client-maps first' }
+    $output = & $checker $Stage 2>&1
+    if ($LASTEXITCODE) { throw "Client map validation failed: $output" }
+}
+
 function Read-ApiCertificate([string] $Path) {
     $cert = Get-Item -LiteralPath $Path
     if ($cert.PSIsContainer -or $cert.Length -gt $apiCertificateLimit -or

@@ -32,6 +32,13 @@ target_compile_options(kinetik-install PRIVATE /utf-8 /W4 /permissive-)
 target_compile_definitions(kinetik-install PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(kinetik-install PRIVATE kinetik-release-verify winhttp)
 
+if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    # Publisher-only validation uses the runtime decoder, never shipped with the installer.
+    add_executable(kinetik-check-client-maps check_maps.cpp)
+    target_link_libraries(kinetik-check-client-maps PRIVATE kinetik-release-verify
+        kinetik-kpak kinetik-strict-json kinetik-session-limits kinetik-core)
+endif()
+
 if(BUILD_TESTING)
     add_executable(kinetik-response-tests ../../tests/alpha/distribution_response.cpp)
     target_compile_options(kinetik-response-tests PRIVATE /utf-8 /W4 /permissive-)

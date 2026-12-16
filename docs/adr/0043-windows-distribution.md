@@ -37,7 +37,9 @@ $installer = "$b/kinetik-install.exe"
 & $installer layout
 ```
 
-В основной Windows-сборке с Vulkan и сетевым runtime включить `-DKINETIK_ALPHA_CLIENT=ON` и передать тот же `-DKINETIK_PUBLISHER_KEY:FILEPATH`. Собрать `KinetiK` и ресурсы `phase1-client`. Указать в `$ca` путь к публичному PEM-сертификату локального API, в `$build` каталог основной сборки. До запуска проверить наличие MSVC x64 runtime для игры.
+В основной Windows-сборке с Vulkan и сетевым runtime включить `-DKINETIK_ALPHA_CLIENT=ON` и передать тот же `-DKINETIK_PUBLISHER_KEY:FILEPATH`. Собрать `KinetiK`, `kinetik-check-client-maps` и ресурсы `phase1-client`. Указать в `$ca` путь к публичному PEM-сертификату локального API, в `$build` каталог основной сборки. До запуска проверить наличие MSVC x64 runtime для игры.
+
+Для подготовки и подписания нужен `-BuildDirectory` с доверенной сборкой проверяющей утилиты. Она работает на машине издателя. Перед завершением подготовки и повторно на копии для подписи утилита сверяет каталог, UUID, ревизию, число динамических машин и секций в `map.json` с манифестом клиентского KPAK. Для карт альфы каждое динамическое тело соответствует одному месту. Чтение коллизий, мешей и текстур проходит через `MapSource` с лимитом ресурсов клиента. Несоответствие останавливает публикацию до чтения ключа и до записи объектов на зеркало.
 
 Для `ca.pem` нужен один публичный сертификат PEM в ASCII без BOM размером до 64 КиБ. Срок действия проверяется по часам машины при подготовке пакета и повторно на копии для подписи в `publish.ps1`. При отказе зеркало остаётся без изменений. Истечение срока сертификата API в установленной игре не препятствует загрузке обновления с зеркала.
 
@@ -48,7 +50,7 @@ $payload = Join-Path $d ([guid]::NewGuid().ToString('N'))
 $feed = "$d/feed"
 ./tools/distribution/stage.ps1 -BuildDirectory $build -Installer $installer -Maps temp/phase14/maps -Origin https://localhost:29453 -Certificate $ca -Destination $payload
 ./tools/distribution/check.ps1 -BuildDirectory $build -Installer $installer -TestKey "$keys/private.pem" -Payload $payload
-./tools/distribution/publish.ps1 -Payload $payload -Feed $feed -PrivateKey "$keys/private.pem" -Installer $installer -Channel beta -Version 0.15.0-alpha.1 -Generation 1
+./tools/distribution/publish.ps1 -BuildDirectory $build -Payload $payload -Feed $feed -PrivateKey "$keys/private.pem" -Installer $installer -Channel beta -Version 0.15.0-alpha.1 -Generation 1
 ```
 
 `check.ps1` подписывает заведомо некорректные тестовые данные. Запускать исключительно на одноразовом тестовом ключе. Скрипт проверяет локальное зеркало, ошибочную подпись, подмену данных, запрещённые пути, прерывание загрузки, повтор, ремонт, откат и раздельные каналы. Доступность сетевого зеркала и доверие TLS проверять отдельно.

@@ -30,7 +30,7 @@ function Invoke-Installer([string[]] $Arguments, [switch] $Reject) {
     return [string]($output | Select-Object -Last 1)
 }
 function Publish-TestRelease([long] $Generation, [string] $Channel = 'beta') {
-    & $publish -Installer $exe -PrivateKey $key -Payload $client -Feed $mirror -Channel $Channel -Generation $Generation -Version "0.15.$Generation" | Out-Null
+    & $publish -BuildDirectory $BuildDirectory -Installer $exe -PrivateKey $key -Payload $client -Feed $mirror -Channel $Channel -Generation $Generation -Version "0.15.$Generation" | Out-Null
 }
 function Write-SignedFixture([string] $Body, [switch] $Untrusted) {
     $rsa = [Security.Cryptography.RSA]::Create(3072)
@@ -91,25 +91,55 @@ Publish-TestRelease 1
 $initial = [IO.File]::ReadAllText($head)
 $apiCa = Join-Path $client 'ca.pem'
 $originalCa = [IO.File]::ReadAllBytes($apiCa)
-function Assert-CertificateRejected([string] $Reason) {
+function Assert-PublicationRejected([string] $Reason, [string] $NewObject) {
     $failure = $null
     try { Publish-TestRelease 2 } catch { $failure = $_.Exception }
     Assert-Check ($failure -and $failure.Message.Contains($Reason)) "Unexpected publication result: $failure"
-    Assert-Check ([IO.File]::ReadAllText($head) -ceq $initial) 'Invalid certificate changed the channel'
-    $hash = (Get-FileHash -LiteralPath $apiCa).Hash.ToLowerInvariant()
-    Assert-Check (!(Test-Path -LiteralPath "$mirror/objects/$hash")) 'Invalid certificate reached the mirror'
+    Assert-Check ([IO.File]::ReadAllText($head) -ceq $initial) 'Invalid release changed the channel'
+    if ($NewObject) {
+        $hash = (Get-FileHash -LiteralPath $NewObject).Hash.ToLowerInvariant()
+        Assert-Check (!(Test-Path -LiteralPath "$mirror/objects/$hash")) 'Invalid object reached the mirror'
+    }
 }
 try {
     [IO.File]::Copy($expiredPath, $apiCa, $true)
-    Assert-CertificateRejected 'outside its validity period'
+    Assert-PublicationRejected 'outside its validity period' $apiCa
     [IO.File]::WriteAllBytes($apiCa, $originalCa)
     [IO.File]::AppendAllText($apiCa, [IO.File]::ReadAllText($expiredPath))
-    Assert-CertificateRejected 'exactly one public CA certificate'
+    Assert-PublicationRejected 'exactly one public CA certificate' $apiCa
     [IO.File]::WriteAllText($apiCa, [Text.Encoding]::ASCII.GetString($originalCa), [Text.Encoding]::Unicode)
-    Assert-CertificateRejected 'exactly one public CA certificate'
+    Assert-PublicationRejected 'exactly one public CA certificate' $apiCa
     [IO.File]::WriteAllBytes($apiCa, [byte[]]::new(64KB + 1))
-    Assert-CertificateRejected 'Invalid client size for ca.pem'
+    Assert-PublicationRejected 'Invalid client size for ca.pem' $apiCa
 } finally { [IO.File]::WriteAllBytes($apiCa, $originalCa) }
+$archive = Join-Path $client 'maps/depot/windows-client.kpak'
+$backup = Join-Path $root 'depot.kpak'
+[IO.File]::Copy($archive, $backup)
+try {
+    [IO.File]::Copy("$client/maps/terrasses/windows-client.kpak", $archive, $true)
+    $maps = "$client/maps"
+    $destination = Join-Path $root 'Несовместимая карта'
+    $inputs.Destination = $destination
+    Assert-StageRejected 'Map identity or revision mismatch'
+    Assert-PublicationRejected 'Map identity or revision mismatch'
+    [IO.File]::Copy($backup, $archive, $true)
+    $stream = [IO.File]::Open($archive, 'Open', 'ReadWrite', 'None')
+    try {
+        $stream.Position = $stream.Length - 1
+        $byte = $stream.ReadByte()
+        $stream.Position = $stream.Length - 1
+        $stream.WriteByte($byte -bxor 1)
+    } finally { $stream.Dispose() }
+    Assert-PublicationRejected 'Client map validation failed' $archive
+} finally { [IO.File]::Copy($backup, $archive, $true) }
+$metadata = Join-Path $client 'maps/depot/map.json'
+$originalMetadata = [IO.File]::ReadAllBytes($metadata)
+try {
+    $map = Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json
+    $map.revision = '0' * 64
+    $map | ConvertTo-Json | Set-Content -LiteralPath $metadata -Encoding utf8NoBOM
+    Assert-PublicationRejected 'Map identity or revision mismatch' $metadata
+} finally { [IO.File]::WriteAllBytes($metadata, $originalMetadata) }
 $body = $initial.Substring($initial.IndexOf([char]10) + 1)
 Write-SignedFixture $body -Untrusted
 $null = Invoke-Installer $update -Reject
