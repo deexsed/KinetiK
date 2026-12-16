@@ -24,24 +24,11 @@ if ($address.HostNameType -eq [UriHostNameType]::Dns) {
     $Origin = "https://$($address.IdnHost)$port"
 }
 if ($Origin.Length -gt 2048 -or $Origin -cmatch '[^\x21-\x7e]') { throw 'Invalid encoded HTTPS origin' }
-$cert = Get-Item -LiteralPath $Certificate
-if ($cert.Length -gt 64KB -or $cert.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-    throw 'Expected a public CA certificate file'
-}
-$inputCertificate = [IO.File]::ReadAllText($cert.FullName)
-if ($inputCertificate -cnotmatch '\A\s*-----BEGIN CERTIFICATE-----[A-Za-z0-9+/\s=]+-----END CERTIFICATE-----\s*\z') {
-    throw 'Provide exactly one public CA certificate without any private material'
-}
-$ca = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($inputCertificate)
-try {
-    $now = [DateTime]::Now
-    if ($now -lt $ca.NotBefore -or $now -gt $ca.NotAfter) { throw 'API CA certificate is outside its validity period' }
-    $publicCertificate = $ca.ExportCertificatePem()
-} finally { $ca.Dispose() }
+. "$PSScriptRoot/staging.ps1"
+$publicCertificate = Read-ApiCertificate $Certificate
 
 $target = [IO.Path]::TrimEndingDirectorySeparator($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination))
 if (Test-Path -LiteralPath $target) { throw 'Use a new public client directory' }
-. "$PSScriptRoot/staging.ps1"
 Invoke-ClientStage ([IO.Path]::GetDirectoryName($target)) $inventory {
     param($stage)
     foreach ($name in $inventory) {

@@ -59,10 +59,14 @@ Invoke-ClientStage "$PSScriptRoot/../../temp/phase14/distribution" ($inventory +
         $inputPath = Join-Path $client $name
         $dest = Join-Path $stage $name
         $length = [IO.FileInfo]::new($inputPath).Length
-        $limit = if ($name.EndsWith('.kpak')) { 4GB } elseif ($name.EndsWith('.exe')) { 256MB } else { 16MB }
+        $limit = if ($name -ceq 'ca.pem') { $apiCertificateLimit }
+            elseif ($name.EndsWith('.kpak')) { 4GB }
+            elseif ($name.EndsWith('.exe')) { 256MB }
+            else { 16MB }
         if (!$length -or $length -gt $limit) { throw "Invalid client size for $name" }
         $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
         [IO.File]::Copy($inputPath, $dest)
+        if ($name -ceq 'ca.pem') { $null = Read-ApiCertificate $dest }
         $hash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant()
         $records.Add("$hash $length $name")
         $copies.Add(@{ blob = Join-Path $objectRoot $hash; file = $dest; hash = $hash })

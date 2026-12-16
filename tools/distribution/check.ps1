@@ -89,6 +89,27 @@ $null = Invoke-Installer @('update',$install,'beta','http://localhost:1234') -Re
 $null = Invoke-Installer @('update',$install,'../beta',$mirror) -Reject
 Publish-TestRelease 1
 $initial = [IO.File]::ReadAllText($head)
+$apiCa = Join-Path $client 'ca.pem'
+$originalCa = [IO.File]::ReadAllBytes($apiCa)
+function Assert-CertificateRejected([string] $Reason) {
+    $failure = $null
+    try { Publish-TestRelease 2 } catch { $failure = $_.Exception }
+    Assert-Check ($failure -and $failure.Message.Contains($Reason)) "Unexpected publication result: $failure"
+    Assert-Check ([IO.File]::ReadAllText($head) -ceq $initial) 'Invalid certificate changed the channel'
+    $hash = (Get-FileHash -LiteralPath $apiCa).Hash.ToLowerInvariant()
+    Assert-Check (!(Test-Path -LiteralPath "$mirror/objects/$hash")) 'Invalid certificate reached the mirror'
+}
+try {
+    [IO.File]::Copy($expiredPath, $apiCa, $true)
+    Assert-CertificateRejected 'outside its validity period'
+    [IO.File]::WriteAllBytes($apiCa, $originalCa)
+    [IO.File]::AppendAllText($apiCa, [IO.File]::ReadAllText($expiredPath))
+    Assert-CertificateRejected 'exactly one public CA certificate'
+    [IO.File]::WriteAllText($apiCa, [Text.Encoding]::ASCII.GetString($originalCa), [Text.Encoding]::Unicode)
+    Assert-CertificateRejected 'exactly one public CA certificate'
+    [IO.File]::WriteAllBytes($apiCa, [byte[]]::new(64KB + 1))
+    Assert-CertificateRejected 'Invalid client size for ca.pem'
+} finally { [IO.File]::WriteAllBytes($apiCa, $originalCa) }
 $body = $initial.Substring($initial.IndexOf([char]10) + 1)
 Write-SignedFixture $body -Untrusted
 $null = Invoke-Installer $update -Reject

@@ -1,3 +1,26 @@
+$apiCertificateLimit = 64KB
+
+function Read-ApiCertificate([string] $Path) {
+    $cert = Get-Item -LiteralPath $Path
+    if ($cert.PSIsContainer -or $cert.Length -gt $apiCertificateLimit -or
+        $cert.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Expected a public CA certificate file'
+    }
+    # Validate the bytes consumed by the TLS client without BOM-based transcoding.
+    $pem = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($cert.FullName))
+    if ($pem -cnotmatch '\A\s*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/\s=]+)-----END CERTIFICATE-----\s*\z') {
+        throw 'Provide exactly one public CA certificate without any private material'
+    }
+    $encoded = $Matches[1] -replace '\s', ''
+    $ca = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($pem)
+    try {
+        if ($encoded -cne [Convert]::ToBase64String($ca.RawData)) { throw 'Unexpected certificate data' }
+        $now = [DateTime]::Now
+        if ($now -lt $ca.NotBefore -or $now -gt $ca.NotAfter) { throw 'API CA certificate is outside its validity period' }
+        return $ca.ExportCertificatePem()
+    } finally { $ca.Dispose() }
+}
+
 # The caller owns the parent directory. Leave any unexpected files alone.
 function Invoke-ClientStage([string] $Parent, [string[]] $Files, [scriptblock] $Action) {
     $parentPath = [IO.Path]::GetFullPath($Parent)
