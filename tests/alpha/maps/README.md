@@ -17,6 +17,21 @@
 
 Ключ `-ReverseLaunch` запускает процессы ботов от последнего места к первому без изменения составов и позиций. Порядок получения пакетов сервером может отличаться от порядка запуска. Для сравнения прогонов сводка содержит флаг запуска и SHA-256 сервера, бота и состава.
 
+Для проверки влияния стартовых полос на 16 местах соберите две версии из одной нейтральной сцены. Ключ `-SwapLanes` меняет соседние пары полос местами по X. Идентификаторы мест и профили сохраняются, обе машины пары по-прежнему стоят напротив друг друга. Для дуэли, 12, 14 и 32 мест этот режим недоступен.
+
+```powershell
+$build = 'builds/phase13-verified'
+$fleet = ./tests/vehicle/build-btr-fleet.ps1 -BuildDirectory $build -PackageDirectory temp/phase14/lane-fleet -PassThru
+$inputs = @{ BuildDirectory=$build; FleetSource=$fleet.FleetSource; FleetBindings=$fleet.FleetBindings }
+./tests/alpha/maps/build.ps1 @inputs -OutputDirectory temp/phase14/lane-control
+./tests/alpha/maps/build.ps1 @inputs -OutputDirectory temp/phase14/lane-swapped -SwapLanes
+foreach ($folder in 'lane-control','lane-swapped') {
+    ./tests/alpha/maps/check.ps1 -BuildDirectory $build -MapDirectory "temp/phase14/$folder"
+}
+```
+
+Сравнивайте одинаковые профили на обеих версиях одной карты. Ревизия карты меняется, поэтому для каждого матча нужны серверный и клиентский архивы из одного каталога. Не публикуйте экспериментальную версию вместо основной.
+
 По умолчанию сборщик создаёт в `temp/phase14/maps/` два каталога.
 
 | Каталог | Карта | Маршруты |

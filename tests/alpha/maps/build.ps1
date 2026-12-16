@@ -5,6 +5,7 @@ param(
     [string] $OutputDirectory = 'temp/phase14/maps',
     [ValidateSet(2, 12, 14, 16)] [int] $Players = 16,
     [switch] $Stress32,
+    [switch] $SwapLanes,
     [Parameter(Mandatory, ParameterSetName = 'Existing')] [string] $FleetSource,
     [Parameter(Mandatory, ParameterSetName = 'Existing')] [string] $FleetBindings
 )
@@ -18,6 +19,7 @@ $vehicle = Join-Path $root 'tests/vehicle'
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw 'Use a new output directory to preserve existing packages' }
 if ($Stress32 -and $Players -ne 16) { throw 'Stress32 requires the full 16-seat front rows' }
+if ($SwapLanes -and ($Players -ne 16 -or $Stress32)) { throw 'SwapLanes requires exactly eight pairs' }
 $work = Join-Path $root "temp/phase14/forge-$([guid]::NewGuid().ToString('N'))"
 $null = New-Item -ItemType Directory -Path $work
 if ($PSCmdlet.ParameterSetName -eq 'Fresh') {
@@ -164,7 +166,9 @@ function Build-Arena([string] $Key, [string] $Name, [string] $MapId, [int] $Coun
         default { 0..7 }
     }
     for ($pair = 0; $pair -lt $Count/2; ++$pair) {
-        $x = $lanes[@($selected)[$pair % 8]]
+        $lane = @($selected)[$pair % 8]
+        if ($SwapLanes) { $lane = $lane -bxor 1 }
+        $x = $lanes[$lane]
         $z = if ($pair -ge 8) { 23 } elseif ($terraces) { 12 } else { 15 }
         Add-Vehicle (2*$pair+1) ($pair % 2) $x $z
         Add-Vehicle (2*$pair+2) ($Count -eq 2 ? 1 : ($pair % 2)) $x (-$z)
