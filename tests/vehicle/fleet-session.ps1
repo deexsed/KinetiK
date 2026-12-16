@@ -32,6 +32,7 @@ function Get-FleetParts([string] $PackageDirectory) {
 }
 
 function Get-FleetWheeledFlag([string[]] $Bindings) {
+    if ($Bindings -cmatch ':left-middle$') { return '--wheeled-6x6' }
     if ($Bindings -cmatch ':left-tandem$') { return '--wheeled-8x8' }
     return '--wheeled'
 }
@@ -58,7 +59,8 @@ function Assert-BenchmarkParts([string[]] $Bindings) {
                 $expected += @("$side-roller") * (@{sprint=5; crawler=7}[$drive])
             } else {
                 $expected += "$side-front","$side-rear"
-                if ($roles -contains 'left-tandem') { $expected += "$side-tandem","$side-rear" }
+                if ($roles -contains 'left-middle') { $expected += "$side-middle" }
+                elseif ($roles -contains 'left-tandem') { $expected += "$side-tandem","$side-rear" }
             }
         }
         if (Compare-Object ($expected | Sort-Object) ($roles | Sort-Object) -CaseSensitive) {

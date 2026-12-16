@@ -7,7 +7,8 @@ param(
     [ValidateRange(0, 3)] [int] $Grade = 3,
     [ValidateRange(0, 3)] [int] $DriveGrade = $Grade,
     [ValidateSet('sprint','crawler')] [string] $Tracked = 'sprint',
-    [ValidateSet('4x4','8x8')] [string] $Wheeled = '4x4',
+    [ValidateSet('4x4','6x6','8x8')] [string] $Wheeled = '4x4',
+    [ValidateSet('asphalt','rubble','sand','mud','snow','ice')] [string] $Ground = 'asphalt',
     [switch] $PassThru,
     [switch] $Duel
 )
@@ -20,6 +21,11 @@ $assets = Join-Path $stage 'assets'
 $null = New-Item -ItemType Directory -Path $assets
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets/unit.gltf'), (Join-Path $PSScriptRoot 'assets/unit.gltf.asset.meta') -Destination $assets
 $scene = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fleet.scene.json') | ConvertFrom-Json
+# SurfaceProfile friction values for the static floor only. Keep hull finishes independent.
+$floor = $scene.entities | Where-Object id -EQ '9d7417d0-9ce3-4793-83be-000000000005'
+$groundBody = $floor.components | Where-Object type -EQ 'kinetik.rigid_body'
+if ($groundBody.motion -ne 'static') { throw 'Missing static fleet floor' }
+$groundBody.friction = @{asphalt=1; rubble=0.7; sand=0.55; mud=0.35; snow=0.25; ice=0.05}[$Ground]
 if ($Duel) {
     $opponent = $scene.entities[1].components[0]
     $opponent.position = @(-2.5, 0.88, -7)
@@ -103,6 +109,7 @@ function Set-FleetHull([int] $Index, [string] $Chassis, [string] $Module) {
             elseif ($part.Name -eq 'Link') { "$side-$Chassis" }
             elseif ($part.Name.StartsWith('Roller')) { "$side-roller" }
             elseif ($part.Index -eq 0) { "$side-front" }
+            elseif ($part.Index -eq 1 -and $Chassis -eq '6x6') { "$side-middle" }
             elseif ($part.Index -eq 1 -and $Chassis -eq '8x8') { "$side-tandem" }
             else { "$side-rear" }
             Add-FleetPart $entity $transform $fit $originY $offset $part.File $role

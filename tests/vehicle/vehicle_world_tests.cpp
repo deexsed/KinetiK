@@ -425,6 +425,126 @@ void trackedHandling(const JoltRuntime& runtime)
     require(responsive, "Tracked stop, reversal or steering response outside limits");
 }
 
+struct TerrainRun {
+    float launch;
+    float cruise;
+};
+
+TerrainRun terrainRun(const JoltRuntime& runtime, unsigned axles, SurfaceProfile surface)
+{
+    World source;
+    ground(source, surface);
+    chassis(source, wheeledId, VehicleKind::wheeled);
+    SimulationWorld simulation{runtime, source};
+    auto tuning = wheeled;
+    tuning.axles = axles;
+    require(simulation.attachVehicle(wheeledId, tuning), "Could not attach wheel layout");
+    drive(simulation, wheeledId, {}, 90);
+    drive(simulation, wheeledId, {1}, 60);
+    const auto launch = simulation.vehicleState(wheeledId)->speed;
+    drive(simulation, wheeledId, {1}, 300);
+    const auto cruise = simulation.vehicleState(wheeledId)->speed;
+    std::cout << "terrain=" << surfaceFriction(surface) << " axles=" << axles << " launch=" << launch
+              << " cruise=" << cruise << '\n';
+    require(launch > 0 && cruise > launch && cruise <= tuning.maxSpeed + 0.001f, "Invalid drive speed");
+    return {launch, cruise};
+}
+
+float mudStoppingDistance(const JoltRuntime& runtime, unsigned axles)
+{
+    World source;
+    ground(source, SurfaceProfile::mud);
+    chassis(source, wheeledId, VehicleKind::wheeled);
+    SimulationWorld simulation{runtime, source};
+    auto tuning = wheeled;
+    tuning.axles = axles;
+    require(simulation.attachVehicle(wheeledId, tuning), "Could not attach braking vehicle");
+    drive(simulation, wheeledId, {}, 90);
+    for (unsigned tick = 0; tick < 240 && simulation.vehicleState(wheeledId)->speed < 5; ++tick) {
+        drive(simulation, wheeledId, {1}, 1);
+    }
+    const auto speed = simulation.vehicleState(wheeledId)->speed;
+    require(speed >= 5 && speed < 5.15f, "Failed to reach braking speed");
+    const auto start = pose(simulation, wheeledId).position[2];
+    drive(simulation, wheeledId, {.brake = 1}, 180);
+    const auto distance = start - pose(simulation, wheeledId).position[2];
+    std::cout << "terrain_brake_axles=" << axles << " distance=" << distance << '\n';
+    require(distance > 0 && std::abs(simulation.vehicleState(wheeledId)->speed) < 0.1f, "Failed to stop in mud");
+    return distance;
+}
+
+float terrainTransition(const JoltRuntime& runtime, unsigned axles, float direction)
+{
+    World source;
+    using enum SurfaceProfile;
+    // Three 60 m sections. Start near the edge so even the heavy layout
+    // reaches the road limit before its front wheels encounter rubble.
+    box(source, floorId, {0, -0.5f, -25 * direction}, {10, 0.5f, 30}, {.friction = surfaceFriction(asphalt)});
+    box(source, wallId, {0, -0.5f, -85 * direction}, {10, 0.5f, 30}, {.friction = surfaceFriction(rubble)});
+    box(source, trackedId, {0, -0.5f, -145 * direction}, {10, 0.5f, 30}, {.friction = surfaceFriction(asphalt)});
+    chassis(source, wheeledId, VehicleKind::wheeled);
+    SimulationWorld simulation{runtime, source};
+    auto tuning = wheeled;
+    tuning.axles = axles;
+    require(simulation.attachVehicle(wheeledId, tuning), "Failed to attach terrain vehicle");
+    drive(simulation, wheeledId, {}, 90);
+    float entry = 0, departure = 0, previous = 0;
+    bool mixed = false;
+    for (unsigned tick = 0; tick < 1200; ++tick) {
+        drive(simulation, wheeledId, {direction}, 1);
+        const auto state = simulation.vehicleState(wheeledId).value();
+        const auto speed = direction * state.speed;
+        const auto distance = -direction * pose(simulation, wheeledId).position[2];
+        require(std::abs(speed - previous) < 0.5f, "Surface transition caused a speed discontinuity");
+        previous = speed;
+        if (distance < 53) entry = speed;
+        if (distance < 113) departure = speed;
+        mixed |= state.surfaceFriction > 0.71f && state.surfaceFriction < 0.99f;
+        if (distance > 145) {
+            std::cout << "terrain_transition=" << axles << " direction=" << direction << " entry=" << entry
+                      << " exit=" << departure << " recovered=" << speed << '\n';
+            require(mixed && state.contacts == 2 * axles && state.surfaceFriction == 1,
+                    "Did not cross mixed contacts back onto asphalt");
+            require(entry > 17.9f && departure > 0 && departure + 1 < entry && speed > departure + 1,
+                    "Vehicle did not slow on rubble and recover on asphalt");
+            return departure;
+        }
+    }
+    throw std::runtime_error{"Vehicle failed to traverse the rubble strip"};
+}
+
+void terrainResponse(const JoltRuntime& runtime)
+{
+    using enum SurfaceProfile;
+    for (auto surface : {asphalt, rubble, sand, mud, snow, ice}) {
+        const auto road = terrainRun(runtime, 2, surface);
+        const auto trail = terrainRun(runtime, 3, surface);
+        const auto heavy = terrainRun(runtime, 4, surface);
+        if (surface == asphalt) {
+            require(road.launch > trail.launch + 0.15f && trail.launch > heavy.launch + 0.15f,
+                    "Road launch order changed");
+            require(road.cruise > 17.9f && trail.cruise > 17.9f && heavy.cruise > 17.9f,
+                    "Road speed no longer reaches the configured limit");
+        } else if (surface == ice) {
+            require(std::abs(road.launch - trail.launch) < 0.15f && std::abs(road.launch - heavy.launch) < 0.15f,
+                    "Off-road tread bypassed ice slip");
+        } else {
+            require(road.cruise + 1 < trail.cruise && trail.cruise + 1 < heavy.cruise,
+                    "Loose terrain lost distinct wheel performance");
+        }
+    }
+    const auto roadStop = mudStoppingDistance(runtime, 2);
+    const auto trailStop = mudStoppingDistance(runtime, 3);
+    const auto heavyStop = mudStoppingDistance(runtime, 4);
+    require(roadStop > trailStop + 0.5f && trailStop > heavyStop + 0.3f, "Tyres lost mud braking differences");
+    for (const float direction : {1.0f, -1.0f}) {
+        const auto road = terrainTransition(runtime, 2, direction);
+        const auto trail = terrainTransition(runtime, 3, direction);
+        const auto heavy = terrainTransition(runtime, 4, direction);
+        require(road + 1 < trail && trail + 1 < heavy, "Rubble crossing reversed the drive order");
+    }
+}
+
 void surfaces(const JoltRuntime& runtime)
 {
     for (const auto& chassisTuning : {tracked, wheeled}) {
@@ -623,6 +743,7 @@ int main() try
     sharedPassage(runtime);
     stationaryWheels(runtime);
     steeringAndBraking(runtime, 2);
+    steeringAndBraking(runtime, 3);
     steeringAndBraking(runtime, 4);
     turningLaunch(runtime);
     for (const float steering : {-1.0f, -0.5f, -0.25f, 0.25f, 0.5f, 1.0f}) {
@@ -636,6 +757,7 @@ int main() try
     require(medium > mild + 0.05f, "Increasing tracked steering did not increase the moving turn rate");
     fullThrottleImpact(runtime);
     surfaces(runtime);
+    terrainResponse(runtime);
     supportRemoval(runtime);
     wheeledCoasting(runtime);
     return EXIT_SUCCESS;

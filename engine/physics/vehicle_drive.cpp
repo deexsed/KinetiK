@@ -15,6 +15,59 @@ namespace {
 
 const JPH::Vec3 forward{0, 0, -1};
 
+// Arcade tyre response. Friction is the only surface signal stored in maps.
+// Loose ground builds up between concrete and rubble, then tapers off on
+// water and ice where a deeper tread has no purchase.
+float looseGround(float friction)
+{
+    using enum SurfaceProfile;
+    const float hard = surfaceFriction(concrete), loose = surfaceFriction(rubble);
+    const float wet = surfaceFriction(water), soft = surfaceFriction(snow);
+    return std::clamp(std::min((hard - friction) / (hard - loose),
+                               (friction - wet) / (soft - wet)), 0.0f, 1.0f);
+}
+
+struct Tyres {
+    float driveEfficiency;
+    float looseGrip;
+    float drag; // fraction of supported weight at 10 m/s on rubble
+};
+
+constexpr Tyres tyres(unsigned axles)
+{
+    // Validated wheeled layouts have two, three or four axles.
+    if (axles == 2) return {1.0f, 0.63f, 1.10f};
+    if (axles == 3) return {0.78f, 0.88f, 0.46f};
+    return {0.71f, 1.15f, 0.235f};
+}
+
+void applyTerrainDrag(JPH::VehicleConstraint& vehicle, const JPH::PhysicsStepListenerContext& context,
+                      const VehicleTuning& tuning)
+{
+    auto& body = *vehicle.GetVehicleBody();
+    auto& system = *context.mPhysicsSystem;
+    const float load = system.GetGravity().Length() /
+        (body.GetMotionProperties()->GetInverseMass() * static_cast<float>(vehicle.GetWheels().size()));
+    for (auto* wheel : vehicle.GetWheels()) {
+        if (!wheel->HasContact()) continue;
+        const auto friction = system.GetBodyInterfaceNoLock().GetFriction(wheel->GetContactBodyID());
+        const float loose = looseGround(friction);
+        if (loose == 0) continue;
+        // Resist rolling relative to the ground, not free wheel spin. Apply
+        // torque before Jolt solves tyre impulses, never clamp chassis velocity.
+        const auto relative = body.GetPointVelocity(wheel->GetContactPosition()) - wheel->GetContactPointVelocity();
+        const float speed = relative.Dot(wheel->GetContactLongitudinal());
+        const float softness = surfaceFriction(SurfaceProfile::rubble) /
+            std::max(friction, surfaceFriction(SurfaceProfile::mud));
+        const float resistance = loose * tyres(tuning.axles).drag * softness * (0.1f + 0.009f * speed * speed);
+        const float torque = load * tuning.wheelRadius * std::min(resistance, 1.6f);
+        auto& tyre = static_cast<JPH::WheelWV&>(*wheel);
+        const float delta = torque * context.mDeltaTime / tyre.GetSettings()->mInertia;
+        const float omega = tyre.GetAngularVelocity();
+        tyre.SetAngularVelocity(omega - std::clamp(omega, -delta, delta));
+    }
+}
+
 void configureWheel(JPH::WheelSettings& wheel, const VehicleTuning& tuning, unsigned axle, bool left)
 {
     wheel.mPosition = {left ? -tuning.trackHalfWidth : tuning.trackHalfWidth,
@@ -64,7 +117,7 @@ JPH::VehicleConstraintSettings configureVehicle(const VehicleTuning& tuning)
         settings.mController = controller.GetPtr();
     } else {
         JPH::Ref<JPH::WheeledVehicleControllerSettings> controller = new JPH::WheeledVehicleControllerSettings;
-        controller->mEngine.mMaxTorque = tuning.engineTorque;
+        controller->mEngine.mMaxTorque = tuning.engineTorque * tyres(tuning.axles).driveEfficiency;
         for (unsigned axle = 0; axle < tuning.axles; ++axle) {
             for (bool left : {true, false}) {
                 JPH::Ref<JPH::WheelSettingsWV> wheel = new JPH::WheelSettingsWV;
@@ -120,8 +173,13 @@ JPH::Ref<JPH::VehicleConstraint> VehicleDrive::createConstraint(JPH::Body& body)
     // Preserve Jolt's slip curves and geometric mean with the contacted surface.
     vehicle->SetCombineFriction([this](JPH::uint, float& longitudinal, float& lateral,
                                         const JPH::Body& surface, const JPH::SubShapeID&) {
-        longitudinal = tuning_.grip * JPH::Sqrt(longitudinal * surface.GetFriction());
-        lateral = tuning_.grip * JPH::Sqrt(lateral * surface.GetFriction());
+        const float friction = surface.GetFriction();
+        float grip = tuning_.grip;
+        if (tuning_.kind == VehicleKind::wheeled) {
+            grip *= std::lerp(1.0f, tyres(tuning_.axles).looseGrip, looseGround(friction));
+        }
+        longitudinal = grip * JPH::Sqrt(longitudinal * friction);
+        lateral = grip * JPH::Sqrt(lateral * friction);
         // A skid-steer turn requires the front and rear supports to slide sideways.
         if (releasingSide_) {
             lateral *= 0.1f;
@@ -129,7 +187,7 @@ JPH::Ref<JPH::VehicleConstraint> VehicleDrive::createConstraint(JPH::Body& body)
             lateral *= 0.05f * std::abs(state_.steering);
         }
     });
-    vehicle->SetPostStepCallback([this](JPH::VehicleConstraint& activeVehicle, const auto&) {
+    vehicle->SetPostStepCallback([this](JPH::VehicleConstraint& activeVehicle, const auto& context) {
         if (tuning_.kind == VehicleKind::tracked) {
             // Limit differential tread speed after torque application, before tire impulses.
             auto& tracks = static_cast<JPH::TrackedVehicleController*>(activeVehicle.GetController())->GetTracks();
@@ -142,9 +200,12 @@ JPH::Ref<JPH::VehicleConstraint> VehicleDrive::createConstraint(JPH::Body& body)
             if (state_.steering != 0 || input_.steering != 0) {
                 assistYaw(state_.steering * tuning_.maxYawRate, 24.0f);
             }
-        } else if (input_.steering != 0 && std::abs(state_.speed) > 0.05f) {
-            // Correct axle scrub and rear slip toward the rolling turn radius.
-            assistYaw(wheeledYawRate(tuning_, input_.steering, state_.speed), 12.0f);
+        } else {
+            applyTerrainDrag(activeVehicle, context, tuning_);
+            if (input_.steering != 0 && std::abs(state_.speed) > 0.05f) {
+                // Correct axle scrub and rear slip toward the rolling turn radius.
+                assistYaw(wheeledYawRate(tuning_, input_.steering, state_.speed), 12.0f);
+            }
         }
     });
     return vehicle;

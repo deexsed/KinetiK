@@ -19,7 +19,7 @@
 namespace kinetik::sandbox {
 
 enum class PartRole { fixed, top, left, right, leftFront, rightFront, leftRear, rightRear, leftRoller, rightRoller,
-                      leftTandem, rightTandem, leftSprint, rightSprint, leftCrawler, rightCrawler,
+                      leftMiddle, rightMiddle, leftTandem, rightTandem, leftSprint, rightSprint, leftCrawler, rightCrawler,
                       fanCenter, fanLeft, fanRight, hullNear, hullMid, hullFar };
 
 inline bool linkRole(PartRole role)
@@ -31,7 +31,7 @@ inline bool linkRole(PartRole role)
 inline bool rightDrive(PartRole role)
 {
     using enum PartRole;
-    return role == rightFront || role == rightTandem || role == rightRear || role == rightRoller ||
+    return role == rightFront || role == rightMiddle || role == rightTandem || role == rightRear || role == rightRoller ||
            role == rightSprint || role == rightCrawler;
 }
 
@@ -61,6 +61,7 @@ struct PartRequest {
         {"left-front", leftFront}, {"right-front", rightFront}, {"left-rear", leftRear}, {"right-rear", rightRear},
         {"left-sprint", leftSprint}, {"right-sprint", rightSprint},
         {"left-crawler", leftCrawler}, {"right-crawler", rightCrawler},
+        {"left-middle", leftMiddle}, {"right-middle", rightMiddle},
         {"left-tandem", leftTandem}, {"right-tandem", rightTandem},
         {"left-roller", leftRoller}, {"right-roller", rightRoller},
         {"fan-c", fanCenter}, {"fan-l", fanLeft}, {"fan-r", fanRight},
@@ -166,6 +167,11 @@ struct PartBinding {
         bindings.push_back({static_cast<std::size_t>(mesh - map.instances.begin()), owner, role, radius});
     }
     for (const auto& [owner, role] : slots) {
+        if ((role == leftMiddle || role == rightMiddle) &&
+            (!slots.contains({owner, leftMiddle}) || !slots.contains({owner, rightMiddle}) ||
+             slots.contains({owner, leftTandem}) || slots.contains({owner, rightTandem}))) {
+            throw std::invalid_argument{"Expected a single pair of 6x6 middle wheels"};
+        }
         if (linkRole(role) && (slots.contains({owner, leftSprint}) != slots.contains({owner, rightSprint}) ||
                               slots.contains({owner, leftCrawler}) != slots.contains({owner, rightCrawler}) ||
                               (slots.contains({owner, leftSprint}) && slots.contains({owner, leftCrawler})))) {
@@ -201,6 +207,8 @@ struct PartBinding {
     case rightCrawler:
     case leftRoller:
     case rightRoller: return kind == physics::VehicleKind::tracked;
+    case leftMiddle:
+    case rightMiddle:
     case leftTandem:
     case rightTandem:
     case leftFront:

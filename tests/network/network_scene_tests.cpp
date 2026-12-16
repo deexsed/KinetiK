@@ -362,6 +362,13 @@ void driveMotion()
                 "Reversing left duplicate links or failed to restore the initial phase");
     }
     WheelRotation spin;
+    const network::VehiclePose six{physics::VehicleKind::wheeled,3,1,0,.4f,-.4f};
+    WheelRotation leftSpin, rightSpin;
+    const auto leftWheel = partMotion({0,0,leftMiddle,.3f},six,leftSpin);
+    const auto rightWheel = partMotion({0,0,rightMiddle,.3f},six,rightSpin);
+    require(near(leftWheel.rotation[0], -std::sin(.2)) && near(rightWheel.rotation[0], std::sin(.2)) &&
+            leftWheel.rotation[1] == 0 && rightWheel.rotation[1] == 0,
+            "6x6 centre wheels steered or lost independent travel");
     const network::VehiclePose eight{physics::VehicleKind::wheeled,4,1};
     const auto front = partMotion({0,0,leftFront,.3f},eight,spin);
     const auto second = partMotion({0,0,leftTandem,.3f},eight,spin);
@@ -419,6 +426,8 @@ void boundParts()
     invalid({{hub, chassis, top}, {cap, chassis, top}});
     invalid({{hub, chassis, fanLeft}});
     invalid({{hub, chassis, rightSprint}});
+    invalid({{hub, chassis, leftMiddle}});
+    invalid({{hub, chassis, leftMiddle}, {cap, chassis, rightMiddle}, {frame, chassis, leftTandem}});
     invalid({{hub, chassis, leftCrawler}, {cap, chassis, rightSprint}});
     invalid({{hub, chassis, hullNear}, {cap, chassis, hullFar}});
 

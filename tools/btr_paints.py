@@ -12,7 +12,7 @@ ROLES = {"Primary", "Secondary", "Accent"}
 GRADED = {
     "hulls": ("basalt",),
     "weapons": ("shocker", "pulse"),
-    "chassis": ("4x4", "8x8", "sprint", "crawler"),
+    "chassis": ("4x4", "6x6", "8x8", "sprint", "crawler"),
 }
 
 

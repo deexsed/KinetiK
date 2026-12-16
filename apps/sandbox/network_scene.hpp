@@ -164,7 +164,9 @@ struct NetworkScene {
             for (const auto& part : bindings_[i].parts) {
                 const auto role = part.binding.role;
                 const bool tandem = role == PartRole::leftTandem || role == PartRole::rightTandem;
-                if (partsMesh || !pose || !compatiblePart(role, pose->kind) || (tandem && pose->axles != 4)) {
+                const bool middle = role == PartRole::leftMiddle || role == PartRole::rightMiddle;
+                if (partsMesh || !pose || !compatiblePart(role, pose->kind) ||
+                    (middle && pose->axles != 3) || (tandem && pose->axles != 4)) {
                     throw std::runtime_error{"Vehicle part does not match the authoritative drive layout"};
                 }
             }

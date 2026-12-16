@@ -38,6 +38,43 @@ def model(path: Path):
     return bounds, slots
 
 
+def surface_depths(path, doc, rays, axis, sign):
+    """Sample along signed X, Y or Z using rays in the YZ, ZX or XY plane."""
+    blob = path.with_suffix(".bin").read_bytes()
+
+    def read(index):
+        a = doc["accessors"][index]
+        v = doc["bufferViews"][a["bufferView"]]
+        start = v.get("byteOffset", 0) + a.get("byteOffset", 0)
+        fmt = struct.Struct({5126: "<3f", 5125: "<I", 5123: "<H"}[a["componentType"]])
+        stride = v.get("byteStride", fmt.size)
+        return [fmt.unpack_from(blob, start + i * stride) for i in range(a["count"])]
+
+    low, high = min(y for x, y in rays), max(y for x, y in rays)
+    depths = {ray: {} for ray in rays}
+    for primitive in doc["meshes"][0]["primitives"]:
+        points = read(primitive["attributes"]["POSITION"])
+        if axis != 2:
+            points = [v[axis+1:] + v[:axis+1] for v in points]
+        material = doc["materials"][primitive["material"]]["name"]
+        indices = iter(read(primitive["indices"]))
+        for (i,), (j,), (k,) in zip(indices, indices, indices, strict=True):
+            (a, b, c), (d, e, f), (g, h, l) = points[i], points[j], points[k]
+            if max(b, e, h) < low or min(b, e, h) > high:
+                continue
+            det = (d-a)*(h-b) - (g-a)*(e-b)
+            if abs(det) < 1e-10:
+                continue
+            for x, y in rays:
+                u = ((x-a)*(h-b) - (y-b)*(g-a)) / det
+                v = ((d-a)*(y-b) - (e-b)*(x-a)) / det
+                if min(u, v, 1-u-v) >= -1e-6:
+                    depth = sign * (c + u*(f-c) + v*(l-c))
+                    layers = depths[x, y]
+                    layers[material] = max(layers.get(material, -math.inf), depth)
+    return depths
+
+
 class BtrDimensions(unittest.TestCase):
     def assert_bounds(self, actual, expected):
         for axis, limits in zip(actual, expected, strict=True):
@@ -108,40 +145,35 @@ class BtrDimensions(unittest.TestCase):
     def check_nose(self, path, doc):
         # Orthographic rays through the reported slit. A single non-planar
         # hexagon used to let the silver shoe show through the front panel.
-        blob = path.with_suffix(".bin").read_bytes()
-
-        def read(index):
-            a = doc["accessors"][index]
-            v = doc["bufferViews"][a["bufferView"]]
-            start = v.get("byteOffset", 0) + a.get("byteOffset", 0)
-            fmt = struct.Struct({5126: "<3f", 5125: "<I", 5123: "<H"}[a["componentType"]])
-            stride = v.get("byteStride", fmt.size)
-            return [fmt.unpack_from(blob, start + i * stride) for i in range(a["count"])]
-
-        rays = {(i / 100, .468 - abs(i) * .0006): (0, "") for i in range(-28, 29, 2)}
-        for primitive in doc["meshes"][0]["primitives"]:
-            points = read(primitive["attributes"]["POSITION"])
-            material = doc["materials"][primitive["material"]]["name"]
-            indices = iter(read(primitive["indices"]))
-            for (i,), (j,), (k,) in zip(indices, indices, indices, strict=True):
-                (a, b, c), (d, e, f), (g, h, l) = points[i], points[j], points[k]
-                if min(c, f, l) > -1.53 or min(b, e, h) > .468 or max(b, e, h) < .45:
-                    continue
-                det = (d-a)*(h-b) - (g-a)*(e-b)
-                if abs(det) < 1e-10:
-                    continue
-                for x, y in rays:
-                    u = ((x-a)*(h-b) - (y-b)*(g-a)) / det
-                    v = ((d-a)*(y-b) - (e-b)*(x-a)) / det
-                    if min(u, v, 1-u-v) >= -1e-6:
-                        rays[x, y] = max(rays[x, y], (-c - u*(f-c) - v*(l-c), material))
-        for (x, _), (depth, role) in rays.items():
+        rays = [(i / 100, .468 - abs(i) * .0006) for i in range(-28, 29, 2)]
+        for (x, _), layers in surface_depths(path, doc, rays, 2, -1).items():
+            self.assertTrue(layers, (path, x))
+            depth, role = max((v, k) for k, v in layers.items())
             self.assertEqual(role, "Primary", (path, x, depth))
             self.assertAlmostEqual(depth, 1.675 - .112 * abs(x) / .605, delta=.012)
 
+    def test_drive_surface_clearance(self):
+        # Probe the original overlapping patches on the frame, damper, hub and bolts.
+        cases = (
+            ("4x4", 2, 0, (.02858, -.15969), "Secondary", "Primary"),
+            ("6x6", 0, 1, (-.532, .38047), "Alloy", "Steel"),
+            ("8x8", 2, 0, (-.11838, -1.22833), "Recess", "Secondary"),
+            ("sprint", 3, 0, (.23962, -.68526), "Steel", "Accent"),
+            ("crawler", 3, 0, (.27062, -1.36526), "Steel", "Accent"),
+        )
+        for family, grade, axis, ray, front, back in cases:
+            for side, sign in (("right", 1), ("left", -1)):
+                path = ASSETS / "chassis" / family / f"{family}-m{grade}-{side}.gltf"
+                with self.subTest(model=path.stem):
+                    doc = json.loads(path.read_text(encoding="utf-8"))
+                    sample = ray if axis == 0 else (ray[0], sign * ray[1])
+                    layers = surface_depths(path, doc, [sample], axis, sign if axis == 0 else 1)[sample]
+                    self.assertGreater(layers[front] - layers[back], .001, layers)
+
     def test_drive_bindings(self):
         # The network scene replaces Return with repeated copies of Link.
-        for family, count, links in (("sprint", 5, 60), ("crawler", 7, 66), ("4x4", 2, 0), ("8x8", 4, 0)):
+        for family, count, links in (("sprint", 5, 60), ("crawler", 7, 66), ("4x4", 2, 0),
+                                     ("6x6", 3, 0), ("8x8", 4, 0)):
             for grade in range(4):
                 for side in ("left", "right"):
                     path = ASSETS / "chassis" / family / f"{family}-m{grade}-{side}.gltf"
@@ -175,7 +207,15 @@ class BtrDimensions(unittest.TestCase):
                             self.assertAlmostEqual(parts[count]["pivot"][1], -.304, places=5)
                             self.assertAlmostEqual(pivots[0][2], -1.19 if family == "sprint" else -1.25, places=5)
                         else:
-                            self.assertAlmostEqual(pivots[0][2] * 3 / 3.35, -1.1, places=5)
+                            for i, (x, y, z) in enumerate(pivots):
+                                self.assertEqual(x < 0, side == "left")
+                                self.assertAlmostEqual(z * 3 / 3.35, 2.2 * (i / (count-1) - .5), places=5)
+                                self.assertAlmostEqual(y, pivots[0][1], places=6)
+                            roles = {m["name"] for m in doc["materials"]}
+                            self.assertTrue({"Primary", "Secondary", "Accent"} <= roles)
+                            meta = json.loads(Path(str(path) + ".asset.meta").read_text(encoding="utf-8"))
+                            self.assertEqual(meta["schemaVersion"], 1)
+                            self.assertTrue(meta["id"])
                         self.assertFalse(any(m.get("doubleSided") for m in doc["materials"]))
 
     def test_chassis_stay_inside_hull_class(self):

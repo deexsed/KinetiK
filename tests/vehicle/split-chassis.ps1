@@ -11,13 +11,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $file = Get-Item -LiteralPath $Source
-if ($file.Name -cnotmatch '^(4x4|8x8|sprint|crawler)-m[0-3]-(left|right)\.gltf$' -or $file.Length -gt 1MB -or
+if ($file.Name -cnotmatch '^(4x4|6x6|8x8|sprint|crawler)-m[0-3]-(left|right)\.gltf$' -or $file.Length -gt 1MB -or
     $file.LinkType -or -not [BitConverter]::IsLittleEndian) {
     throw 'Expected a local BTR chassis side on a little-endian host'
 }
 $family = $Matches[1]
 $tracked = $family -in 'sprint', 'crawler'
-$count = @{'4x4'=2; '8x8'=4; sprint=5; crawler=7}[$family]
+$count = @{'4x4'=2; '6x6'=3; '8x8'=4; sprint=5; crawler=7}[$family]
 $stem = $file.BaseName
 $sourceModel = Get-Content -LiteralPath $file.FullName -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable -Depth 32
 if ($sourceModel.asset.version -cne '2.0' -or $sourceModel.scene -ne 0 -or $sourceModel.scenes.Count -ne 1 -or
