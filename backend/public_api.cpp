@@ -324,12 +324,18 @@ std::string allocateMatch(std::string_view input)
     const auto& endpoint = value(config,"endpoint");
     Transaction db;
     (void)query(db.get(),"DELETE FROM economy.instances WHERE expires_at<=clock_timestamp() RETURNING 1");
-    // Claim the oldest seats in the same order across launchers. Skipping a
-    // locked seat can split a full lobby into two incomplete transactions.
+    // One launcher selects a pool at a time. Heartbeats and cancellation
+    // can still lock individual tickets, so skip those until the next poll.
+    if (single(query(db.get(),
+            "SELECT pg_try_advisory_xact_lock(hashtextextended($1 || ':' || $2 || ':' || $3,0))",
+            {group.map,group.revision,group.protocol})) != "t") {
+        db.commit();
+        return R"({"state":"waiting"})";
+    }
     const auto rows = query(db.get(),
         "SELECT ticket_id FROM economy.tickets WHERE arena=$1 AND revision=$2 AND protocol=$3 "
         "AND expires_at>now()+interval '5 seconds' AND heartbeat>now()-interval '15 seconds' "
-        "ORDER BY queued_at,ticket_id LIMIT $4 FOR UPDATE",
+        "ORDER BY queued_at,ticket_id LIMIT $4 FOR UPDATE SKIP LOCKED",
         {group.map,group.revision,group.protocol,std::to_string(vehicles.size())});
     if (static_cast<std::size_t>(PQntuples(rows.get())) != vehicles.size()) {
         db.commit();

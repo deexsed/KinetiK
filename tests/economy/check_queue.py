@@ -4,6 +4,7 @@ from http.client import HTTPSConnection
 import ssl
 from pathlib import Path
 import secrets
+import subprocess
 import tempfile
 import sys
 import os
@@ -45,6 +46,17 @@ def test(root, backend, client, certs, arena, api):
         check(not request("other","cancel",first)["ok"],"Unauthorized cancellation")
         check(request("two","cancel",stale)["ok"] and state("two",stale)=="expired","Cancel failed")
         second = join("two",group)
+        # A concurrent heartbeat must not stop the slot or consume half a lobby.
+        with subprocess.Popen(["psql","-XqAtw","-v","ON_ERROR_STOP=1","-v","ticket="+first["ticketId"]], text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as db:
+            try:
+                db.stdin.write("BEGIN; SELECT 1 FROM economy.tickets WHERE ticket_id=:'ticket' FOR UPDATE;\n")
+                db.stdin.flush()
+                check(db.stdout.readline().strip()=="1","Missing queue ticket")
+                check(allocate()=={"state":"waiting"},"Busy seat was assigned")
+            finally:
+                db.stdin.close()
+                db.wait(timeout=5)
         with ThreadPoolExecutor(2) as pool:
             results = list(pool.map(lambda _:allocate(),range(2)))
         claimed = [r for r in results if "admission" in r]
@@ -52,6 +64,7 @@ def test(root, backend, client, certs, arena, api):
               f"Expected one claim and one waiter, got {len(claimed)} claims")
         match_id = claimed[0]["admission"]["matchId"]
         try:
+            check(not request("one","cancel",first)["ok"],"Assigned seat was cancelled")
             check(state("one",first)=="starting","Unready endpoint disclosed")
             invoke(backend,"--instance",body={"matchId":match_id,"state":"ready"})
             for index,(user,key) in enumerate((("one",first),("two",second)),1):
