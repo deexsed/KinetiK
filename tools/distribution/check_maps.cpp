@@ -15,7 +15,8 @@ void checkArena(const fs::path& directory)
 {
     const auto bytes = readSmall(directory / "map.json", 4096);
     const auto metadata = serialization::detail::parseDocument(std::as_bytes(std::span{bytes}), "map.json");
-    serialization::detail::requireFields(metadata, {"id", "name", "mapId", "revision", "players", "segments"}, "map.json");
+    serialization::detail::requireFields(metadata,
+        {"id", "name", "mapId", "revision", "players", "segments", "partsSha256"}, "map.json");
     const auto& name = metadata.at("name").get_ref<const std::string&>();
     require(!name.empty() && name.size() <= 2048 && !name.contains('\0'), "Invalid lobby map name");
     const auto archive = directory / "windows-client.kpak";
@@ -32,6 +33,12 @@ void checkArena(const fs::path& directory)
             metadata.at("players").is_number_unsigned() && metadata.at("players") == players &&
             metadata.at("segments").is_number_unsigned() && metadata.at("segments") == segments,
             "Map roster or segment count mismatch");
+    const auto parts = directory / "vehicle-parts.txt";
+    checkFile(parts);
+    const auto size = fs::file_size(parts);
+    require(size && size <= 128 * 1024 &&
+            matches(parts, File{metadata.at("partsSha256").get<std::string>(), size, "vehicle-parts.txt"}),
+            "Vehicle bindings do not match the map");
     (void)source.collision();
     auto remaining = serialization::maxMapClientResourceBytes;
     for (std::size_t i = 0; i < map.meshes.size(); ++i) remaining -= source.mesh(i, remaining).size();

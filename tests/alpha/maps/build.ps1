@@ -180,11 +180,14 @@ function Build-Arena([string] $Key, [string] $Name, [string] $MapId, [int] $Coun
     $result = & $forge $path $assets $package
     if ($LASTEXITCODE -or $result -cnotmatch '^revision=([0-9a-f]{64})$') { throw "Forge failed on $Key" }
     $revision = $Matches[1]
-    $bindings | Set-Content -LiteralPath "$package/vehicle-parts.txt" -Encoding utf8NoBOM
+    $parts = Join-Path $package 'vehicle-parts.txt'
+    $bindings | Set-Content -LiteralPath $parts -Encoding utf8NoBOM
+    $partsHash = (Get-FileHash -LiteralPath $parts -Algorithm SHA256).Hash.ToLowerInvariant()
     [ordered]@{ version=1; vehicles=$roster.ToArray() } | ConvertTo-Json -Depth 8 |
         Set-Content -LiteralPath "$package/lineup.json" -Encoding utf8NoBOM
     $segments = @($entities | Where-Object { $_.components.type -contains 'kinetik.destructible_segment' }).Count
-    [ordered]@{ id=$Key; name=$Name; mapId=$MapId; revision=$revision; players=$Count; segments=$segments } |
+    [ordered]@{ id=$Key; name=$Name; mapId=$MapId; revision=$revision; players=$Count; segments=$segments
+        partsSha256=$partsHash } |
         ConvertTo-Json | Set-Content -LiteralPath "$package/map.json" -Encoding utf8NoBOM
     Write-Host "$Key $revision ($Count seats, $segments segments)"
 }

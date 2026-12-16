@@ -132,6 +132,14 @@ try {
     } finally { $stream.Dispose() }
     Assert-PublicationRejected 'Client map validation failed' $archive
 } finally { [IO.File]::Copy($backup, $archive, $true) }
+$parts = Join-Path $client 'maps/depot/vehicle-parts.txt'
+$originalParts = [IO.File]::ReadAllBytes($parts)
+try {
+    $lines = [IO.File]::ReadAllLines($parts)
+    $lines[0] = $lines[-1]
+    [IO.File]::WriteAllLines($parts, $lines)
+    Assert-PublicationRejected 'Vehicle bindings do not match the map' $parts
+} finally { [IO.File]::WriteAllBytes($parts, $originalParts) }
 $metadata = Join-Path $client 'maps/depot/map.json'
 $originalMetadata = [IO.File]::ReadAllBytes($metadata)
 try {
