@@ -85,6 +85,39 @@ class SlotTest(unittest.TestCase):
             self.run_slot(["echo listening_udp=1; exit 3"], None)
         self.assert_failed()
 
+    def test_private_inputs_are_sealed_and_anonymous(self):
+        self.server.write_text(f"#!{sys.executable} -B\n" + """
+import fcntl, json, sys
+from pathlib import Path
+
+for option in ("--lineup", "--admission"):
+    path = Path(sys.argv[sys.argv.index(option) + 1])
+    assert path.parent == Path("/proc/self/fd")
+    with path.open("rb") as source:
+        assert source.seekable()
+        assert json.load(source)["kind"] == option
+        seals = fcntl.fcntl(source, fcntl.F_GET_SEALS)
+        required = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
+        assert seals & required == required
+print("ready", flush=True)
+""")
+        self.server.chmod(0o700)
+        assignment = {name: {"kind": "--" + name} for name in ("lineup", "admission")}
+        before = set(self.root.iterdir())
+        descriptors = Path("/proc/self/fd")
+        count = len(list(descriptors.iterdir()))
+        with self.slot.start_server(assignment) as process:
+            output, _ = process.communicate(timeout=5)
+            self.assertEqual(process.returncode, 0)
+            self.assertEqual(output, b"ready\n")
+        with self.assertRaises(KeyError):
+            self.slot.start_server({"lineup": {}})
+        self.server.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.slot.start_server(assignment)
+        self.assertEqual(len(list(descriptors.iterdir())), count)
+        self.assertEqual(set(self.root.iterdir()), before - {self.server})
+
     def assert_failed(self):
         self.assertEqual(self.closed, [0])
         self.assertEqual(self.slot.count, 0)

@@ -1,5 +1,6 @@
 """One Linux UDP slot. All paths and hashes come from the operator, never players."""
 import argparse
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
@@ -8,7 +9,6 @@ from pathlib import Path
 import selectors
 import signal
 import subprocess as sp
-import tempfile
 import time
 from threading import Event
 
@@ -86,21 +86,33 @@ class Host:
             sp.run([c["sender"], self.db, c["resultOrigin"], c["ca"], c["certificate"], c["key"]],
                    timeout=45, check=True)
 
-    def match(self, assignment, work):
+    def start_server(self, assignment):
         c = self.config
-        admission = assignment["admission"]
-        match_id = admission["matchId"]
-        for name in ("lineup", "admission"):
-            (work / name).write_bytes(json.dumps(assignment[name]).encode())
         args = [c["server"], "--map", Path(c["mapRoot"]) / FILES[2], "--listen-test", c["listen"],
-                "--tdm", c["tdm"], "--result-db", self.db, "--lineup", work / "lineup",
-                "--admission", work / "admission"]
+                "--tdm", c["tdm"], "--result-db", self.db]
+        environment = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
+        # Preserve the server's seekable file contract without persistent tickets.
+        with ExitStack() as files:
+            descriptors = []
+            for name in ("lineup", "admission"):
+                fd = os.memfd_create(name, os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+                files.callback(os.close, fd)
+                with os.fdopen(fd, "wb", closefd=False) as stream:
+                    stream.write(json.dumps(assignment[name]).encode())
+                fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW |
+                            fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
+                descriptors.append(fd)
+                args.extend((f"--{name}", f"/proc/self/fd/{fd}"))
+            return sp.Popen(args, stdout=sp.PIPE, env=environment, pass_fds=descriptors)
+
+    def match(self, assignment):
+        c = self.config
+        match_id = assignment["admission"]["matchId"]
         deadline = time.monotonic() + 60
         renew = None
         phase = "starting"
         pending = b""
-        environment = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
-        with selectors.DefaultSelector() as events, sp.Popen(args, stdout=sp.PIPE, env=environment) as process:
+        with selectors.DefaultSelector() as events, self.start_server(assignment) as process:
             try:
                 events.register(process.stdout, selectors.EVENT_READ)
                 while True:
@@ -179,9 +191,8 @@ class Host:
             try:
                 # Content may have changed during a long wait in the queue.
                 pool(self.config)
-                with tempfile.TemporaryDirectory(dir=self.state) as folder:
-                    if not self.match(assignment, Path(folder)):
-                        continue
+                if not self.match(assignment):
+                    continue
             finally:
                 self.backend("--instance", dict(matchId=assignment["admission"]["matchId"], state="closed"))
             self.status("delivering")
