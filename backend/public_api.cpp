@@ -338,8 +338,9 @@ std::string allocateMatch(std::string_view input)
     const auto rows = query(db.get(),
         "SELECT ticket_id FROM economy.tickets WHERE arena=$1 AND revision=$2 AND protocol=$3 "
         "AND expires_at>now()+interval '5 seconds' AND heartbeat>now()-interval '15 seconds' "
+        "AND NOT EXISTS (SELECT 1 FROM economy.instances WHERE endpoint=$5) "
         "ORDER BY queued_at,ticket_id LIMIT $4 FOR UPDATE SKIP LOCKED",
-        {group.map,group.revision,group.protocol,std::to_string(vehicles.size())});
+        {group.map,group.revision,group.protocol,std::to_string(vehicles.size()),endpoint});
     if (static_cast<std::size_t>(PQntuples(rows.get())) != vehicles.size()) {
         db.commit();
         return R"({"state":"waiting"})";
@@ -351,9 +352,14 @@ std::string allocateMatch(std::string_view input)
     }
     auto allocation = authorize(db,lineup,players,true);
     const auto& id = value(allocation.at("admission"),"matchId");
-    (void)query(db.get(),"INSERT INTO economy.instances(match_id,endpoint,arena,revision,protocol,lineup) "
-                        "VALUES($1,$2,$3,$4,$5,$6) RETURNING 1",
-                {id,endpoint,group.map,group.revision,group.protocol,lineup.dump()});
+    const auto instance = query(db.get(),
+        "INSERT INTO economy.instances(match_id,endpoint,arena,revision,protocol,lineup) "
+        "VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(endpoint) DO NOTHING RETURNING 1",
+        {id,endpoint,group.map,group.revision,group.protocol,lineup.dump()});
+    if (!PQntuples(instance.get())) {
+        // A different pool claimed this endpoint concurrently. Roll back seats and tickets.
+        return R"({"state":"waiting"})";
+    }
     for (const auto& player : players) {
         (void)single(query(db.get(),"INSERT INTO economy.assignments(account_id,match_id,ticket_id) "
                                    "SELECT account_id,match_id,$3 FROM economy.match_seats "
