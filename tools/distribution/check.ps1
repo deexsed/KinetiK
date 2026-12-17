@@ -19,16 +19,7 @@ $publish = Join-Path $PSScriptRoot 'publish.ps1'
 $null = [IO.Directory]::CreateDirectory($root)
 Copy-Item -LiteralPath $Payload -Destination $client -Recurse
 
-function Assert-Check([bool] $Valid, [string] $Failure) {
-    if (!$Valid) { throw $Failure }
-}
-function Invoke-Installer([string[]] $Arguments, [switch] $Reject) {
-    $output = @(& $exe @Arguments 2>&1)
-    if (($LASTEXITCODE -eq 0) -eq $Reject.IsPresent) {
-        throw "Unexpected installer status ($LASTEXITCODE) for $($Arguments[0]): $output"
-    }
-    return [string]($output | Select-Object -Last 1)
-}
+. "$PSScriptRoot/test-helpers.ps1"
 function Publish-TestRelease([long] $Generation, [string] $Channel = 'beta') {
     & $publish -BuildDirectory $BuildDirectory -Installer $exe -PrivateKey $key -Payload $client -Feed $mirror -Channel $Channel -Generation $Generation -Version "0.15.$Generation" | Out-Null
 }

@@ -26,6 +26,10 @@ jobs:
           cmake --preset ${{ matrix.preset }} || exit /b 1
           cmake --build --preset ${{ matrix.preset }} || exit /b 1
           ctest --preset ${{ matrix.preset }} || exit /b 1
+          if "${{ matrix.preset }}"=="windows-dev" (
+            set "KINETIK_RUNNER=${{ runner.environment }}"
+            pwsh -NoProfile -File tests/alpha/check_https.ps1 -HostedRunner || exit /b 1
+          )
       - name: Record the Windows Forge collision revision
         if: matrix.preset == 'windows-debug'
         shell: pwsh
