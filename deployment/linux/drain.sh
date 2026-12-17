@@ -6,6 +6,22 @@ set -eu
 config=$1
 shift
 
+# systemctl lists active and failed units, and units with jobs pending.
+# Compare the snapshot with the stop batch, then require an empty snapshot.
+check_slots() {
+    units=$(systemctl list-units --plain --full --no-legend --no-pager 'kinetik-slot@*.service')
+    while read -r name rest; do
+        [ -n "$name" ] || continue
+        for expected do
+            [ "$name" != "$expected.service" ] || continue 2
+        done
+        echo "Slot outside drain batch: $name" >&2
+        exit 1
+    done <<EOF
+$units
+EOF
+}
+
 # The loop iterates over the original list. Replace each name with its unit
 # and omit inactive slots, including those not yet started on first install.
 for slot do
@@ -20,9 +36,11 @@ for slot do
         *) echo "Cannot drain $unit in state $state" >&2; exit 1 ;;
     esac
 done
+check_slots "$@"
 [ "$#" -gt 0 ] || exit 0
 systemctl stop "$@"
 for unit do
     test "$(systemctl show --property=Result --value "$unit")" = success
     test "$(systemctl show --property=ExecMainStatus --value "$unit")" = 0
 done
+check_slots

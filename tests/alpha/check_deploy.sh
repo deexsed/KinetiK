@@ -45,12 +45,25 @@ cat > "$root/bin/systemctl" <<'SH'
 set -eu
 echo "$*" >> "$calls"
 case "$*" in
+    'list-units --plain --full --no-legend --no-pager kinetik-slot@*.service')
+        if [ -f "$calls.stopped" ]; then
+            [ "$fault" != recheck ] || exit 1
+            if [ "$fault" = late ]; then echo 'kinetik-slot@late.service loaded activating start'; fi
+        else
+            [ "$fault" != inventory ] || exit 1
+            [ "$fault" != empty ] || exit 0
+            echo 'kinetik-slot@depot.service loaded active running KinetiK match slot depot'
+            echo 'kinetik-slot@terrasses.service loaded activating start'
+            if [ "$fault" = omitted ]; then echo 'kinetik-slot@depot2.service loaded failed failed'; fi
+        fi ;;
     'show --property=ActiveState --value kinetik-slot@depot') echo active ;;
     'show --property=ActiveState --value kinetik-slot@new') echo inactive ;;
     'show --property=ActiveState --value kinetik-slot@terrasses')
         [ "$fault" != query ] || exit 1
         if [ "$fault" = failed ]; then echo failed; else echo activating; fi ;;
-    'stop kinetik-slot@depot kinetik-slot@terrasses') [ "$fault" != stop ] ;;
+    'stop kinetik-slot@depot kinetik-slot@terrasses')
+        [ "$fault" != stop ] || exit 1
+        : > "$calls.stopped" ;;
     'show --property=Result --value kinetik-slot@terrasses')
         if [ "$fault" = result ]; then echo exit-code; else echo success; fi ;;
     'show --property=ExecMainStatus --value kinetik-slot@terrasses')
@@ -67,30 +80,46 @@ drain_script="$(dirname "$script")/drain.sh"
 for slot in depot new terrasses; do echo '{}' > "$root/$slot.json"; done
 drain() {
     : > "$calls"
+    rm -f "$calls.stopped"
     fault=$1
     shift
     PATH="$root/bin" fault="$fault" /bin/sh "$drain_script" "$root" "$@"
 }
-drain none new
-test "$(wc -l < "$calls")" -eq 1
+drain empty new
+test "$(wc -l < "$calls")" -eq 2
+reject_before_stop() {
+    reject drain "$@"
+    if grep -q '^stop ' "$calls"; then
+        echo "Unexpected stop during preflight: $*" >&2
+        exit 1
+    fi
+}
+reject_before_stop none new
+reject_before_stop none depot
 drain none depot new terrasses
 cmp - "$calls" <<'EXPECTED'
 show --property=ActiveState --value kinetik-slot@depot
 show --property=ActiveState --value kinetik-slot@new
 show --property=ActiveState --value kinetik-slot@terrasses
+list-units --plain --full --no-legend --no-pager kinetik-slot@*.service
 stop kinetik-slot@depot kinetik-slot@terrasses
 show --property=Result --value kinetik-slot@depot
 show --property=ExecMainStatus --value kinetik-slot@depot
 show --property=Result --value kinetik-slot@terrasses
 show --property=ExecMainStatus --value kinetik-slot@terrasses
+list-units --plain --full --no-legend --no-pager kinetik-slot@*.service
 EXPECTED
-reject drain none depot missing
+reject_before_stop none depot missing
 test "$(wc -l < "$calls")" -eq 1
-reject drain none 'depot*'
+reject_before_stop none 'depot*'
 test ! -s "$calls"
-for fault in query failed; do
-    reject drain "$fault" depot new terrasses
-    if grep -q '^stop ' "$calls"; then exit 1; fi
+for fault in query failed inventory omitted; do
+    reject_before_stop "$fault" depot new terrasses
 done
-for fault in stop result status; do reject drain "$fault" depot new terrasses; done
+reject drain stop depot new terrasses
+grep -qx 'stop kinetik-slot@depot kinetik-slot@terrasses' "$calls"
+for fault in result status late recheck; do
+    reject drain "$fault" depot new terrasses
+    test -f "$calls.stopped"
+done
 echo "Concurrent slot drain order and failure checks passed"
