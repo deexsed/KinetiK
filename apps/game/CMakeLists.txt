@@ -4,6 +4,13 @@ if(BUILD_TESTING)
     target_include_directories(kinetik-frame-window-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(kinetik-frame-window-tests PRIVATE kinetik-vulkan)
     add_test(NAME game.frame-window COMMAND kinetik-frame-window-tests)
+    add_executable(kinetik-queue-tests ../../tests/alpha/join_queue.cpp)
+    target_include_directories(kinetik-queue-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(kinetik-queue-tests PRIVATE kinetik-core kinetik-session-limits
+        kinetik-release-verify kinetik-strict-json CURL::libcurl)
+    target_compile_definitions(kinetik-queue-tests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    add_test(NAME game.join-queue COMMAND kinetik-queue-tests)
+    set_tests_properties(game.join-queue PROPERTIES TIMEOUT 10)
     add_executable(kinetik-crash-tests ../../tests/alpha/crash_recorder.cpp)
     target_link_libraries(kinetik-crash-tests PRIVATE kinetik-core kinetik-session-limits
         kinetik-release-verify kinetik-strict-json CURL::libcurl)

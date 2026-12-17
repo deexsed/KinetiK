@@ -28,7 +28,6 @@ constexpr std::array arenas{"depot","terrasses"};
 
 using client::Api;
 using client::TemporaryFailure;
-using client::ActiveAssignment;
 using client::readObject;
 using client::utf8;
 
@@ -145,28 +144,16 @@ struct Lobby {
     {
         const auto metadata=readObject(root/"maps"/map/"map.json");
         const auto revision=metadata.at("revision").get<std::string>();
-        Json ticket;
-        for (unsigned attempt=0; ; ++attempt) {
-            if (stop.stop_requested()) {
-                message=L"Поиск отменён.";
-                return;
-            }
-            try {
-                ticket=api.post("/v1/join",{{"map",map},{"revision",revision},
-                                            {"protocol",kinetik::contracts::protocolVersion}},token);
-                break;
-            } catch (const ActiveAssignment&) {
-                // A finished server displays the result for a few more seconds.
-                // HTTP 409 guarantees the ticket transaction was rolled back.
-                if (attempt>=12) {
-                    message=L"Предыдущий матч ещё активен. Повторите поиск после его завершения.";
-                    return;
-                }
-                if (attempt==0) PostMessageW(window,queueMessage,draining,0);
-                std::this_thread::sleep_for(1s);
-            }
+        const auto ticket=client::joinQueue(stop,[&] {
+            return api.post("/v1/join",{{"map",map},{"revision",revision},
+                                        {"protocol",kinetik::contracts::protocolVersion}},token);
+        },[&] { PostMessageW(window,queueMessage,draining,0); });
+        if (!ticket) {
+            message=stop.stop_requested() ? L"Поиск отменён."
+                : L"Предыдущий матч ещё активен. Повторите поиск после его завершения.";
+            return;
         }
-        const Json key{{"ticketId",ticket.at("ticketId")}};
+        const Json key{{"ticketId",ticket->at("ticketId")}};
         PostMessageW(window,queueMessage,queued,0);
         auto deadline=std::chrono::steady_clock::now()+240s;
         bool assigned=false;
@@ -205,7 +192,7 @@ struct Lobby {
                     throw std::runtime_error{"Invalid seat"};
                 matchId=result.at("matchId").get<std::string>();
                 match=client::Match{root,map,revision,result.at("endpoint").get<std::string>(),
-                                    result.at("lineup").dump(),ticket.at("secret").get<std::string>(),
+                                    result.at("lineup").dump(),ticket->at("secret").get<std::string>(),
                                     seat.get<std::uint32_t>()};
                 return;
             }
@@ -383,7 +370,7 @@ INT_PTR CALLBACK dialog(HWND window,UINT event,WPARAM w,LPARAM l) try
     case queueMessage:
         if (!lobby->searching) return TRUE;
         if (w==draining) {
-            SetDlgItemTextW(window,ID_STATUS,L"Завершаем предыдущий матч. Поиск начнётся автоматически…");
+            SetDlgItemTextW(window,ID_STATUS,L"Ждём завершения прошлого матча. Поиск продолжится автоматически…");
         } else if (w==queued) {
             SetDlgItemTextW(window,ID_STATUS,L"Ищем игроков с совместимой версией карты…");
         } else if (w==assignedSeat) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crash_recorder.hpp"
+#include "join_queue.hpp"
 #include "metadata.hpp"
 
 namespace kinetik::client {
@@ -17,8 +18,6 @@ inline std::string utf8(std::wstring_view value)
                                        out.data(),bytes,nullptr,nullptr)) throw std::invalid_argument{"UTF-16"};
     return out;
 }
-
-struct ActiveAssignment {};
 
 struct TemporaryFailure : std::runtime_error {
     TemporaryFailure() : std::runtime_error{"Temporary service failure"} {}
