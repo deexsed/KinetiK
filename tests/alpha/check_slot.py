@@ -1,5 +1,6 @@
 """Linux slot lifecycle with isolated child processes. Run from a temporary directory."""
 import json
+import multiprocessing
 from pathlib import Path
 import subprocess
 import sys
@@ -91,12 +92,64 @@ class SlotTest(unittest.TestCase):
         self.assertEqual(self.probe(), 1)
 
     def test_health(self):
-        self.slot.status("assembling")
-        self.assertEqual(self.probe(), 0)
-        self.slot.status("unknown")
+        def run():
+            self.slot.status("assembling")
+            self.assertEqual(self.probe(), 0)
+            self.slot.status("unknown")
+            self.assertEqual(self.probe(), 1)
+            for offset in (-60, 60):
+                with patch.object(host.time, "time", return_value=time.time() + offset):
+                    self.slot.status("running")
+                self.assertEqual(self.probe(), 1)
+            self.slot.status("idle")
+            self.assertEqual(self.probe(), 0)
+
+        self.slot.run = run
+        self.slot.serve()
         self.assertEqual(self.probe(), 1)
-        self.health.write_text(json.dumps(dict(state="running", timestamp=time.time()-60)))
+
+    def test_killed_slot_is_unhealthy_before_timeout(self):
+        context = multiprocessing.get_context("fork")
+        ready = context.Event()
+
+        def run():
+            self.slot.status("running")
+            ready.set()
+            self.slot.stop.wait(15)
+
+        self.slot.run = run
+        process = context.Process(target=self.slot.serve)
+        process.start()
+        try:
+            self.assertTrue(ready.wait(5))
+            self.assertEqual(self.probe(), 0)
+            before = self.health.read_bytes()
+        finally:
+            process.kill()
+            process.join(5)
+        self.assertFalse(process.is_alive())
+        self.assertEqual(self.health.read_bytes(), before)
+        self.assertLess(time.time() - json.loads(before)["timestamp"], 55)
         self.assertEqual(self.probe(), 1)
+
+    def test_snapshot_replaced_during_probe(self):
+        load = json.load
+
+        def read(snapshot):
+            data = load(snapshot)
+            if data["state"] == "idle":
+                self.slot.status("assembling")
+            return data
+
+        def run():
+            self.slot.status("idle")
+            with patch.object(host.json, "load", side_effect=read):
+                data, healthy = self.slot.health()
+            self.assertTrue(healthy)
+            self.assertEqual(data["state"], "assembling")
+
+        self.slot.run = run
+        self.slot.serve()
 
 
 if __name__ == "__main__":

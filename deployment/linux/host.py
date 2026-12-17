@@ -42,13 +42,39 @@ class Host:
         self.db = self.state / "results.sqlite"
         self.stop = Event()
         self.count = 0
+        self.snapshot = None
 
     def status(self, phase):
         temp = self.state / "health.tmp"
-        temp.write_text(json.dumps(dict(state=phase, completed=self.count,
-                                        draining=self.stop.is_set(), timestamp=int(time.time()))),
-                        encoding="utf-8")
-        temp.replace(self.state / "health.json")
+        # Publish the lock with the snapshot. A killed slot releases it immediately.
+        snapshot = temp.open("w", encoding="utf-8")
+        try:
+            fcntl.flock(snapshot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            json.dump(dict(state=phase, completed=self.count, draining=self.stop.is_set(),
+                           timestamp=int(time.time())), snapshot)
+            snapshot.flush()
+            temp.replace(self.state / "health.json")
+        except BaseException:
+            snapshot.close()
+            raise
+        previous, self.snapshot = self.snapshot, snapshot
+        if previous:
+            previous.close()
+
+    def health(self):
+        path = self.state / "health.json"
+        live = {"recovering", "idle", "starting", "assembling", "running", "finished", "delivering"}
+        for _ in range(2):
+            with path.open("rb") as snapshot:
+                data = json.load(snapshot)
+                try:
+                    fcntl.flock(snapshot, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return data, data["state"] in live and 0 <= time.time() - data["timestamp"] < 55
+                # A concurrent publisher may already have replaced this inode.
+                if os.path.samestat(os.fstat(snapshot.fileno()), path.stat()):
+                    break
+        return data, False
 
     def backend(self, command, data):
         return json.loads(sp.check_output([self.config["backend"], command],
@@ -131,6 +157,10 @@ class Host:
             except Exception:
                 self.status("failed")
                 raise
+            finally:
+                if self.snapshot:
+                    self.snapshot.close()
+                    self.snapshot = None
 
     def run(self):
         config = pool(self.config)
@@ -173,9 +203,8 @@ if __name__ == "__main__":
     else:
         host = Host(json.loads(args.path.read_bytes()))
         if args.health:
-            health = json.loads((host.state / "health.json").read_bytes())
+            health, healthy = host.health()
             print(json.dumps(health))
-            live = {"recovering", "idle", "starting", "assembling", "running", "finished", "delivering"}
-            raise SystemExit(int(health["state"] not in live or not 0 <= time.time()-health["timestamp"] < 55))
+            raise SystemExit(int(not healthy))
         signal.signal(signal.SIGTERM, lambda *_: host.stop.set())
         host.serve()
